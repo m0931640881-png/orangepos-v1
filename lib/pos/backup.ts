@@ -1,0 +1,134 @@
+import { z } from "zod";
+import type { PosState } from "./types";
+
+export const POS_BACKUP_FORMAT = "orangepos-local-backup";
+export const POS_BACKUP_VERSION = 1;
+export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
+
+const id = z.string().min(1).max(200);
+const amount = z.number().finite().min(0);
+const choiceSchema = z.object({
+  groupId: id,
+  groupName: z.string(),
+  optionId: id,
+  optionName: z.string(),
+  unitPrice: amount,
+  quantity: z.number().int().positive(),
+}).strict();
+const lineSchema = z.object({
+  id,
+  productId: id,
+  name: z.string(),
+  unitPrice: amount,
+  quantity: z.number().int().positive(),
+  choices: z.array(choiceSchema).max(100),
+}).strict();
+const stateSchema = z.object({
+  categories: z.array(z.object({ id, name: z.string(), color: z.string(), sort: z.number().finite() }).strict()).max(500),
+  products: z.array(z.object({
+    id,
+    name: z.string(),
+    subtitle: z.string(),
+    price: amount,
+    categoryId: z.string(),
+    imageUri: z.string().optional(),
+    groupIds: z.array(id).max(500),
+    active: z.boolean(),
+  }).strict()).max(10000),
+  groups: z.array(z.object({
+    id,
+    name: z.string(),
+    required: z.boolean(),
+    multi: z.boolean(),
+    options: z.array(z.object({ id, name: z.string(), price: amount }).strict()).max(500),
+  }).strict()).max(1000),
+  tables: z.array(z.string()).max(1000),
+  orders: z.array(z.object({
+    id,
+    number: z.string(),
+    createdAt: z.string(),
+    mode: z.enum(["內用", "外帶"]),
+    tableName: z.string().optional(),
+    pickupNumber: z.string().optional(),
+    lines: z.array(lineSchema).max(1000),
+    subtotal: amount,
+    payments: z.array(z.object({ method: z.string(), amount }).strict()).max(100),
+    received: amount,
+    change: amount,
+    note: z.string(),
+  }).strict()).max(100000),
+}).strict();
+const dataImage = z.string().regex(/^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]*={0,2}$/);
+function hasImageSignature(dataUri: string): boolean {
+  const match = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/.exec(dataUri);
+  if (!match) return false;
+  try {
+    const bytes = atob(match[2]);
+    const code = (index: number) => bytes.charCodeAt(index);
+    if (match[1] === "image/png") return bytes.length >= 24 && [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => code(index) === byte);
+    if (match[1] === "image/jpeg") return bytes.length >= 4 && code(0) === 255 && code(1) === 216 && code(2) === 255;
+    if (match[1] === "image/gif") return bytes.length >= 13 && bytes.slice(0, 6).match(/^GIF8[79]a$/) !== null;
+    return bytes.length >= 12 && bytes.slice(0, 4) === "RIFF" && bytes.slice(8, 12) === "WEBP";
+  } catch {
+    return false;
+  }
+}
+const backupSchema = z.object({
+  format: z.literal(POS_BACKUP_FORMAT),
+  version: z.literal(POS_BACKUP_VERSION),
+  exportedAt: z.string().datetime(),
+  state: stateSchema,
+  images: z.record(z.string(), dataImage),
+}).strict().superRefine((backup, context) => {
+  const categoryIds = new Set(backup.state.categories.map((category) => category.id));
+  const groupIds = new Set(backup.state.groups.map((group) => group.id));
+  for (const product of backup.state.products) {
+    if (product.categoryId && !categoryIds.has(product.categoryId)) {
+      context.addIssue({ code: "custom", message: "商品分類參照不存在", path: ["state", "products", product.id, "categoryId"] });
+    }
+    for (const groupId of product.groupIds) {
+      if (!groupIds.has(groupId)) context.addIssue({ code: "custom", message: "商品客製群組參照不存在", path: ["state", "products", product.id, "groupIds"] });
+    }
+    if (product.imageUri && !backup.images[product.imageUri]) {
+      context.addIssue({ code: "custom", message: "商品圖片資料未包含於備份", path: ["images", product.imageUri] });
+    }
+  }
+  for (const [imageUri, image] of Object.entries(backup.images)) {
+    if (!hasImageSignature(image)) context.addIssue({ code: "custom", message: "商品圖片內容無效", path: ["images", imageUri] });
+  }
+});
+
+export type PosBackup = z.infer<typeof backupSchema>;
+
+export function serializePosBackup(state: PosState, images: Record<string, string>): string {
+  const backup = {
+    format: POS_BACKUP_FORMAT,
+    version: POS_BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    state,
+    images,
+  };
+  const checked = backupSchema.safeParse(backup);
+  if (!checked.success) throw new Error("目前本機資料不符合備份格式，請先修復資料後再匯出。");
+  const json = JSON.stringify(checked.data, null, 2);
+  if (json.length > MAX_BACKUP_CHARACTERS) throw new Error("備份檔超過 64 MB，請減少商品圖片或訂單資料後再匯出。");
+  return json;
+}
+
+export function parsePosBackup(json: string): PosBackup {
+  if (json.length > MAX_BACKUP_CHARACTERS) throw new Error("備份檔超過 64 MB，無法匯入。");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new Error("檔案不是有效的 JSON，尚未變更本機資料。");
+  }
+  const parsed = backupSchema.safeParse(raw);
+  if (!parsed.success) {
+    const reason = parsed.error.issues.some((issue) => issue.path[0] === "version")
+      ? "備份版本不支援。"
+      : "備份欄位或圖片資料不完整。";
+    throw new Error(`${reason}尚未變更本機資料。`);
+  }
+  return parsed.data;
+}

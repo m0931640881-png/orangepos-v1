@@ -110,6 +110,7 @@ const config: ExpoConfig = {
     "expo-router",
     "expo-sqlite",
     "./plugins/withLocalOnlyIosBackup.js",
+    "expo-sharing",
     [
       "expo-audio",
       {
