@@ -12,7 +12,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
   });
 
   it("round-trips embedded product images", () => {
@@ -22,6 +22,14 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
     expect(parsed.state.products[0].imageUri).toBe("file:///local/photo.png");
     expect(parsed.images["file:///local/photo.png"]).toBe(image);
+  });
+
+  it("round-trips phone orders with phone and serial fields", () => {
+    const backup = createBackup();
+    backup.state.orders.push({ id: "phone-1", number: "P001", createdAt: new Date().toISOString(), mode: "電話", phoneNumber: "0912345678", pickupNumber: "001", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
+    const parsed = parsePosBackup(JSON.stringify(backup));
+    expect(parsed.state.orders[0].phoneNumber).toBe("0912345678");
+    expect(parsed.state.orders[0].pickupNumber).toBe("001");
   });
 
   it("rejects malformed JSON", () => {

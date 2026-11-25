@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 1;
+export const POS_BACKUP_VERSION = 2;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 const id = z.string().min(1).max(200);
@@ -47,9 +47,10 @@ const stateSchema = z.object({
     id,
     number: z.string(),
     createdAt: z.string(),
-    mode: z.enum(["內用", "外帶"]),
+    mode: z.enum(["內用", "外帶", "電話"]),
     tableName: z.string().optional(),
     pickupNumber: z.string().optional(),
+    phoneNumber: z.string().optional(),
     lines: z.array(lineSchema).max(1000),
     subtotal: amount,
     payments: z.array(z.object({ method: z.string(), amount }).strict()).max(100),
@@ -75,7 +76,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.literal(POS_BACKUP_VERSION),
+  version: z.union([z.literal(1), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

@@ -4,8 +4,8 @@ export type ModifierGroup = { id: string; name: string; required: boolean; multi
 export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean };
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[] };
-export type DiningMode = "內用" | "外帶";
-export type Order = { id: string; number: string; createdAt: string; mode: DiningMode; tableName?: string; pickupNumber?: string; lines: CartLine[]; subtotal: number; payments: { method: string; amount: number }[]; received: number; change: number; note: string };
+export type DiningMode = "內用" | "外帶" | "電話";
+export type Order = { id: string; number: string; createdAt: string; mode: DiningMode; tableName?: string; pickupNumber?: string; phoneNumber?: string; lines: CartLine[]; subtotal: number; payments: { method: string; amount: number }[]; received: number; change: number; note: string };
 export type PosState = { categories: Category[]; products: Product[]; groups: ModifierGroup[]; tables: string[]; orders: Order[] };
 export const emptyPosState: PosState = { categories: [], products: [], groups: [], tables: [], orders: [] };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, c) => sum + c.unitPrice * c.quantity, 0);
