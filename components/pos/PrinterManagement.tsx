@@ -17,7 +17,8 @@ import { createEmptySerialPrinterSettings } from "@/lib/pos/types";
 import { DEFAULT_NETWORK_PRINTER_PORT, isValidIpv4Address, isValidPrinterPort, PRINTER_MODEL_PRESETS, validateNetworkPrinterAddress } from "@/lib/pos/printer-catalog";
 import { removePrinterDevice } from "@/lib/pos/printer-settings";
 import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
-import { testEpsonPrinter } from "@/lib/pos/printer-jobs";
+import { testPrinterDevice } from "@/lib/pos/printer-jobs";
+import { discoverUsbPrinters, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
 import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A9472A" };
@@ -74,8 +75,8 @@ export function PrinterManagement({ settings, categories, products, onChange, on
 
   return <View style={s.root}>
     <View style={s.warning}>
-      <Text style={s.warningTitle}>實際列印支援：EPSON ePOS 網路印表機</Text>
-      <Text style={s.warningText}>選擇 TM-m30 型號及網路介面、輸入同一 Wi‑Fi 下的印表機 IP，再按「實際測試列印」。其他 USB／藍牙／標籤設備仍未接通傳輸。</Text>
+      <Text style={s.warningTitle}>列印傳輸與實際出紙請分開確認</Text>
+      <Text style={s.warningText}>已接入 Epson ePOS 網路、ESC/POS Raw 與 TSPL 標籤資料路徑；USB 需要含原生模組的 Android 自訂建置。成功寫入 bytes 不代表印表機已正確解讀或實際出紙，請以設備驗收確認。</Text>
     </View>
     <View style={s.tabs}>{([
       ["receipt", "小票／電子發票"], ["kitchen", "廚房分區"], ["label", "標籤打印"],
@@ -164,6 +165,8 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
   const [scanning, setScanning] = useState(false);
   const [scanNotice, setScanNotice] = useState("");
   const [foundDevices, setFoundDevices] = useState<DiscoveredBluetoothDevice[]>([]);
+  const [usbDevices, setUsbDevices] = useState<DiscoveredUsbDevice[]>([]);
+  const [usbScanning, setUsbScanning] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
   const [testPrintNotice, setTestPrintNotice] = useState("");
   const defaultNetworkPort = device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT;
@@ -197,11 +200,26 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
     }
   };
 
+  const searchUsb = async () => {
+    setUsbScanning(true);
+    setScanNotice("");
+    setUsbDevices([]);
+    try {
+      const devices = await discoverUsbPrinters();
+      setUsbDevices(devices);
+      setScanNotice(devices.length ? `USB Host 搜尋到 ${devices.length} 個候選裝置；請人工確認型號與 Bulk OUT，尚未確認為印表機。` : "沒有列舉到 USB 候選裝置；請確認 CK-710 OTG 線、印表機電源及 USB Host 模式。");
+    } catch (error) {
+      setScanNotice(error instanceof Error ? error.message : "USB 搜尋失敗；請使用含 USB Host 原生模組的 Android 自訂建置。");
+    } finally {
+      setUsbScanning(false);
+    }
+  };
+
   const runTestPrint = async () => {
     setTestingPrint(true);
     setTestPrintNotice("");
     try {
-      setTestPrintNotice(await testEpsonPrinter(device));
+      setTestPrintNotice(await testPrinterDevice(device));
     } catch (error) {
       setTestPrintNotice(error instanceof Error ? error.message : "未能傳送測試列印資料。");
     } finally {
@@ -245,7 +263,7 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: portOpen }} onPress={() => setPortOpen((open) => !open)} style={s.advancedLink}><Text style={s.advancedLinkText}>網路服務埠（目前：{networkPort}） {portOpen ? "−" : "+"}</Text></Pressable>
       {portOpen && <TextInput value={String(networkPort)} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder={String(defaultNetworkPort)} keyboardType="numeric" style={s.input} />}
       <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 使用 HTTP 服務，預設埠 80；請確認印表機已啟用 ePOS-Print。" : "ESC/POS Raw 常見 TCP 埠 9100；需依實際印表機設定為準。"}</Text>
-      {device.protocol === "epos" && /epson/i.test(`${device.brand} ${device.model}`) && <Pressable accessibilityRole="button" disabled={testingPrint || Boolean(networkError)} onPress={() => void runTestPrint()} style={[s.testPrintButton, (testingPrint || Boolean(networkError)) && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>實際測試列印（會送出並嘗試出紙）</Text>}</Pressable>}
+      {(device.protocol === "epos" || device.protocol === "escpos" || device.protocol === "tspl") && <Pressable accessibilityRole="button" disabled={testingPrint || Boolean(networkError)} onPress={() => void runTestPrint()} style={[s.testPrintButton, (testingPrint || Boolean(networkError)) && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>傳送測試列印資料</Text>}</Pressable>}
       {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
     </View>}
 
@@ -266,9 +284,14 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
     </View>}
 
     {device.connection === "usb" && <View style={s.connectionPanel}>
-      <Text style={s.fieldLabel}>USB 打印機</Text>
-      <View style={s.usbUnavailable}><Text style={s.usbUnavailableText}>沒有可用的 USB 裝置</Text><Text style={s.modelPickerArrow}>⌄</Text></View>
-      <Text style={s.helpText}>目前尚未加入 Android USB Host 裝置搜尋及列印傳輸；此欄不代表已檢查 USB 裝置，請勿視為已連線。</Text>
+      <Text style={s.fieldLabel}>USB 印表機候選</Text>
+      <Pressable accessibilityRole="button" disabled={usbScanning || Platform.OS !== "android"} onPress={() => void searchUsb()} style={[s.scanButton, (usbScanning || Platform.OS !== "android") && s.scanButtonDisabled]}>{usbScanning ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.scanButtonText}>搜尋 USB Host 裝置</Text>}</Pressable>
+      {!!scanNotice && <Text accessibilityLiveRegion="polite" style={s.helpText}>{scanNotice}</Text>}
+      {usbDevices.map((found) => <Pressable key={found.deviceName} onPress={() => { onChange({ connection: "usb", usbDeviceName: found.deviceName, usbVendorId: found.vendorId, usbProductId: found.productId, usbSerialNumber: found.serialNumber, brand: found.manufacturerName || device.brand, model: found.productName || device.model }); setScanNotice(`${found.productName || found.deviceName} 已保存為候選；權限會在傳送資料時由 Android 詢問。候選不代表已確認出紙。`); }} style={s.foundDevice}>
+        <View style={{ flex: 1 }}><Text style={s.foundDeviceName}>{found.manufacturerName} {found.productName || "USB 裝置"}</Text><Text style={s.helpText}>VID:PID {found.vendorId.toString(16).padStart(4, "0")}:{found.productId.toString(16).padStart(4, "0")} · {found.bulkOutEndpoints.length} Bulk OUT · {found.printerClass ? "Printer class" : "Vendor class 候選"}</Text></View><Text style={s.foundDeviceAction}>選取</Text>
+      </Pressable>)}
+      <Text style={s.helpText}>USB 授權、候選列舉、資料傳送及實際出紙是不同狀態。成功寫入 bytes 不代表印表機已正確解讀或出紙。</Text>
+      {(device.protocol === "escpos" || device.protocol === "tspl") && <Pressable accessibilityRole="button" disabled={testingPrint} onPress={() => void runTestPrint()} style={s.testPrintButton}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>傳送測試列印資料</Text>}</Pressable>}
     </View>}
 
     {device.connection === "serial" && <View style={s.connectionPanel}>
@@ -282,9 +305,9 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
 
     <View style={s.protocolPanel}>
       <ChoiceRow label="列印指令集" value={device.protocol} options={[
-        { value: "unknown", label: "未確認" }, { value: "epos", label: "Epson ePOS-Print（網路）" }, { value: "escpos", label: "ESC/POS" }, { value: "vendor", label: "廠商專屬" },
+        { value: "unknown", label: "未確認" }, { value: "epos", label: "Epson ePOS-Print（網路）" }, { value: "escpos", label: "ESC/POS" }, { value: "tspl", label: "TSPL 標籤" }, { value: "vendor", label: "廠商專屬" },
       ]} onChange={(protocol) => onChange({ protocol: protocol as PrinterProtocol, ...(protocol === "epos" && device.connection === "network" && (!device.port || device.port === DEFAULT_NETWORK_PRINTER_PORT) ? { port: 80 } : {}) })} />
-      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入實際網路傳輸；需 TM-m30 支援型號、網路連線和正確 IP。" : device.protocol === "escpos" ? "ESC/POS Raw 傳輸仍未接入；此選項本身不會打印。" : "未確認命令集前，不會假設此機型支援通用列印。"}</Text>
+      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入網路傳輸；需確認完整 TM-m30 型號、網路及 IP。" : device.protocol === "escpos" ? "ESC/POS Raw 已接入 USB／Bluetooth Classic／私有網路 TCP；傳輸寫入成功不代表實際出紙。" : device.protocol === "tspl" ? "TSPL 標籤已接入 USB／Bluetooth Classic／私有網路 TCP；GP-2120TU 規格列 TSPL，仍須實機校正。" : "未確認命令集前不猜測相容性；XP-200B 預設保持未確認。"}</Text>
     </View>
     <Pressable accessibilityRole="button" disabled={savingSettings} onPress={() => void onConfirmSave()} style={[s.saveSettingsButton, savingSettings && s.disabled]}><Text style={s.saveSettingsText}>{savingSettings ? "保存中…" : "確認並保存設定"}</Text></Pressable>
     {!!saveNotice && <Text accessibilityLiveRegion="polite" style={s.saveNotice}>{saveNotice}</Text>}
@@ -299,7 +322,7 @@ function LayoutControls({ value, onChange, previewOnly = false }: { value: Print
     <ChoiceRow label="商品字級" value={value.productFontSize} options={fontOptions} onChange={(productFontSize) => onChange({ productFontSize: productFontSize as PrinterFontSize })} />
     <ChoiceRow label="客製內容字級" value={value.customizationFontSize} options={fontOptions} onChange={(customizationFontSize) => onChange({ customizationFontSize: customizationFontSize as PrinterFontSize })} />
     <ChoiceRow label="文字對齊位置" value={value.alignment} options={alignmentOptions} onChange={(alignment) => onChange({ alignment: alignment as PrintAlignment })} />
-    <Text style={s.helpText}>{previewOnly ? "標籤字級設定只會改變下方版型示意；商品標籤列印傳輸尚未接通，不能據此確認實際出紙效果。" : "ePOS 會套用紙寬自動換行、整體／商品／客製字級及文字對齊。水平與垂直毫米偏移尚未接入 Epson 傳輸，因此不提供無效調整。"}</Text>
+    <Text style={s.helpText}>{previewOnly ? "標籤字級設定只會改變下方版型示意；商品標籤資料傳輸已接通 TSPL；本預覽仍非實機出紙結果。" : "ePOS 會套用紙寬自動換行、整體／商品／客製字級及文字對齊。水平與垂直毫米偏移尚未接入 Epson 傳輸，因此不提供無效調整。"}</Text>
   </View>;
 }
 
@@ -392,7 +415,7 @@ function LabelPreview({ layout, size }: { layout: PrinterLayout; size: LabelSize
         </View>
       </View>
     </View>
-    <Text style={s.previewDisclaimer}>版型示意・非實機出紙；標籤列印傳輸尚未接通，實際字級需依標籤機測試。</Text>
+    <Text style={s.previewDisclaimer}>版型示意・非實機出紙；TSPL 資料傳輸已接通；實際字級仍需標籤機測試。</Text>
   </View>;
 }
 

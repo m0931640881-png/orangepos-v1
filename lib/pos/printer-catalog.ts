@@ -15,7 +15,9 @@ export const PRINTER_MODEL_PRESETS: PrinterModelPreset[] = [
   { id: "epson-tm-t20iii", label: "EPSON TM-T20III（核對完整型號）", brand: "EPSON", model: "TM-T20III", protocol: "unknown" },
   { id: "epson-tm-t88vii", label: "EPSON TM-T88VII（核對完整型號）", brand: "EPSON", model: "TM-T88VII", protocol: "unknown" },
   { id: "gprinter-custom", label: "佳博／Gprinter（手動輸入完整型號）", brand: "佳博／Gprinter", model: "", protocol: "unknown" },
+  { id: "gprinter-gp-2120tu", label: "佳博 GP-2120TU（TSPL 標籤；接口依實機）", brand: "佳博／Gprinter", model: "GP-2120TU", protocol: "tspl" },
   { id: "xprinter-custom", label: "Xprinter（手動輸入完整型號）", brand: "Xprinter", model: "", protocol: "unknown" },
+  { id: "xprinter-xp-200b", label: "芯烨 XP-200B（協定／接口依實際 SKU 確認）", brand: "芯烨／Xprinter", model: "XP-200B", protocol: "unknown" },
   { id: "other-custom", label: "其他品牌／手動輸入型號", brand: "", model: "", protocol: "unknown" },
 ];
 

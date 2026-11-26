@@ -20,11 +20,7 @@ export async function sendEpsonEposXml(device: PrinterDevice, printDocument: str
   try {
     response = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "text/xml; charset=utf-8",
-        "If-Modified-Since": "Thu, 01 Jan 1970 00:00:00 GMT",
-        SOAPAction: '""',
-      },
+      headers: { "Content-Type": "text/xml; charset=utf-8", "If-Modified-Since": "Thu, 01 Jan 1970 00:00:00 GMT", SOAPAction: '""' },
       body: soap,
       signal: controller.signal,
     });

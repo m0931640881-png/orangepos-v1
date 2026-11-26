@@ -32,6 +32,9 @@ importers:
       axios:
         specifier: ^1.13.2
         version: 1.13.2
+      buffer:
+        specifier: 6.0.3
+        version: 6.0.3
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -125,6 +128,9 @@ importers:
       express:
         specifier: ^4.22.1
         version: 4.22.1
+      iconv-lite:
+        specifier: 0.7.1
+        version: 0.7.1
       jose:
         specifier: 6.1.0
         version: 6.1.0
@@ -8021,9 +8027,7 @@ snapshots:
       metro-runtime: 0.84.6
     transitivePeerDependencies:
       - '@babel/core'
-      - bufferutil
       - supports-color
-      - utf-8-validate
 
   '@react-native/normalize-colors@0.74.89': {}
 

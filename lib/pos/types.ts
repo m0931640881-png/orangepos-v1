@@ -52,7 +52,7 @@ export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
 
 export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "usb" | "serial";
-export type PrinterProtocol = "unknown" | "escpos" | "epos" | "vendor";
+export type PrinterProtocol = "unknown" | "escpos" | "epos" | "tspl" | "vendor";
 export type PrinterPaperWidth = "58" | "80";
 export type SerialPrinterSettings = { portName: string; baudRate: string; dataBits: string; parity: string; stopBits: string; flowControl: string };
 export type PrintAlignment = "left" | "center" | "right";
@@ -69,6 +69,10 @@ export type PrinterDevice = {
   address: string;
   port: number | null;
   serialSettings?: SerialPrinterSettings;
+  usbDeviceName?: string;
+  usbVendorId?: number;
+  usbProductId?: number;
+  usbSerialNumber?: string;
 };
 export type PrinterLayout = {
   fontSize: PrinterFontSize;
@@ -181,7 +185,7 @@ function normalizePrinterDevice(value: unknown): PrinterDevice | null {
   const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
     ? source.port
     : null;
-  const protocol = source.protocol === "escpos" || source.protocol === "epos" || source.protocol === "vendor" ? source.protocol : "unknown";
+  const protocol = source.protocol === "escpos" || source.protocol === "epos" || source.protocol === "tspl" || source.protocol === "vendor" ? source.protocol : "unknown";
   const serialSource = asRecord(source.serialSettings);
   const hasSerialSettings = source.serialSettings !== null && typeof source.serialSettings === "object" && !Array.isArray(source.serialSettings);
   const serialSettings = connection === "serial" || hasSerialSettings ? {
@@ -203,6 +207,10 @@ function normalizePrinterDevice(value: unknown): PrinterDevice | null {
     address: safeText(source.address, "", 300),
     port,
     ...(serialSettings ? { serialSettings } : {}),
+    ...(typeof source.usbDeviceName === "string" ? { usbDeviceName: source.usbDeviceName.slice(0, 300) } : {}),
+    ...(typeof source.usbVendorId === "number" && Number.isInteger(source.usbVendorId) && source.usbVendorId >= 0 && source.usbVendorId <= 65535 ? { usbVendorId: source.usbVendorId } : {}),
+    ...(typeof source.usbProductId === "number" && Number.isInteger(source.usbProductId) && source.usbProductId >= 0 && source.usbProductId <= 65535 ? { usbProductId: source.usbProductId } : {}),
+    ...(typeof source.usbSerialNumber === "string" ? { usbSerialNumber: source.usbSerialNumber.slice(0, 300) } : {}),
   };
 }
 

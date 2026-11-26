@@ -1,0 +1,9 @@
+{
+  "name": "orangepos-usb-printer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OrangePOS Android USB Host printer Expo module",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}
