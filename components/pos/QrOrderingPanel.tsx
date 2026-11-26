@@ -1,6 +1,8 @@
+import { useState } from "react";
 import QRCode from "react-native-qrcode-svg";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { LAN_ORDER_PORT } from "@/lib/pos/lan-order-server.types";
+import { exportQrLabels } from "@/lib/pos/qr-label-export";
 
 export type QrOrderingStatus = "stopped" | "starting" | "running" | "background-stopped" | "error";
 
@@ -29,7 +31,34 @@ function QrCard({ title, subtitle, url }: { title: string; subtitle: string; url
 }
 
 export function QrOrderingPanel({ supported, status, ipAddress, error, tables, pendingCount, onRefreshIp, onStart, onStop }: Props) {
+  const [exportingLabels, setExportingLabels] = useState(false);
+  const [exportMessage, setExportMessage] = useState("");
+  const [exportError, setExportError] = useState("");
   const running = status === "running";
+  const qrLabels = ipAddress ? [
+    { title: "外帶點餐", subtitle: "顧客自行選餐，送單後至櫃檯結帳", url: qrUrl(ipAddress, "外帶") },
+    ...tables.map((table) => ({
+      title: `${table} 桌 · 內用`,
+      subtitle: "此 QR 固定帶入桌號；顧客送單後至櫃檯結帳",
+      url: qrUrl(ipAddress, "內用", table),
+    })),
+  ] : [];
+  const handleExportLabels = async () => {
+    if (qrLabels.length === 0 || exportingLabels) return;
+    setExportingLabels(true);
+    setExportMessage("");
+    setExportError("");
+    try {
+      const method = await exportQrLabels(qrLabels);
+      setExportMessage(method === "shared-pdf"
+        ? "已開啟系統分享；可選擇儲存 PDF 或交由印表機列印。"
+        : "已開啟列印視窗；可選擇印表機或另存為 PDF。");
+    } catch (cause) {
+      setExportError(cause instanceof Error ? cause.message : "無法輸出 QR 標籤，請稍後再試。");
+    } finally {
+      setExportingLabels(false);
+    }
+  };
   const statusText = status === "running" ? "運作中 · 僅限此 App 前景"
     : status === "starting" ? "正在啟動本機服務…"
       : status === "background-stopped" ? "App 離開前景，服務已自動停止"
@@ -57,6 +86,12 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
     {ipAddress ? <>
       {!running && <Text style={styles.offlineNotice}>目前服務已停止，掃描下方標籤暫時無法送單。</Text>}
       <Text style={styles.sectionTitle}>外帶 QR 標籤</Text>
+      <Pressable disabled={exportingLabels || qrLabels.length === 0} onPress={handleExportLabels} style={[styles.exportButton, exportingLabels && styles.disabled]}>
+        <Text style={styles.exportButtonText}>{exportingLabels ? "正在準備標籤…" : "輸出／列印全部 QR 標籤"}</Text>
+      </Pressable>
+      <Text style={styles.exportHint}>一次包含外帶及所有桌號標籤。Android／iOS 會產生 PDF 並開啟系統分享；Web 會開啟標籤專用列印視窗，可另存 PDF。</Text>
+      {!!exportMessage && <Text accessibilityLiveRegion="polite" style={styles.exportMessage}>{exportMessage}</Text>}
+      {!!exportError && <Text accessibilityLiveRegion="assertive" style={styles.error}>{exportError}</Text>}
       <QrCard title="外帶點餐" subtitle="顧客自行選餐，送單後至櫃檯結帳" url={qrUrl(ipAddress, "外帶")}/>
       <Text style={styles.sectionTitle}>桌邊內用 QR 標籤</Text>
       {tables.length ? tables.map((table) => <QrCard key={table} title={`${table} 桌 · 內用`} subtitle="此 QR 固定帶入桌號；顧客送單後至櫃檯結帳" url={qrUrl(ipAddress, "內用", table)}/>) : <Text style={styles.copy}>尚未建立桌號。請先到工作台「桌號管理」新增桌號，再回來產生桌邊 QR。</Text>}
@@ -88,6 +123,10 @@ const styles = StyleSheet.create({
   warningText: { color: "#765A22", fontSize: 11, lineHeight: 17, fontWeight: "600" },
   offlineNotice: { color: "#B7431C", fontSize: 12, fontWeight: "800" },
   sectionTitle: { fontSize: 15, fontWeight: "900", color: "#302A26", marginTop: 3 },
+  exportButton: { minHeight: 46, paddingHorizontal: 16, borderRadius: 11, backgroundColor: "#F15A24", alignItems: "center", justifyContent: "center" },
+  exportButtonText: { color: "white", fontSize: 13, fontWeight: "900" },
+  exportHint: { color: "#716A64", fontSize: 11, lineHeight: 16 },
+  exportMessage: { color: "#278052", fontSize: 12, fontWeight: "800", lineHeight: 18 },
   qrCard: { flexDirection: "row", alignItems: "center", gap: 12, padding: 10, borderRadius: 13, backgroundColor: "white", borderWidth: 1, borderColor: "#E7E1D9" },
   qrArt: { width: 154, minHeight: 154, alignItems: "center", justifyContent: "center", backgroundColor: "white" },
   qrInfo: { flex: 1, minWidth: 0, gap: 5 },

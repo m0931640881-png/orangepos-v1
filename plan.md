@@ -114,10 +114,10 @@ Mobile 固定範本會啟用受管控的伺服器與資料庫資源；這是平�
 
 - **服務範圍**：Android 收銀平板是唯一店內主機；顧客手機必須連到能互通的同一 Wi‑Fi。使用 `react-native-tcp-socket` 在裝置上監聽 `0.0.0.0:8765`，提供手機版顧客頁、`GET /api/menu` 與 `POST /api/orders`。不呼叫雲端 API／資料庫，不開遠端下單，不做 LINE 通知，也不提供管理 API。
 - **啟停與網路**：員工登入後須從工作台手動啟動／停止本機服務。此 TCP listener 運作於 React Native 前景 runtime；App 切到背景或離開即停止，不能宣稱螢幕關閉、重啟或白牌廠商省電清理後仍能常駐。Android 原生端以 Expo Network 取得並限制為 RFC1918 私有 IPv4；Web Preview 與 iOS 均使用明確不支援的 stub，不查詢第三方公網 IP。工作台顯示當前區網位址並可重新讀取；為避免 DHCP 改址使 QR 失效，須提醒使用者在路由器保留平板 IP。
-- **QR 與顧客流程**：為已建立桌號顯示內用 QR，另提供外帶 QR；連結只帶模式及必要桌號，不放管理密鑰或顧客個資。顧客頁讀取本機菜單、選商品／客製與數量、送出後提示「下單後請至櫃檯結帳」。不向顧客頁輸出商品本機圖片 URI，停用商品不可下單。
+- **QR 與顧客流程**：為已建立桌號顯示內用 QR，另提供外帶 QR；連結只帶模式及必要桌號，不放管理密鑰或顧客個資。管理面板提供一次輸出外帶與全部桌邊標籤的操作：原生 App 以本機 SVG 生成 A4 PDF，再開系統分享供儲存或列印；Web 以標籤專用瀏覽器列印視窗處理，可另存 PDF，不列印 POS 管理畫面。顧客頁讀取本機菜單、選商品／客製與數量、送出後提示「下單後請至櫃檯結帳」。不向顧客頁輸出商品本機圖片 URI，停用商品不可下單。
 - **資料驗證**：顧客只傳商品與客製識別碼、數量、桌號／模式及備註；收銀 App 依 SQLite 菜單重新驗證商品、商品－客製群組關聯、必選／單選／多選規則與數量限制，並重新計算價格，不信任客戶端價格。使用 client idempotency key 阻止瀏覽器重送建立重複訂單。
 - **待接單與收銀**：下單後以「待接單」銷售單及狀態歷程寫入本機 SQLite，並納入 JSON 備份 v12；仍相容匯入 v1–v11。POS 顯示待接單與品項明細；按「接單」後將同一單更新為「已接單」，把品項與客製內容放入新的購物車。若現有購物車非空，先要求收銀完成或清空，不可覆蓋；App 重啟後可從已接單單據恢復。接單不表示付款；只有人工收款成功才更新同一單為「已結帳」並記錄付款，不另建一筆銷售單或提前計入營收。
-- **專案結構**：`lib/pos/lan-order-server.android.ts` 管理 Android TCP listener，`.ios.ts` 與一般 `.ts` 分別明確回報 iOS／Web 不支援；`lib/pos/customer-order-page.ts` 提供同源本機顧客 HTML；`lib/pos/qr-order.ts` 驗證送單、重算金額、去重、接單與原單人工結帳；`lib/pos/lan-order-server.types.ts` 保存跨平台服務契約與私有 IPv4 驗證；`components/pos/QrOrderingPanel.tsx` 管理啟停、IP、QR 與限制提示；`components/pos/SalesDocuments.tsx` 提供待接單操作；`lib/pos/types.ts`、`database.ts`、`backup.ts` 擴充訂單來源、持久化及 v12 備份；`app/(tabs)/index.tsx` 串接前景服務生命週期、購物車隔離與既有人工收銀。
+- **專案結構**：`lib/pos/lan-order-server.android.ts` 管理 Android TCP listener，`.ios.ts` 與一般 `.ts` 分別明確回報 iOS／Web 不支援；`lib/pos/customer-order-page.ts` 提供同源本機顧客 HTML；`lib/pos/qr-order.ts` 驗證送單、重算金額、去重、接單與原單人工結帳；`lib/pos/lan-order-server.types.ts` 保存跨平台服務契約與私有 IPv4 驗證；`lib/pos/qr-label-html.ts` 由 QR 矩陣建立可列印 SVG 標籤頁，`lib/pos/qr-label-export.ts` 管理 PDF 分享、原生列印及 Web 列印 fallback；`components/pos/QrOrderingPanel.tsx` 管理啟停、IP、QR、標籤輸出與限制提示；`components/pos/SalesDocuments.tsx` 提供待接單操作；`lib/pos/types.ts`、`database.ts`、`backup.ts` 擴充訂單來源、持久化及 v12 備份；`app/(tabs)/index.tsx` 串接前景服務生命週期、購物車隔離與既有人工收銀。
 - **建置與驗證邊界**：TCP 原生模組不屬 Expo Go 能力，須由 Dashboard 產生含原生模組的 Android 自訂建置；Sandbox 不執行 Android release build。平板品牌／完整型號未知，Android 7 安裝、ABI、同 Wi‑Fi 可達性、路由器 client isolation、背景／鎖屏及長時間多筆接單，均須在實際白牌平板與店內路由器端到端測試後才能確認。
 
 
