@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { getAuthorizationDateLabel, getDateAuthorizationCode } from "../lib/pos/license-code";
+
+describe("date-based POS authorization code", () => {
+  it("matches the provided Nov 26 Thursday example", () => {
+    const date = new Date(2026, 10, 26);
+    expect(date.getDay()).toBe(4);
+    expect(getDateAuthorizationCode(date)).toBe("4504");
+    expect(getAuthorizationDateLabel(date)).toBe("11 月 26 日（星期四）");
+  });
+
+  it("uses seven for Sunday", () => {
+    expect(getDateAuthorizationCode(new Date(2023, 0, 1))).toBe("707");
+  });
+
+  it("keeps month and day in MMDD order before multiplying", () => {
+    const date = new Date(2026, 0, 2);
+    expect(date.getDay()).toBe(5);
+    expect(getDateAuthorizationCode(date)).toBe(String(102 * 5));
+  });
+});
