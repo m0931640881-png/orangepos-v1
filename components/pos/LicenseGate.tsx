@@ -47,7 +47,6 @@ export function LicenseGate({ children }: Props) {
       <View style={s.dateCard}>
         <Text style={s.dateLabel}>本機日期</Text>
         <Text style={s.dateValue}>{getAuthorizationDateLabel(today)}</Text>
-        <Text style={s.hint}>授權碼依「月日 × 星期數字」產生（週一為 1，依序至週日 7）。</Text>
       </View>
       <TextInput
         accessibilityLabel="今日授權碼"
