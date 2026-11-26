@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 12;
+export const POS_BACKUP_VERSION = 13;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 const id = z.string().min(1).max(200);
@@ -81,6 +81,9 @@ const stateSchema = z.object({
     recordedAt: z.string().datetime(),
     reportPeriod: z.enum(["day", "month", "year"]),
     reportLabel: z.string().max(100),
+    qrSalesAmount: amount.optional(),
+    posSalesAmount: amount.optional(),
+    totalSalesAmount: amount.optional(),
   }).strict()).max(100000).optional(),
   employees: z.array(z.object({ id, employeeNumber: z.string().min(1).max(100), name: z.string().min(1).max(200) }).strict()).max(1000).optional(),
   attendanceRecords: z.array(z.object({ id, employeeId: id, clockIn: z.string().datetime(), clockOut: z.string().datetime().optional() }).strict()).max(1000000).optional(),
@@ -134,7 +137,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),
@@ -164,6 +167,13 @@ const backupSchema = z.object({
   for (const attendance of backup.state.attendanceRecords ?? []) {
     if (!employeeIds.has(attendance.employeeId)) context.addIssue({ code: "custom", message: "打卡紀錄參照的員工不存在", path: ["state", "attendanceRecords", attendance.id, "employeeId"] });
     if (attendance.clockOut && Date.parse(attendance.clockOut) < Date.parse(attendance.clockIn)) context.addIssue({ code: "custom", message: "下班時間不可早於上班時間", path: ["state", "attendanceRecords", attendance.id, "clockOut"] });
+  }
+  for (const [index, record] of (backup.state.handoverRecords ?? []).entries()) {
+    const snapshotFieldCount = [record.qrSalesAmount, record.posSalesAmount, record.totalSalesAmount]
+      .filter((value) => value !== undefined).length;
+    if (snapshotFieldCount !== 0 && snapshotFieldCount !== 3) {
+      context.addIssue({ code: "custom", message: "交班來源金額快照欄位必須完整", path: ["state", "handoverRecords", index] });
+    }
   }
   for (const order of backup.state.orders) {
     if (order.source === "qr" && order.clientRequestId) {

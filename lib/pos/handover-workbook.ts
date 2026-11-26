@@ -25,10 +25,17 @@ export function getHandoverEmailSubject(report: HandoverReport): string {
 export function getHandoverEmailBody(report: HandoverReport): string {
   return [
     `橘點 POS 交接班營收報表：${report.periodLabel}`,
-    `銷售金額：NT$ ${report.salesAmount.toLocaleString("zh-TW")}`,
+    `掃碼訂單金額：NT$ ${report.qrSalesAmount.toLocaleString("zh-TW")}`,
+    `前台訂單金額：NT$ ${report.posSalesAmount.toLocaleString("zh-TW")}`,
+    `總銷售金額：NT$ ${report.salesAmount.toLocaleString("zh-TW")}`,
     `已結帳訂單數：${report.settledOrderCount}`,
     `商品銷售數量：${report.productQuantity}`,
     `交接班記錄次數：${report.handoverCount}`,
+    ...(report.shiftSalesAmount === undefined ? [] : [
+      `本班掃碼訂單金額：NT$ ${(report.shiftQrSalesAmount ?? 0).toLocaleString("zh-TW")}`,
+      `本班前台訂單金額：NT$ ${(report.shiftPosSalesAmount ?? 0).toLocaleString("zh-TW")}`,
+      `本班總銷售金額：NT$ ${report.shiftSalesAmount.toLocaleString("zh-TW")}`,
+    ]),
     ...(report.shiftNetRevenue === undefined ? [] : [`本班淨營收：NT$ ${report.shiftNetRevenue.toLocaleString("zh-TW")}`]),
     `反結帳金額：NT$ ${report.reversalAmount.toLocaleString("zh-TW")}`,
     `品項退貨金額：NT$ ${report.itemReturnAmount.toLocaleString("zh-TW")}`,
@@ -54,9 +61,14 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
     ["期間結束（不含，本機時間）", formatLocalDateTime(report.endAt)],
     ["報表產生時間", new Date().toLocaleString("zh-TW", { hour12: false })],
     ["交接班記錄次數", report.handoverCount],
+    ["掃碼訂單金額（NT$）", report.qrSalesAmount],
+    ["前台訂單金額（NT$）", report.posSalesAmount],
+    ["總銷售金額（NT$）", report.salesAmount],
+    ...(report.shiftQrSalesAmount === undefined ? [] : [["本班掃碼訂單金額（NT$）", report.shiftQrSalesAmount] as (string | number)[]]),
+    ...(report.shiftPosSalesAmount === undefined ? [] : [["本班前台訂單金額（NT$）", report.shiftPosSalesAmount] as (string | number)[]]),
+    ...(report.shiftSalesAmount === undefined ? [] : [["本班總銷售金額（NT$）", report.shiftSalesAmount] as (string | number)[]]),
     ...(report.shiftNetRevenue === undefined ? [] : [["本班淨營收（NT$）", report.shiftNetRevenue] as (string | number)[]]),
     [],
-    ["銷售金額（NT$）", report.salesAmount],
     ["已結帳訂單數", report.settledOrderCount],
     ["商品銷售數量", report.productQuantity],
     ["反結帳金額（NT$）", report.reversalAmount],
@@ -76,7 +88,7 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
   XLSX.utils.book_append_sheet(workbook, summarySheet, "交接班摘要");
 
   const detailRows: (string | number)[][] = [
-    ["時間（本機）", "事件", "訂單編號", "品項／事件內容", "數量", "金額（NT$；調整為負數）"],
+    ["時間（本機）", "事件", "訂單編號", "品項／事件內容", "數量", "金額（NT$；調整為負數）", "訂單來源"],
     ...report.events.map((event) => [
       formatLocalDateTime(event.occurredAt),
       event.kind,
@@ -84,12 +96,13 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
       event.description,
       event.quantity,
       event.amount,
+      event.source === "qr" ? "掃碼訂單" : "前台訂單",
     ]),
   ];
-  if (report.events.length === 0) detailRows.push(["", "本期間無交易事件", "", "", 0, 0]);
+  if (report.events.length === 0) detailRows.push(["", "本期間無交易事件", "", "", 0, 0, ""]);
   const detailSheet = XLSX.utils.aoa_to_sheet(detailRows);
-  detailSheet["!cols"] = [{ wch: 24 }, { wch: 16 }, { wch: 18 }, { wch: 58 }, { wch: 12 }, { wch: 28 }];
-  detailSheet["!autofilter"] = { ref: `A1:F${detailRows.length}` };
+  detailSheet["!cols"] = [{ wch: 24 }, { wch: 16 }, { wch: 18 }, { wch: 58 }, { wch: 12 }, { wch: 28 }, { wch: 16 }];
+  detailSheet["!autofilter"] = { ref: `A1:G${detailRows.length}` };
   for (let rowNumber = 2; rowNumber <= detailRows.length; rowNumber += 1) {
     const amountCell = detailSheet[`F${rowNumber}`];
     if (amountCell) amountCell.z = "#,##0.00;[Red]-#,##0.00";
@@ -97,13 +110,26 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
   XLSX.utils.book_append_sheet(workbook, detailSheet, "交易明細");
 
   const handoverRows: (string | number)[][] = [
-    ["序號", "記錄時間（本機）", "當次所選報表區間"],
-    ...report.handoverRecords.map((record, index) => [index + 1, formatLocalDateTime(record.recordedAt), record.reportLabel]),
+    ["序號", "記錄時間（本機）", "當次所選報表區間", "掃碼訂單金額（NT$）", "前台訂單金額（NT$）", "總銷售金額（NT$）"],
+    ...report.handoverRecords.map((record, index) => [
+      index + 1,
+      formatLocalDateTime(record.recordedAt),
+      record.reportLabel,
+      record.qrSalesAmount ?? "",
+      record.posSalesAmount ?? "",
+      record.totalSalesAmount ?? "",
+    ]),
   ];
-  if (report.handoverRecords.length === 0) handoverRows.push(["", "本期間尚無交接班記錄", ""]);
+  if (report.handoverRecords.length === 0) handoverRows.push(["", "本期間尚無交接班記錄", "", "", "", ""]);
   const handoverSheet = XLSX.utils.aoa_to_sheet(handoverRows);
-  handoverSheet["!cols"] = [{ wch: 10 }, { wch: 26 }, { wch: 24 }];
-  handoverSheet["!autofilter"] = { ref: `A1:C${handoverRows.length}` };
+  handoverSheet["!cols"] = [{ wch: 10 }, { wch: 26 }, { wch: 24 }, { wch: 22 }, { wch: 22 }, { wch: 22 }];
+  handoverSheet["!autofilter"] = { ref: `A1:F${handoverRows.length}` };
+  for (let rowNumber = 2; rowNumber <= handoverRows.length; rowNumber += 1) {
+    for (const column of ["D", "E", "F"]) {
+      const amountCell = handoverSheet[`${column}${rowNumber}`];
+      if (amountCell && typeof amountCell.v === "number") amountCell.z = "#,##0.00;[Red]-#,##0.00";
+    }
+  }
   XLSX.utils.book_append_sheet(workbook, handoverSheet, "交接班記錄");
 
   const output = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true });

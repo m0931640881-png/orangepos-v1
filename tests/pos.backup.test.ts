@@ -14,7 +14,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(12);
+    expect(parsed.version).toBe(13);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -56,9 +56,24 @@ describe("POS local JSON backup", () => {
 
   it("round-trips local handover records", () => {
     const state = structuredClone(seedState);
-    state.handoverRecords = [{ id: "handover-1", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日" }];
+    state.handoverRecords = [{ id: "handover-1", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日", qrSalesAmount: 125, posSalesAmount: 300, totalSalesAmount: 425 }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state.handoverRecords).toEqual(state.handoverRecords);
+  });
+
+  it("仍可讀取 v12 舊交班記錄，保留沒有來源金額快照的狀態", () => {
+    const backup = createBackup();
+    backup.version = 12;
+    backup.state.handoverRecords = [{ id: "old-handover", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日" }];
+    const parsed = parsePosBackup(JSON.stringify(backup));
+    expect(parsed.version).toBe(12);
+    expect(normalizePosState(parsed.state as PosState).handoverRecords?.[0]).toEqual(backup.state.handoverRecords[0]);
+  });
+
+  it("rejects partial handover amount snapshots instead of interpreting missing amounts as zero", () => {
+    const backup = createBackup();
+    backup.state.handoverRecords = [{ id: "partial-handover", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日", qrSalesAmount: 125, totalSalesAmount: 425 }];
+    expect(() => parsePosBackup(JSON.stringify(backup))).toThrow("備份欄位或圖片資料不完整");
   });
 
   it("round-trips merchant business profile in v6 backup", () => {
@@ -104,7 +119,7 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(12);
+    expect(parsed.version).toBe(13);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);

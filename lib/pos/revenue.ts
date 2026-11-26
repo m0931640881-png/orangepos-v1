@@ -1,5 +1,5 @@
 import { getOrderStatus } from "./orders";
-import { lineUnitTotal, type HandoverPeriod, type HandoverRecord, type Order } from "./types";
+import { lineUnitTotal, type HandoverPeriod, type HandoverRecord, type Order, type OrderSource } from "./types";
 
 export type RevenuePeriod = HandoverPeriod;
 export type RevenueEventKind = "銷售" | "反結帳" | "品項退貨";
@@ -9,6 +9,7 @@ export type RevenueEvent = {
   kind: RevenueEventKind;
   orderId: string;
   orderNumber: string;
+  source: OrderSource;
   description: string;
   quantity: number;
   /** Sales are positive; reversal and return adjustments are negative. */
@@ -20,6 +21,8 @@ export type HandoverReport = {
   periodLabel: string;
   startAt: string;
   endAt: string;
+  qrSalesAmount: number;
+  posSalesAmount: number;
   salesAmount: number;
   settledOrderCount: number;
   productQuantity: number;
@@ -30,6 +33,9 @@ export type HandoverReport = {
   handoverCount: number;
   handoverRecords: HandoverRecord[];
   events: RevenueEvent[];
+  shiftQrSalesAmount?: number;
+  shiftPosSalesAmount?: number;
+  shiftSalesAmount?: number;
   shiftNetRevenue?: number;
 };
 
@@ -71,6 +77,10 @@ function dateMs(value: string): number | null {
 function isWithin(value: string, startMs: number, endMs: number): boolean {
   const timestamp = dateMs(value);
   return timestamp !== null && timestamp >= startMs && timestamp < endMs;
+}
+
+function orderSource(order: Order): OrderSource {
+  return order.source === "qr" ? "qr" : "pos";
 }
 
 function isSettled(order: Order): boolean {
@@ -142,6 +152,7 @@ export function buildHandoverReport(
         kind: "銷售",
         orderId: order.id,
         orderNumber: order.number,
+        source: orderSource(order),
         description: orderDescription(order),
         quantity: order.lines.reduce((sum, line) => sum + line.quantity, 0),
         amount: roundMoney(order.subtotal),
@@ -156,6 +167,7 @@ export function buildHandoverReport(
           kind: "品項退貨",
           orderId: order.id,
           orderNumber: order.number,
+          source: orderSource(order),
           description: record.description,
           quantity: record.quantity,
           amount: -record.amount,
@@ -178,6 +190,7 @@ export function buildHandoverReport(
         kind: "反結帳",
         orderId: order.id,
         orderNumber: order.number,
+        source: orderSource(order),
         description: orderDescription(order),
         quantity: 0,
         amount: -reversalAmount,
@@ -186,9 +199,12 @@ export function buildHandoverReport(
   }
 
   events.sort((left, right) => (dateMs(left.occurredAt) ?? 0) - (dateMs(right.occurredAt) ?? 0));
-  const salesAmount = events.filter((event) => event.kind === "銷售").reduce((sum, event) => sum + event.amount, 0);
-  const settledOrderCount = events.filter((event) => event.kind === "銷售").length;
-  const productQuantity = events.filter((event) => event.kind === "銷售").reduce((sum, event) => sum + event.quantity, 0);
+  const salesEvents = events.filter((event) => event.kind === "銷售");
+  const qrSalesAmount = roundMoney(salesEvents.filter((event) => event.source === "qr").reduce((sum, event) => sum + event.amount, 0));
+  const posSalesAmount = roundMoney(salesEvents.filter((event) => event.source === "pos").reduce((sum, event) => sum + event.amount, 0));
+  const salesAmount = roundMoney(qrSalesAmount + posSalesAmount);
+  const settledOrderCount = salesEvents.length;
+  const productQuantity = salesEvents.reduce((sum, event) => sum + event.quantity, 0);
   const reversalEvents = events.filter((event) => event.kind === "反結帳");
   const returnEvents = events.filter((event) => event.kind === "品項退貨");
   const reversalAmount = -reversalEvents.reduce((sum, event) => sum + event.amount, 0);
@@ -199,6 +215,8 @@ export function buildHandoverReport(
     periodLabel: formatRevenuePeriodLabel(anchor, period),
     startAt: start.toISOString(),
     endAt: end.toISOString(),
+    qrSalesAmount,
+    posSalesAmount,
     salesAmount: roundMoney(salesAmount),
     settledOrderCount,
     productQuantity,

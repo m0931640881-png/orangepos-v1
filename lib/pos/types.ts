@@ -32,7 +32,15 @@ export type Order = {
 };
 export type EmailRecipientGroups = [string, string];
 export type HandoverPeriod = "day" | "month" | "year";
-export type HandoverRecord = { id: string; recordedAt: string; reportPeriod: HandoverPeriod; reportLabel: string };
+export type HandoverRecord = {
+  id: string;
+  recordedAt: string;
+  reportPeriod: HandoverPeriod;
+  reportLabel: string;
+  qrSalesAmount?: number;
+  posSalesAmount?: number;
+  totalSalesAmount?: number;
+};
 export type Employee = { id: string; employeeNumber: string; name: string };
 export type AttendanceRecord = { id: string; employeeId: string; clockIn: string; clockOut?: string };
 export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };

@@ -41,6 +41,14 @@ function localTimestamp(value: string): string {
   return Number.isFinite(date.getTime()) ? date.toLocaleString("zh-TW", { hour12: false }) : value;
 }
 
+function handoverSalesSummary(record: HandoverRecord): string {
+  const amounts = [record.qrSalesAmount, record.posSalesAmount, record.totalSalesAmount];
+  const presentCount = amounts.filter((amount) => amount !== undefined).length;
+  if (presentCount === 0) return "舊記錄無來源金額快照";
+  if (presentCount !== amounts.length) return "交班分項快照不完整";
+  return `掃碼 ${money(record.qrSalesAmount!)} · 前台 ${money(record.posSalesAmount!)} · 合計 ${money(record.totalSalesAmount!)}`;
+}
+
 function movePeriod(date: Date, period: RevenuePeriod, delta: number): Date {
   const next = new Date(date);
   if (period === "day") next.setDate(next.getDate() + delta);
@@ -143,14 +151,22 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
     setNotice("");
     let handoverSaved = false;
     try {
+      const recordedDate = new Date();
+      const closingShiftReport = buildCurrentShiftReport(orders, recordedDate, handoverRecords);
       const record: HandoverRecord = {
         id: `handover-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-        recordedAt: new Date().toISOString(),
+        recordedAt: recordedDate.toISOString(),
         reportPeriod: period,
         reportLabel: report.periodLabel,
+        qrSalesAmount: closingShiftReport.qrSalesAmount,
+        posSalesAmount: closingShiftReport.posSalesAmount,
+        totalSalesAmount: closingShiftReport.salesAmount,
       };
       const emailReport = buildHandoverReport(orders, period, anchor, [...handoverRecords, record]);
-      emailReport.shiftNetRevenue = shiftReport.netRevenue;
+      emailReport.shiftQrSalesAmount = closingShiftReport.qrSalesAmount;
+      emailReport.shiftPosSalesAmount = closingShiftReport.posSalesAmount;
+      emailReport.shiftSalesAmount = closingShiftReport.salesAmount;
+      emailReport.shiftNetRevenue = closingShiftReport.netRevenue;
       await onRecordHandover(record);
       handoverSaved = true;
       const result = await sendHandoverEmail(emailReport, recipients);
@@ -235,17 +251,24 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         </Pressable>
       </View>
       <View style={styles.shiftSummary}>
-        <Text style={styles.shiftTitle}>本班淨營收</Text>
-        <Text style={styles.shiftValue}>{money(shiftReport.netRevenue)}</Text>
+        <Text style={styles.shiftTitle}>本班銷售金額</Text>
+        <View style={styles.shiftBreakdown}>
+          <Text style={styles.shiftBreakdownItem}>掃碼 {money(shiftReport.qrSalesAmount)}</Text>
+          <Text style={styles.shiftBreakdownItem}>前台 {money(shiftReport.posSalesAmount)}</Text>
+          <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {money(shiftReport.salesAmount)}</Text>
+        </View>
+        <Text style={styles.shiftNetLine}>本班淨營收：{money(shiftReport.netRevenue)}</Text>
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
       </View>
       {report.handoverRecords.length > 0 && <View style={styles.historyBox}>
         <Text style={styles.historyTitle}>本期記錄時間</Text>
-        {report.handoverRecords.slice(-3).reverse().map((record) => <Text key={record.id} style={styles.historyEntry}>{localTimestamp(record.recordedAt)} · 報表：{record.reportLabel}</Text>)}
+        {report.handoverRecords.slice(-3).reverse().map((record) => <Text key={record.id} style={styles.historyEntry}>{localTimestamp(record.recordedAt)} · 報表：{record.reportLabel} · {handoverSalesSummary(record)}</Text>)}
       </View>}
 
       <View style={styles.metricGrid}>
-        <View style={{ width: metricWidth }}><MetricCard label="銷售金額" value={money(report.salesAmount)} detail="依結帳單建立時間" tone="orange" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="掃碼訂單金額" value={money(report.qrSalesAmount)} detail="已結帳 QR 訂單" tone="orange" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="前台訂單金額" value={money(report.posSalesAmount)} detail="櫃檯收銀訂單" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="總銷售金額" value={money(report.salesAmount)} detail="掃碼＋前台" tone="orange" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="已結帳訂單數" value={report.settledOrderCount.toLocaleString("zh-TW")} detail="每張單據計 1 筆" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="商品銷售數量" value={report.productQuantity.toLocaleString("zh-TW")} detail="按商品件數加總" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="反結帳金額" value={money(report.reversalAmount)} detail={`${report.reversalCount} 筆反結帳`} tone="danger" /></View>
@@ -329,7 +352,10 @@ const styles = StyleSheet.create({
   recordButtonText: { color: "white", fontSize: 11, fontWeight: "900" },
   shiftSummary: { borderRadius: 11, borderWidth: 1, borderColor: "#C7E2D0", backgroundColor: "#EFF7F1", paddingHorizontal: 12, paddingVertical: 10, gap: 3 },
   shiftTitle: { color: C.green, fontSize: 11, fontWeight: "800" },
-  shiftValue: { color: C.green, fontSize: 22, fontWeight: "900" },
+  shiftBreakdown: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 3 },
+  shiftBreakdownItem: { color: C.ink, fontSize: 12, fontWeight: "800" },
+  shiftTotal: { color: C.green, fontWeight: "900" },
+  shiftNetLine: { color: C.green, fontSize: 12, fontWeight: "900", marginTop: 2 },
   shiftHint: { color: C.muted, fontSize: 10, lineHeight: 15 },
   historyBox: { borderRadius: 9, backgroundColor: "white", borderWidth: 1, borderColor: C.line, padding: 9, gap: 4 },
   historyTitle: { color: C.ink, fontSize: 10, fontWeight: "900" },
