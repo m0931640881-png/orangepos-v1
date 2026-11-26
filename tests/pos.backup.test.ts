@@ -3,6 +3,7 @@ import { isDeviceLocalBackupTreeUri, parsePosBackup, serializePosBackup } from "
 import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
 import { normalizePosState, type PosState } from "../lib/pos/types";
+import { buildPosBackupWorkbook, parsePosBackupWorkbook } from "../lib/pos/backup-workbook";
 
 function createBackup() {
   return JSON.parse(serializePosBackup(structuredClone(seedState), {})) as Record<string, any>;
@@ -22,6 +23,19 @@ describe("POS local JSON backup", () => {
     expect(parsed.format).toBe("orangepos-local-backup");
     expect(parsed.version).toBe(17);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
+  });
+
+  it("round-trips a complete POS backup through an Excel workbook", () => {
+    const state = structuredClone(seedState);
+    state.products[0].imageUri = "file:///local/photo.png";
+    state.orders.push({ id: "xlsx-order", number: "T001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
+    const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/SswAAAAASUVORK5CYII=";
+    const jsonBackup = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
+    const parsed = parsePosBackupWorkbook(buildPosBackupWorkbook(jsonBackup));
+    expect(parsed.format).toBe("orangepos-local-backup");
+    expect(parsed.version).toBe(17);
+    expect(parsed.state).toEqual(jsonBackup.state);
+    expect(parsed.images).toEqual(jsonBackup.images);
   });
 
   it("round-trips deleted employee state while retaining historical attendance records", () => {

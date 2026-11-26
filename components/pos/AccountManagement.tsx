@@ -70,13 +70,13 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
     try {
       await onSaveLocalBackup(draft);
     } catch (error) {
-      setLocalNotice(error instanceof Error ? error.message : "本機 JSON 備份失敗；請稍後重試。");
+      setLocalNotice(error instanceof Error ? error.message : "本機 Excel 備份失敗；請稍後重試。");
     }
   };
 
   return <View style={styles.root}>
     <View style={styles.section}>
-      <View style={styles.sectionHeader}><View style={styles.icon}><Text style={styles.iconText}>店</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>商家基本資料</Text><Text style={styles.caption}>只保存在此裝置，並納入 JSON 還原備份。</Text></View></View>
+      <View style={styles.sectionHeader}><View style={styles.icon}><Text style={styles.iconText}>店</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>商家基本資料</Text><Text style={styles.caption}>只保存在此裝置，並納入 Excel 還原備份。</Text></View></View>
       <Field label="商家／店家名稱" value={draft.businessName} onChange={(value) => update("businessName", value)} placeholder="例如：橘點餐飲" />
       <Field label="聯絡人" value={draft.contactName} onChange={(value) => update("contactName", value)} placeholder="選填" />
       <Field label="聯絡電話" value={draft.phone} onChange={(value) => update("phone", value)} placeholder="選填" keyboardType="phone-pad" />
@@ -88,14 +88,14 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
     </View>
 
     <View style={styles.section}>
-      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>備</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>資料備份／還原</Text><Text style={styles.caption}>產生包含商品圖片、訂單、Email 設定及商家資料的 JSON 備份。</Text></View></View>
-      <Pressable disabled={busy} onPress={() => void createLocalBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "正在保存備份…" : "一鍵備份至裝置「橘點POS」資料夾"}</Text></Pressable>
+      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>備</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>資料備份／還原</Text><Text style={styles.caption}>使用 Excel 活頁簿（.xlsx）保存商品、訂單、設定、商家資料與商品圖片。</Text></View></View>
+      <Pressable disabled={busy} onPress={() => void createLocalBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "正在保存 Excel 備份…" : "一鍵備份至裝置「橘點POS」資料夾"}</Text></Pressable>
       <Text style={styles.label}>備份 Email 收件組（沿用交班報表設定）</Text>
       <View style={styles.groupRow}>{([0, 1] as const).map((index) => <Pressable key={index} onPress={() => setSelectedGroup(index)} style={[styles.groupChip, selectedGroup === index && styles.groupChipSelected]}><Text style={[styles.groupText, selectedGroup === index && styles.groupTextSelected]}>收件組 {index + 1}{emailGroups[index].trim() ? " · 已設定" : " · 空白"}</Text></Pressable>)}</View>
-      <Pressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "正在建立備份…" : "備份至本機並建立 Email 草稿"}</Text></Pressable>
+      <Pressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "正在建立 Excel 備份…" : "備份至本機並建立 Email 草稿"}</Text></Pressable>
       <Pressable disabled={busy} onPress={() => void onImportBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>選取還原檔並匯入</Text></Pressable>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-      <Text style={styles.warning}>Android 首次備份會請你選擇裝置共用儲存位置，並在其中建立可見的「橘點POS」資料夾；之後沿用已授權位置。Web 以下載保存，iOS 存於 App 文件區。Email 僅建立草稿，需你確認寄出。匯入前會驗證檔案並再次確認，還原會取代目前資料。</Text>
+      <Text style={styles.warning}>Android 首次備份會請你選擇裝置共用儲存位置，並在其中建立可見的「橘點POS」資料夾；之後沿用已授權位置。Web 以下載保存，iOS 存於 App 文件區。Email 僅建立草稿，需你確認寄出。此 Excel 活頁簿供橘點 POS 還原使用，請勿手動編輯；匯入前會驗證檔案並再次確認，還原會取代目前資料。舊版 JSON 備份仍可匯入。</Text>
     </View>
   </View>;
 }

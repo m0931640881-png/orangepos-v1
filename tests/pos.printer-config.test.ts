@@ -21,6 +21,24 @@ describe("印表機型號選項", () => {
     expect(new Set(PRINTER_MODEL_PRESETS.map((preset) => preset.id)).size).toBe(PRINTER_MODEL_PRESETS.length);
   });
 
+  it("提供使用者指定的型號清單及其連線提示，未知指令集不預設相容", () => {
+    const byId = new Map(PRINTER_MODEL_PRESETS.map((preset) => [preset.id, preset]));
+    expect(byId.get("star-tsp654iibi")).toMatchObject({ brand: "Star", model: "TSP654IIBI", connection: "bluetooth", protocol: "unknown" });
+    expect(byId.get("star-tsp143iiilan")).toMatchObject({ model: "TSP143IIILAN", connection: "network", protocol: "unknown" });
+    expect(byId.get("star-mpop")).toMatchObject({ model: "mPOP", connection: "bluetooth", protocol: "unknown" });
+    expect(byId.get("star-mc-print3")?.model).toBe("mC-Print3");
+    expect(byId.get("epson-tm-t20ii")).toMatchObject({ model: "TM-T20II", connection: "network", protocol: "unknown" });
+    expect(byId.get("epson-tm-t88v")).toMatchObject({ model: "TM-T88V", connection: "network", protocol: "unknown" });
+    expect(byId.get("epson-tm-m30")?.protocol).toBe("epos");
+    expect(byId.get("sunmi")?.brand).toBe("Sunmi");
+    expect(byId.has("posiflex-6900")).toBe(true);
+    expect(byId.has("xprinter-xp-q800")).toBe(true);
+    expect(byId.has("gprinter-gp-58130iic")).toBe(true);
+    expect(byId.has("gprinter-gp-u80300i")).toBe(true);
+    expect(byId.has("gprinter-gp-l80250i")).toBe(true);
+    expect(byId.has("other-custom")).toBe(true);
+  });
+
   it("預設 TM-m30 使用 ePOS，但網路介面仍未設定且不宣稱已連線", () => {
     const settings = createDefaultPrinterSettings();
     expect(settings.devices[0].protocol).toBe("epos");

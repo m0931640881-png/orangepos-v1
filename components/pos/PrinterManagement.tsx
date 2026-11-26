@@ -147,7 +147,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
       </Pressable>)}
     </View>}
 
-    <Text style={s.localNote}>打印設定與商品標籤開關會保存於本機並納入 JSON 備份。電子發票服務憑證不寫入備份檔。</Text>
+    <Text style={s.localNote}>打印設定與商品標籤開關會保存於本機並納入 Excel 活頁簿備份。電子發票服務憑證不寫入備份檔。</Text>
   </View>;
 }
 
@@ -236,12 +236,18 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
 
     <View style={s.controlBlock}>
       <Text style={s.fieldLabel}>印表機品牌與機型</Text>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: modelsOpen }} onPress={() => setModelsOpen((open) => !open)} style={s.modelPickerButton}>
-        <Text style={[s.modelPickerText, !device.model && s.modelPickerPlaceholder]}>{device.brand || device.model ? `${device.brand} ${device.model}`.trim() : "選擇機型（可向下滑動）"}</Text>
+      <Pressable accessibilityRole="button" accessibilityHint="展開後可上下滑動選擇機型" accessibilityState={{ expanded: modelsOpen }} onPress={() => setModelsOpen((open) => !open)} style={s.modelPickerButton}>
+        <Text style={[s.modelPickerText, !device.model && s.modelPickerPlaceholder]}>{device.brand || device.model ? `${device.brand} ${device.model}`.trim() : "選擇機型（清單可上下滑動）"}</Text>
         <Text style={s.modelPickerArrow}>{modelsOpen ? "⌃" : "⌄"}</Text>
       </Pressable>
       {modelsOpen && <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={s.modelList}>
-        {PRINTER_MODEL_PRESETS.map((preset) => <Pressable key={preset.id} accessibilityRole="button" onPress={() => { onChange({ brand: preset.brand, model: preset.model, protocol: preset.protocol, ...(preset.protocol === "epos" && device.connection === "network" && (!device.port || device.port === DEFAULT_NETWORK_PRINTER_PORT) ? { port: 80 } : {}) }); setModelsOpen(false); }} style={s.modelOption}>
+        {PRINTER_MODEL_PRESETS.map((preset) => <Pressable key={preset.id} accessibilityRole="button" accessibilityState={{ selected: Boolean(preset.brand || preset.model) && device.brand === preset.brand && device.model === preset.model }} onPress={() => {
+          const nextConnection = preset.connection ?? device.connection;
+          const currentDefaultPort = device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT;
+          const nextDefaultPort = preset.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT;
+          onChange({ brand: preset.brand, model: preset.model, protocol: preset.protocol, ...(preset.connection ? { connection: preset.connection } : {}), ...(nextConnection === "network" && (!device.port || device.port === currentDefaultPort) ? { port: nextDefaultPort } : {}) });
+          setModelsOpen(false);
+        }} style={s.modelOption}>
           <Text style={s.modelOptionTitle}>{preset.label}</Text>
           <Text style={s.helpText}>{preset.protocol === "escpos" ? "選取後標記為 ESC/POS；仍需實機核對" : preset.protocol === "epos" ? "支援 ePOS 網路測試列印；仍需設定 IP 並用實機核對" : "需填寫／核對完整型號及命令集"}</Text>
         </Pressable>)}
@@ -483,7 +489,7 @@ const s = StyleSheet.create({
   modelPickerText: { color: C.ink, fontSize: 15, fontWeight: "700" },
   modelPickerPlaceholder: { color: C.muted },
   modelPickerArrow: { color: C.orangeDark, fontSize: 16, fontWeight: "900" },
-  modelList: { maxHeight: 190, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: C.paper },
+  modelList: { maxHeight: 260, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: C.paper },
   modelOption: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, gap: 2 },
   modelOptionTitle: { color: C.ink, fontSize: 12, fontWeight: "800" },
   inlineSelectButton: { minHeight: 42, borderBottomWidth: 1, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 0 },

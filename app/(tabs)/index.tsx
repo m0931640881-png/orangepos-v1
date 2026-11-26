@@ -595,7 +595,7 @@ export default function HomeScreen() {
       commitData(backupState);
       const localPath = await savePosBackupToLocalFolder(backupState);
       const emailNotice = await emailPosBackup(backupState, recipients);
-      setBackupNotice(`JSON 已保存：${localPath}。${emailNotice}`);
+      setBackupNotice(`Excel 備份已保存：${localPath}。${emailNotice}`);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "未知錯誤";
       setBackupNotice(localStateSaved ? `商家資料已保存於本機，但還原檔或郵件流程未完成：${detail}` : `本機資料保存失敗，還原檔未建立：${detail}`);
@@ -615,7 +615,7 @@ export default function HomeScreen() {
       setBackupNotice(`一鍵備份完成：${destination}`);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "未知錯誤";
-      setBackupNotice(stateSaved ? `商家資料已保存於本機，但 JSON 備份未完成：${detail}` : `本機資料保存失敗，JSON 備份未建立：${detail}`);
+      setBackupNotice(stateSaved ? `商家資料已保存於本機，但 Excel 備份未完成：${detail}` : `本機資料保存失敗，Excel 備份未建立：${detail}`);
     } finally { setBackupBusy(false); }
   };
   const handleImportBackup = async () => {
