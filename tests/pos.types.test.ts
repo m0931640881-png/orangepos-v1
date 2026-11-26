@@ -46,3 +46,18 @@ describe("POS 點餐顯示偏好", () => {
     expect(normalizePosState(state).productDisplay).toEqual({ showImages: false, fontSize: "medium" });
   });
 });
+
+describe("印表機紙張寬度本機設定", () => {
+  it("舊設備缺少紙寬欄位時預設為 80 毫米", () => {
+    const state = structuredClone(seedState);
+    for (const device of state.printerSettings!.devices) delete (device as Partial<typeof device>).paperWidth;
+    expect(normalizePosState(state).printerSettings?.devices.map((device) => device.paperWidth)).toEqual(["80", "80"]);
+  });
+
+  it("保留 58 毫米與 80 毫米設備紙寬", () => {
+    const state = structuredClone(seedState);
+    state.printerSettings!.devices[0].paperWidth = "58";
+    state.printerSettings!.devices[1].paperWidth = "80";
+    expect(normalizePosState(state).printerSettings?.devices.map((device) => device.paperWidth)).toEqual(["58", "80"]);
+  });
+});

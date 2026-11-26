@@ -37,6 +37,7 @@ export type ProductDisplayPreferences = { showImages: boolean; fontSize: Product
 
 export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "usb";
 export type PrinterProtocol = "unknown" | "escpos" | "vendor";
+export type PrinterPaperWidth = "58" | "80";
 export type PrintAlignment = "left" | "center" | "right";
 export type PrinterFontSize = "small" | "medium" | "large";
 export type LabelSize = "35x25" | "40x30";
@@ -45,6 +46,7 @@ export type PrinterDevice = {
   name: string;
   brand: string;
   model: string;
+  paperWidth: PrinterPaperWidth;
   connection: PrinterConnectionType;
   protocol: PrinterProtocol;
   address: string;
@@ -105,6 +107,7 @@ const defaultDevice = (id: string, name: string, brand: string, model: string): 
   name,
   brand,
   model,
+  paperWidth: "80",
   connection: "unset",
   address: "",
   port: null,
@@ -163,6 +166,7 @@ function normalizePrinterDevice(value: unknown): PrinterDevice | null {
     name: safeText(source.name, "印表機"),
     brand: safeText(source.brand),
     model: safeText(source.model),
+    paperWidth: source.paperWidth === "58" ? "58" : "80",
     connection,
     protocol,
     address: safeText(source.address, "", 300),

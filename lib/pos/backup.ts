@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 10;
+export const POS_BACKUP_VERSION = 11;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 const id = z.string().min(1).max(200);
@@ -38,6 +38,7 @@ const printerDeviceSchema = z.object({
   name: z.string().max(200),
   brand: z.string().max(200),
   model: z.string().max(200),
+  paperWidth: z.enum(["58", "80"]).optional(),
   connection: z.enum(["unset", "network", "bluetooth", "usb"]),
   protocol: z.enum(["unknown", "escpos", "vendor"]).optional(),
   address: z.string().max(300),
@@ -129,7 +130,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

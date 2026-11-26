@@ -14,7 +14,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(10);
+    expect(parsed.version).toBe(11);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -76,11 +76,13 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.productDisplay).toEqual(state.productDisplay);
   });
 
-  it("round-trips local printer settings and product label flags in v8 backup", () => {
+  it("round-trips local printer settings, paper widths and product label flags", () => {
     const state = structuredClone(seedState);
     state.products[0].printLabel = true;
+    state.printerSettings!.devices[0].paperWidth = "58";
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state.printerSettings).toEqual(state.printerSettings);
+    expect(parsed.state.printerSettings?.devices[0].paperWidth).toBe("58");
     expect(parsed.state.products[0].printLabel).toBe(true);
   });
 
@@ -89,19 +91,25 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(10);
+    expect(parsed.version).toBe(11);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);
   });
 
-  it("reads v9 printer devices without protocol and defaults them to unconfirmed", () => {
-    const backup = createBackup();
-    backup.version = 9;
-    for (const device of backup.state.printerSettings.devices) delete device.protocol;
-    const parsed = parsePosBackup(JSON.stringify(backup));
-    const normalized = normalizePosState(parsed.state as unknown as PosState);
-    expect(normalized.printerSettings?.devices[0].protocol).toBe("unknown");
+  it("reads v9 and v10 printer devices without paper width and defaults it to 80 millimetres", () => {
+    for (const version of [9, 10]) {
+      const backup = createBackup();
+      backup.version = version;
+      for (const device of backup.state.printerSettings.devices) {
+        delete device.paperWidth;
+        if (version === 9) delete device.protocol;
+      }
+      const parsed = parsePosBackup(JSON.stringify(backup));
+      const normalized = normalizePosState(parsed.state as unknown as PosState);
+      expect(normalized.printerSettings?.devices[0].protocol).toBe("unknown");
+      expect(normalized.printerSettings?.devices[0].paperWidth).toBe("80");
+    }
   });
 
   it("continues to read v1-v8 backups without employee or attendance data", () => {

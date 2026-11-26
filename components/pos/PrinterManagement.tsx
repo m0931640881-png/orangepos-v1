@@ -4,11 +4,11 @@ import type {
   Category,
   KitchenPrinterRoute,
   LabelSize,
-  PrinterConnectionType,
   PrinterDevice,
   PrinterProtocol,
   PrinterFontSize,
   PrinterLayout,
+  PrinterPaperWidth,
   PrinterSettings,
   PrintAlignment,
   Product,
@@ -34,7 +34,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
     ...settings,
     devices: settings.devices.map((device) => device.id === deviceId ? { ...device, ...patch } : device),
   });
-  const createDevice = (name: string): PrinterDevice => ({ id: makeId("printer"), name, brand: "", model: "", connection: "unset", protocol: "unknown", address: "", port: null });
+  const createDevice = (name: string): PrinterDevice => ({ id: makeId("printer"), name, brand: "", model: "", paperWidth: "80", connection: "unset", protocol: "unknown", address: "", port: null });
   const updateKitchenRoutes = (routes: KitchenPrinterRoute[]) => onChange({ ...settings, kitchen: { ...settings.kitchen, routes } });
   const updateReceiptLayout = (patch: Partial<PrinterLayout>) => onChange({ ...settings, receipt: { ...settings.receipt, layout: { ...settings.receipt.layout, ...patch } } });
   const updateKitchenLayout = (patch: Partial<PrinterLayout>) => onChange({ ...settings, kitchen: { ...settings.kitchen, layout: { ...settings.kitchen.layout, ...patch } } });
@@ -74,7 +74,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為收據／發票印表機。</Text>
       </View>
-      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} />}
+      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} showPaperWidth />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <InvoiceSetup settings={settings} onChange={onChange} />}
     </View>}
@@ -85,7 +85,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         const device = settings.devices.find((candidate) => candidate.id === route.deviceId);
         return <View key={route.id} style={s.routeCard}>
           <View style={s.rowBetween}><Text style={s.cardTitle}>廚房機 {index + 1}</Text><Pressable onPress={() => updateKitchenRoutes(settings.kitchen.routes.filter((item) => item.id !== route.id))} style={s.removeButton}><Text style={s.removeText}>移除此路由</Text></Pressable></View>
-          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} />}
+          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} showPaperWidth />}
           <Text style={s.fieldLabel}>依分類分流（選取分類後，該分類商品會送到此機）</Text>
           <View style={s.chips}>{categories.map((category) => <ToggleChip key={category.id} label={category.name} selected={route.categoryIds.includes(category.id)} onPress={() => updateRoute(route.id, { categoryIds: toggleId(route.categoryIds, category.id) })} />)}</View>
           <Text style={s.fieldLabel}>額外指定商品</Text>
@@ -130,8 +130,9 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
   return <View style={s.controlBlock}><Text style={s.fieldLabel}>{label}</Text><View style={s.choiceRow}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[s.choice, value === option.value && s.choiceSelected]}><Text style={[s.choiceText, value === option.value && s.choiceTextSelected]}>{option.label}</Text></Pressable>)}</View></View>;
 }
 
-function DeviceEditor({ device, onChange }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void }) {
+function DeviceEditor({ device, onChange, showPaperWidth = false }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void; showPaperWidth?: boolean }) {
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [portOpen, setPortOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanNotice, setScanNotice] = useState("");
   const [foundDevices, setFoundDevices] = useState<DiscoveredBluetoothDevice[]>([]);
@@ -154,7 +155,10 @@ function DeviceEditor({ device, onChange }: { device: PrinterDevice; onChange: (
 
   return <View style={s.deviceCard}>
     <View style={s.deviceHeading}><View style={{ flex: 1 }}><Text style={s.cardTitle}>{device.name || device.model || "印表機設備"}</Text><Text style={s.helpText}>設定僅存本機；目前未驗證連線或出紙。</Text></View><Text style={s.deviceBadge}>{device.connection === "unset" ? "未設定" : "設定中"}</Text></View>
-    <TextInput value={device.name} onChangeText={(name) => onChange({ name })} placeholder="設備名稱，例如：收據機" style={s.input} />
+    <View style={s.referenceField}>
+      <Text style={s.fieldLabel}>名稱</Text>
+      <TextInput value={device.name} onChangeText={(name) => onChange({ name })} placeholder="打印機" style={s.referenceInput} />
+    </View>
 
     <View style={s.controlBlock}>
       <Text style={s.fieldLabel}>印表機品牌與機型</Text>
@@ -172,28 +176,29 @@ function DeviceEditor({ device, onChange }: { device: PrinterDevice; onChange: (
       <Text style={s.helpText}>清單只是快速填寫；完整型號、介面及功能支援仍須依原廠資料確認。</Text>
     </View>
 
-    <View style={s.controlBlock}>
-      <Text style={s.fieldLabel}>連線介面</Text>
-      <View style={s.connectionOptions}>{([
-        ["usb", "USB", "有線連接"], ["bluetooth", "藍牙", "Classic／SPP"], ["network", "網口", "Wi‑Fi／LAN"],
-      ] as const).map(([connection, label, detail]) => <Pressable key={connection} accessibilityRole="button" accessibilityState={{ selected: device.connection === connection }} onPress={() => { setFoundDevices([]); setScanNotice(""); onChange({ connection: connection as PrinterConnectionType, ...(connection === "network" ? { port: device.port ?? DEFAULT_NETWORK_PRINTER_PORT } : {}) }); }} style={[s.connectionOption, device.connection === connection && s.connectionOptionSelected]}>
-        <Text style={[s.connectionOptionTitle, device.connection === connection && s.connectionOptionTextSelected]}>{label}</Text><Text style={[s.connectionOptionDetail, device.connection === connection && s.connectionOptionTextSelected]}>{detail}</Text>
-      </Pressable>)}</View>
-    </View>
+    <InlineSelect label="介面" value={device.connection} options={[
+      { value: "unset", label: "請選擇" }, { value: "network", label: "乙太網路" }, { value: "bluetooth", label: "藍牙" }, { value: "usb", label: "USB" },
+    ]} onChange={(connection) => { setFoundDevices([]); setScanNotice(""); onChange({ connection, ...(connection === "network" ? { port: device.port ?? DEFAULT_NETWORK_PRINTER_PORT } : {}) }); }} />
 
     {device.connection === "network" && <View style={s.connectionPanel}>
-      <Text style={s.fieldLabel}>網口 IP 位址與 TCP 埠</Text>
-      <View style={s.twoFields}><TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="例如 192.168.1.50" autoCapitalize="none" keyboardType="decimal-pad" style={[s.input, { flex: 2 }]} /><TextInput value={String(device.port ?? DEFAULT_NETWORK_PRINTER_PORT)} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder="9100" keyboardType="numeric" style={[s.input, { flex: 1 }]} /></View>
+      <View style={s.referenceField}>
+        <Text style={s.fieldLabel}>打印機的 IP 位址</Text>
+        <TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="例如 192.168.1.50" autoCapitalize="none" keyboardType="decimal-pad" style={s.referenceInput} />
+      </View>
       {(!isValidIpv4Address(device.address) || !isValidPrinterPort(device.port ?? DEFAULT_NETWORK_PRINTER_PORT)) && <Text accessibilityRole="alert" style={s.validationError}>{networkError}</Text>}
-      <Text style={s.helpText}>只檢查格式，不會測試網路可達性或送出列印資料。常見 RAW 埠為 9100，請以設備設定為準。</Text>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: portOpen }} onPress={() => setPortOpen((open) => !open)} style={s.advancedLink}><Text style={s.advancedLinkText}>TCP 埠設定（目前：{device.port ?? DEFAULT_NETWORK_PRINTER_PORT}） {portOpen ? "−" : "+"}</Text></Pressable>
+      {portOpen && <TextInput value={String(device.port ?? DEFAULT_NETWORK_PRINTER_PORT)} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder="9100" keyboardType="numeric" style={s.input} />}
+      <Text style={s.helpText}>只檢查 IP／埠格式，不會測試網路可達性或送出列印資料。預設 TCP 埠 9100，請以設備設定為準。</Text>
     </View>}
 
     {device.connection === "bluetooth" && <View style={s.connectionPanel}>
-      <Text style={s.fieldLabel}>藍牙設備</Text>
-      <TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="搜尋選取或輸入 MAC／設備位址" autoCapitalize="none" style={s.input} />
-      <Pressable accessibilityRole="button" disabled={scanning || Platform.OS !== "android"} onPress={() => void searchBluetooth()} style={[s.scanButton, (scanning || Platform.OS !== "android") && s.scanButtonDisabled]}>
-        {scanning ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.scanButtonText}>搜尋附近藍牙出單機</Text>}
-      </Pressable>
+      <Text style={s.fieldLabel}>藍牙打印機</Text>
+      <View style={s.bluetoothSearchRow}>
+        <TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="搜尋選取或輸入 MAC／設備位址" autoCapitalize="none" style={[s.referenceInput, { flex: 1 }]} />
+        <Pressable accessibilityRole="button" disabled={scanning || Platform.OS !== "android"} onPress={() => void searchBluetooth()} style={[s.scanButton, (scanning || Platform.OS !== "android") && s.scanButtonDisabled]}>
+          {scanning ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.scanButtonText}>搜尋</Text>}
+        </Pressable>
+      </View>
       {Platform.OS !== "android" && <Text style={s.validationError}>{Platform.OS === "web" ? "Web Preview 無法掃描；請以含藍牙原生模組的 Android 自訂建置使用。" : "目前藍牙 Classic 搜尋僅支援 Android；iOS 不提供此搜尋功能。"}</Text>}
       {!!scanNotice && <Text accessibilityLiveRegion="polite" style={s.helpText}>{scanNotice}</Text>}
       {foundDevices.map((found) => <Pressable key={found.address} onPress={() => { onChange({ connection: "bluetooth", address: found.address, name: found.name === "未命名藍牙裝置" ? device.name : found.name }); setScanNotice(`已選取 ${found.name}；位址已填入，尚未連線驗證。`); }} style={s.foundDevice}>
@@ -203,9 +208,14 @@ function DeviceEditor({ device, onChange }: { device: PrinterDevice; onChange: (
     </View>}
 
     {device.connection === "usb" && <View style={s.connectionPanel}>
-      <Text style={s.fieldLabel}>USB 設定</Text>
-      <Text style={s.helpText}>目前只保存 USB 介面設定。實際列印需 Android USB Host 授權及符合完整機型的原生驅動；尚未啟用 USB 傳輸。</Text>
+      <Text style={s.fieldLabel}>USB 打印機</Text>
+      <View style={s.usbUnavailable}><Text style={s.usbUnavailableText}>沒有可用的 USB 裝置</Text><Text style={s.modelPickerArrow}>⌄</Text></View>
+      <Text style={s.helpText}>目前尚未加入 Android USB Host 裝置搜尋及列印傳輸；此欄不代表已檢查 USB 裝置，請勿視為已連線。</Text>
     </View>}
+
+    {showPaperWidth && <InlineSelect label="紙張寬度" value={device.paperWidth} options={[
+      { value: "58", label: "58 毫米" }, { value: "80", label: "80 毫米" },
+    ]} onChange={(paperWidth) => onChange({ paperWidth: paperWidth as PrinterPaperWidth })} />}
 
     <View style={s.protocolPanel}>
       <ChoiceRow label="列印指令集" value={device.protocol} options={[
@@ -247,6 +257,19 @@ function ToggleChip({ label, selected, onPress }: { label: string; selected: boo
 function StepButton({ label, onPress }: { label: string; onPress: () => void }) {
   return <Pressable onPress={onPress} style={s.stepButton}><Text style={s.stepText}>{label}</Text></Pressable>;
 }
+function InlineSelect<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
+  const [open, setOpen] = useState(false);
+  const selectedLabel = options.find((option) => option.value === value)?.label ?? "請選擇";
+  return <View style={s.controlBlock}>
+    <Text style={s.fieldLabel}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((expanded) => !expanded)} style={s.inlineSelectButton}>
+      <Text style={s.inlineSelectText}>{selectedLabel}</Text><Text style={s.modelPickerArrow}>{open ? "⌃" : "⌄"}</Text>
+    </Pressable>
+    {open && <View style={s.inlineSelectList}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: option.value === value }} onPress={() => { onChange(option.value); setOpen(false); }} style={s.inlineSelectOption}>
+      <Text style={[s.inlineSelectText, option.value === value && s.inlineSelectSelected]}>{option.label}</Text>
+    </Pressable>)}</View>}
+  </View>;
+}
 function toggleId(items: string[], id: string) { return items.includes(id) ? items.filter((item) => item !== id) : [...items, id]; }
 
 const fontOptions: { value: PrinterFontSize; label: string }[] = [
@@ -271,7 +294,9 @@ const s = StyleSheet.create({
   sectionTitle: { color: C.ink, fontSize: 17, fontWeight: "900" },
   helpText: { color: C.muted, fontSize: 11, lineHeight: 16 },
   controlBlock: { gap: 6 },
-  fieldLabel: { color: C.ink, fontSize: 12, fontWeight: "800" },
+  referenceField: { gap: 3 },
+  referenceInput: { minHeight: 42, borderBottomWidth: 1, borderBottomColor: C.line, paddingHorizontal: 0, paddingVertical: 6, color: C.ink, fontSize: 15, backgroundColor: "transparent" },
+  fieldLabel: { color: C.muted, fontSize: 12, fontWeight: "700" },
   choiceRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   choice: { borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 10, paddingVertical: 7 },
   choiceSelected: { borderColor: C.orange, backgroundColor: C.pale },
@@ -286,20 +311,30 @@ const s = StyleSheet.create({
   addSmallText: { color: C.ink, fontSize: 11, fontWeight: "800" },
   deviceHeading: { flexDirection: "row", alignItems: "center", gap: 10 },
   deviceBadge: { borderRadius: 12, backgroundColor: C.pale, color: C.orangeDark, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: "900" },
-  modelPickerButton: { minHeight: 40, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: C.paper, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  modelPickerText: { color: C.ink, fontSize: 12, fontWeight: "800" },
+  modelPickerButton: { minHeight: 42, borderBottomWidth: 1, borderBottomColor: C.line, paddingHorizontal: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  modelPickerText: { color: C.ink, fontSize: 15, fontWeight: "700" },
   modelPickerPlaceholder: { color: C.muted },
   modelPickerArrow: { color: C.orangeDark, fontSize: 16, fontWeight: "900" },
   modelList: { maxHeight: 190, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: C.paper },
   modelOption: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, gap: 2 },
   modelOptionTitle: { color: C.ink, fontSize: 12, fontWeight: "800" },
+  inlineSelectButton: { minHeight: 42, borderBottomWidth: 1, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 0 },
+  inlineSelectText: { color: C.ink, fontSize: 15, fontWeight: "700" },
+  inlineSelectList: { borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: C.paper, overflow: "hidden" },
+  inlineSelectOption: { minHeight: 40, justifyContent: "center", paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
+  inlineSelectSelected: { color: C.orangeDark, fontWeight: "900" },
   connectionOptions: { flexDirection: "row", gap: 7 },
   connectionOption: { flex: 1, minHeight: 54, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 8, paddingVertical: 7, alignItems: "center", justifyContent: "center" },
   connectionOptionSelected: { borderColor: C.orange, backgroundColor: C.pale },
   connectionOptionTitle: { color: C.ink, fontSize: 12, fontWeight: "900" },
   connectionOptionDetail: { color: C.muted, fontSize: 9, marginTop: 2 },
   connectionOptionTextSelected: { color: C.orangeDark },
-  connectionPanel: { borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", padding: 10, gap: 7 },
+  connectionPanel: { gap: 8, paddingTop: 2 },
+  advancedLink: { alignSelf: "flex-start", paddingVertical: 3 },
+  advancedLinkText: { color: C.orangeDark, fontSize: 11, fontWeight: "800" },
+  bluetoothSearchRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
+  usbUnavailable: { minHeight: 42, borderBottomWidth: 1, borderBottomColor: C.line, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  usbUnavailableText: { color: C.muted, fontSize: 15, fontWeight: "700" },
   validationError: { color: C.red, fontSize: 11, lineHeight: 16, fontWeight: "700" },
   scanButton: { minHeight: 40, borderRadius: 9, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   scanButtonDisabled: { opacity: 0.48 },
@@ -308,7 +343,7 @@ const s = StyleSheet.create({
   foundDeviceName: { color: C.ink, fontSize: 12, fontWeight: "800" },
   foundDeviceAction: { color: C.orangeDark, fontSize: 11, fontWeight: "900" },
   protocolPanel: { borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: C.cream, padding: 10, gap: 6 },
-  deviceCard: { borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", padding: 11, gap: 8 },
+  deviceCard: { borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", padding: 13, gap: 11 },
   cardTitle: { color: C.ink, fontSize: 13, fontWeight: "900" },
   input: { minHeight: 38, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 10, paddingVertical: 7, color: C.ink, fontSize: 12 },
   twoFields: { flexDirection: "row", gap: 7 },
