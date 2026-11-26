@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type {
   Category,
   KitchenPrinterRoute,
@@ -14,6 +14,7 @@ import type {
   Product,
 } from "@/lib/pos/types";
 import { DEFAULT_NETWORK_PRINTER_PORT, isValidIpv4Address, isValidPrinterPort, PRINTER_MODEL_PRESETS, validateNetworkPrinterAddress } from "@/lib/pos/printer-catalog";
+import { removePrinterDevice } from "@/lib/pos/printer-settings";
 import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A9472A" };
@@ -34,6 +35,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
     ...settings,
     devices: settings.devices.map((device) => device.id === deviceId ? { ...device, ...patch } : device),
   });
+  const removeDevice = (deviceId: string) => onChange(removePrinterDevice(settings, deviceId));
   const createDevice = (name: string): PrinterDevice => ({ id: makeId("printer"), name, brand: "", model: "", paperWidth: "80", connection: "unset", protocol: "unknown", address: "", port: null });
   const updateKitchenRoutes = (routes: KitchenPrinterRoute[]) => onChange({ ...settings, kitchen: { ...settings.kitchen, routes } });
   const updateReceiptLayout = (patch: Partial<PrinterLayout>) => onChange({ ...settings, receipt: { ...settings.receipt, layout: { ...settings.receipt.layout, ...patch } } });
@@ -74,7 +76,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為收據／發票印表機。</Text>
       </View>
-      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} showPaperWidth />}
+      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} showPaperWidth />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <InvoiceSetup settings={settings} onChange={onChange} />}
     </View>}
@@ -85,7 +87,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         const device = settings.devices.find((candidate) => candidate.id === route.deviceId);
         return <View key={route.id} style={s.routeCard}>
           <View style={s.rowBetween}><Text style={s.cardTitle}>廚房機 {index + 1}</Text><Pressable onPress={() => updateKitchenRoutes(settings.kitchen.routes.filter((item) => item.id !== route.id))} style={s.removeButton}><Text style={s.removeText}>移除此路由</Text></Pressable></View>
-          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} showPaperWidth />}
+          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} onDelete={() => removeDevice(device.id)} showPaperWidth />}
           <Text style={s.fieldLabel}>依分類分流（選取分類後，該分類商品會送到此機）</Text>
           <View style={s.chips}>{categories.map((category) => <ToggleChip key={category.id} label={category.name} selected={route.categoryIds.includes(category.id)} onPress={() => updateRoute(route.id, { categoryIds: toggleId(route.categoryIds, category.id) })} />)}</View>
           <Text style={s.fieldLabel}>額外指定商品</Text>
@@ -109,7 +111,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為標籤機。</Text>
       </View>
-      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} />}
+      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} />}
       <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} />
       <View style={s.productListHeader}><Text style={s.cardTitle}>商品是否打印標籤</Text><Text style={s.helpText}>逐項開啟；預設不打印。</Text></View>
       {products.map((product) => <Pressable key={product.id} accessibilityRole="checkbox" accessibilityState={{ checked: Boolean(product.printLabel) }} onPress={() => onProductLabelChange(product.id, !product.printLabel)} style={s.productToggle}>
@@ -130,13 +132,25 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
   return <View style={s.controlBlock}><Text style={s.fieldLabel}>{label}</Text><View style={s.choiceRow}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[s.choice, value === option.value && s.choiceSelected]}><Text style={[s.choiceText, value === option.value && s.choiceTextSelected]}>{option.label}</Text></Pressable>)}</View></View>;
 }
 
-function DeviceEditor({ device, onChange, showPaperWidth = false }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void; showPaperWidth?: boolean }) {
+function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void; onDelete: () => void; showPaperWidth?: boolean }) {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [portOpen, setPortOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanNotice, setScanNotice] = useState("");
   const [foundDevices, setFoundDevices] = useState<DiscoveredBluetoothDevice[]>([]);
   const networkError = validateNetworkPrinterAddress(device.address, device.port ?? DEFAULT_NETWORK_PRINTER_PORT);
+
+  const confirmDelete = () => {
+    const message = `確定刪除「${device.name || device.model || "印表機"}」？刪除後會解除小票／標籤指派並移除綁定此設備的廚房分流路由。`;
+    if (Platform.OS === "web") {
+      if (typeof window !== "undefined" && window.confirm(message)) onDelete();
+      return;
+    }
+    Alert.alert("刪除打印機", message, [
+      { text: "取消", style: "cancel" },
+      { text: "刪除", style: "destructive", onPress: onDelete },
+    ]);
+  };
 
   const searchBluetooth = async () => {
     setScanning(true);
@@ -154,7 +168,7 @@ function DeviceEditor({ device, onChange, showPaperWidth = false }: { device: Pr
   };
 
   return <View style={s.deviceCard}>
-    <View style={s.deviceHeading}><View style={{ flex: 1 }}><Text style={s.cardTitle}>{device.name || device.model || "印表機設備"}</Text><Text style={s.helpText}>設定僅存本機；目前未驗證連線或出紙。</Text></View><Text style={s.deviceBadge}>{device.connection === "unset" ? "未設定" : "設定中"}</Text></View>
+    <View style={s.deviceHeading}><View style={{ flex: 1 }}><Text style={s.cardTitle}>{device.name || device.model || "印表機設備"}</Text><Text style={s.helpText}>設定僅存本機；目前未驗證連線或出紙。</Text></View><View style={s.deviceActions}><Text style={s.deviceBadge}>{device.connection === "unset" ? "未設定" : "設定中"}</Text><Pressable accessibilityRole="button" onPress={confirmDelete} style={s.deleteButton}><Text style={s.deleteText}>刪除打印機</Text></Pressable></View></View>
     <View style={s.referenceField}>
       <Text style={s.fieldLabel}>名稱</Text>
       <TextInput value={device.name} onChangeText={(name) => onChange({ name })} placeholder="打印機" style={s.referenceInput} />
@@ -310,7 +324,10 @@ const s = StyleSheet.create({
   addSmallButton: { borderRadius: 8, backgroundColor: "#F1EFEA", paddingHorizontal: 9, paddingVertical: 6 },
   addSmallText: { color: C.ink, fontSize: 11, fontWeight: "800" },
   deviceHeading: { flexDirection: "row", alignItems: "center", gap: 10 },
+  deviceActions: { alignItems: "flex-end", gap: 5 },
   deviceBadge: { borderRadius: 12, backgroundColor: C.pale, color: C.orangeDark, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: "900" },
+  deleteButton: { borderRadius: 7, borderWidth: 1, borderColor: "#EBC2B3", backgroundColor: "#FFF2EC", paddingHorizontal: 8, paddingVertical: 5 },
+  deleteText: { color: C.red, fontSize: 10, fontWeight: "900" },
   modelPickerButton: { minHeight: 42, borderBottomWidth: 1, borderBottomColor: C.line, paddingHorizontal: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   modelPickerText: { color: C.ink, fontSize: 15, fontWeight: "700" },
   modelPickerPlaceholder: { color: C.muted },

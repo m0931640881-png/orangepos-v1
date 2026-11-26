@@ -6,6 +6,8 @@ import {
   PRINTER_MODEL_PRESETS,
   validateNetworkPrinterAddress,
 } from "../lib/pos/printer-catalog";
+import { removePrinterDevice } from "../lib/pos/printer-settings";
+import { createDefaultPrinterSettings, normalizePrinterSettings } from "../lib/pos/types";
 
 describe("印表機型號選項", () => {
   it("提供手動標記 ESC/POS、使用者設備及手動型號入口", () => {
@@ -48,5 +50,30 @@ describe("網口印表機 IPv4 與 TCP 埠驗證", () => {
     expect(validateNetworkPrinterAddress("192.168.1.50", 9100)).toBeNull();
     expect(validateNetworkPrinterAddress("192.168.1.256", 9100)).toContain("IPv4");
     expect(validateNetworkPrinterAddress("192.168.1.50", 70000)).toContain("TCP 埠");
+  });
+});
+
+describe("刪除本機打印機", () => {
+  it("解除小票與標籤指派、移除該機廚房路由，不改派其他設備", () => {
+    const settings = createDefaultPrinterSettings();
+    settings.label.deviceId = "printer-tm-m30";
+    settings.kitchen.routes.push({ id: "kitchen-ck", deviceId: "printer-ck710", categoryIds: ["food"], productIds: [] });
+
+    const result = removePrinterDevice(settings, "printer-tm-m30");
+    expect(result.devices.map((device) => device.id)).toEqual(["printer-ck710"]);
+    expect(result.receipt.deviceId).toBeNull();
+    expect(result.label.deviceId).toBeNull();
+    expect(result.kitchen.routes.map((route) => route.id)).toEqual(["kitchen-ck"]);
+    expect(normalizePrinterSettings(result).receipt.deviceId).toBeNull();
+  });
+
+  it("允許刪除最後一台打印機，正規化後仍維持空設備清單", () => {
+    const settings = createDefaultPrinterSettings();
+    const withoutReceipt = removePrinterDevice(settings, "printer-tm-m30");
+    const empty = removePrinterDevice(withoutReceipt, "printer-ck710");
+    const normalized = normalizePrinterSettings(empty);
+    expect(normalized.devices).toEqual([]);
+    expect(normalized.receipt.deviceId).toBeNull();
+    expect(normalized.kitchen.routes).toEqual([]);
   });
 });

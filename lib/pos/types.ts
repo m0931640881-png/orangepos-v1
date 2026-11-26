@@ -179,7 +179,7 @@ export function normalizePrinterSettings(value: unknown): PrinterSettings {
   const source = asRecord(value);
   const rawDevices = Array.isArray(source.devices) ? source.devices : defaults.devices;
   const devices = rawDevices.map(normalizePrinterDevice).filter((device): device is PrinterDevice => device !== null).slice(0, 50);
-  const effectiveDevices = devices.length ? devices : defaults.devices;
+  const effectiveDevices = devices;
   const deviceIds = new Set(effectiveDevices.map((device) => device.id));
   const receiptSource = asRecord(source.receipt);
   const kitchenSource = asRecord(source.kitchen);
@@ -201,7 +201,7 @@ export function normalizePrinterSettings(value: unknown): PrinterSettings {
   return {
     devices: effectiveDevices,
     receipt: {
-      deviceId: receiptId ?? (deviceIds.has(defaults.receipt.deviceId ?? "") ? defaults.receipt.deviceId : null),
+      deviceId: receiptSource.deviceId === null ? null : receiptId ?? (deviceIds.has(defaults.receipt.deviceId ?? "") ? defaults.receipt.deviceId : null),
       outputMode: receiptSource.outputMode === "invoice" || receiptSource.outputMode === "both" ? receiptSource.outputMode : "receipt",
       layout: normalizePrinterLayout(receiptSource.layout),
     },

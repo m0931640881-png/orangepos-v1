@@ -86,6 +86,19 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.products[0].printLabel).toBe(true);
   });
 
+  it("round-trips an intentionally empty printer inventory without restoring defaults", () => {
+    const state = structuredClone(seedState);
+    state.printerSettings!.devices = [];
+    state.printerSettings!.receipt.deviceId = null;
+    state.printerSettings!.kitchen.routes = [];
+    state.printerSettings!.label.deviceId = null;
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.printerSettings?.devices).toEqual([]);
+    expect(parsed.state.printerSettings?.receipt.deviceId).toBeNull();
+    expect(parsed.state.printerSettings?.kitchen.routes).toEqual([]);
+    expect(parsed.state.printerSettings?.label.deviceId).toBeNull();
+  });
+
   it("round-trips local employee and attendance records in v9 backup", () => {
     const state = structuredClone(seedState);
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
