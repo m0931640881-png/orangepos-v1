@@ -18,6 +18,7 @@ describe("local employee attendance totals", () => {
     expect(validateAttendanceIdentity(employees, "e1", "B002")).toBe("工號不正確，尚未完成打卡。");
     expect(validateAttendanceIdentity(employees, "e1", " a001 ")).toBeNull();
     expect(validateAttendanceIdentity(employees, "e2", "b002")).toBeNull();
+    expect(validateAttendanceIdentity([{ ...employees[0], active: false }], "e1", "A001")).toBe("此員工已刪除，無法進行打卡。");
   });
 
   it("sums daily and monthly completed work periods", () => {

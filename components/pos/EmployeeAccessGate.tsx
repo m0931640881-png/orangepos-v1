@@ -14,18 +14,19 @@ type Props = {
 };
 
 export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", onLogin, onCreateFirstEmployee }: Props) {
+  const activeEmployees = employees.filter((item) => item.active !== false);
   const [employeeNumber, setEmployeeNumber] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // First-employee setup runs before the protected workspace attendance panel.
-  const initialSetup = employees.length === 0;
+  const initialSetup = activeEmployees.length === 0;
 
   const login = () => {
     setError("");
     const entered = employeeNumber.trim().toLocaleLowerCase();
     if (!entered) { setError("請輸入工號。"); return; }
-    const employee = employees.find((item) => item.employeeNumber.trim().toLocaleLowerCase() === entered);
+    const employee = activeEmployees.find((item) => item.employeeNumber.trim().toLocaleLowerCase() === entered);
     if (!employee) { setError("找不到此工號，請確認輸入或請管理者新增員工。"); return; }
     const openRecord = findOpenAttendanceRecord(attendanceRecords);
     if (openRecord && openRecord.employeeId !== employee.id) {

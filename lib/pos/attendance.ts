@@ -10,6 +10,7 @@ export function validateAttendanceIdentity(
   if (!selectedEmployeeId) return "請先選擇員工姓名。";
   const employee = employees.find((item) => item.id === selectedEmployeeId);
   if (!employee) return "找不到所選員工，請重新選擇。";
+  if (employee.active === false) return "此員工已刪除，無法進行打卡。";
   const enteredNumber = employeeNumber.trim().toLocaleLowerCase();
   if (!enteredNumber) return "請輸入自己的工號。";
   if (employee.employeeNumber.trim().toLocaleLowerCase() !== enteredNumber) return "工號不正確，尚未完成打卡。";

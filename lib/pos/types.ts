@@ -45,7 +45,7 @@ export type HandoverRecord = {
   productQuantity?: number;
   productSales?: HandoverProductSale[];
 };
-export type Employee = { id: string; employeeNumber: string; name: string };
+export type Employee = { id: string; employeeNumber: string; name: string; active?: boolean };
 export type AttendanceRecord = { id: string; employeeId: string; clockIn: string; clockOut?: string };
 export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };
 export type ProductDisplayFontSize = "small" | "medium" | "large";

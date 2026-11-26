@@ -24,6 +24,14 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
+  it("round-trips deleted employee state while retaining historical attendance records", () => {
+    const backup = createBackup();
+    backup.state.employees = [{ id: "archived-employee", employeeNumber: "OLD-1", name: "離職員工", active: false }];
+    backup.state.attendanceRecords = [{ id: "old-shift", employeeId: "archived-employee", clockIn: new Date("2026-01-02T01:00:00.000Z").toISOString(), clockOut: new Date("2026-01-02T09:00:00.000Z").toISOString() }];
+    const parsed = parsePosBackup(JSON.stringify(backup));
+    expect(parsed.state.employees?.[0].active).toBe(false);
+    expect(parsed.state.attendanceRecords?.[0].employeeId).toBe("archived-employee");
+  });
   it("round-trips embedded product images", () => {
     const state = structuredClone(seedState);
     state.products[0].imageUri = "file:///local/photo.png";
