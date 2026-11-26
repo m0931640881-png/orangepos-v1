@@ -1,11 +1,73 @@
 import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
+import * as LegacyFileSystem from "expo-file-system/legacy";
+import * as SecureStore from "expo-secure-store";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import { normalizePosState, type PosState } from "./types";
-import { parsePosBackup, serializePosBackup, type PosBackup } from "./backup";
+import { isDeviceLocalBackupTreeUri, parsePosBackup, serializePosBackup, type PosBackup } from "./backup";
 
 const fileName = () => `orangepos-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+const BACKUP_DIRECTORY_NAME = "橘點POS";
+const BACKUP_DIRECTORY_URI_KEY = "orangepos-backup-saf-directory-uri";
+
+async function getAndroidBackupDirectoryUri(): Promise<string> {
+  const saf = LegacyFileSystem.StorageAccessFramework;
+  const savedUri = await SecureStore.getItemAsync(BACKUP_DIRECTORY_URI_KEY);
+  if (savedUri) {
+    if (isDeviceLocalBackupTreeUri(savedUri)) {
+      try {
+        await saf.readDirectoryAsync(savedUri);
+        return savedUri;
+      } catch {
+        await SecureStore.deleteItemAsync(BACKUP_DIRECTORY_URI_KEY);
+      }
+    } else await SecureStore.deleteItemAsync(BACKUP_DIRECTORY_URI_KEY);
+  }
+
+  const permission = await saf.requestDirectoryPermissionsAsync();
+  if (!permission.granted) throw new Error("未取得資料夾存取授權；JSON 備份未寫入。請再按一次並選擇裝置共用儲存空間中的資料夾。");
+  const parentUri = permission.directoryUri;
+  if (!isDeviceLocalBackupTreeUri(parentUri)) throw new Error("為確保備份只保存在本機，請返回並選擇 Android「內部儲存空間」或本機 SD 卡；雲端磁碟與網路位置不支援，JSON 尚未寫入。");
+  let backupDirectoryUri: string;
+  try {
+    backupDirectoryUri = await saf.makeDirectoryAsync(parentUri, BACKUP_DIRECTORY_NAME);
+  } catch {
+    const children = await saf.readDirectoryAsync(parentUri);
+    const existing = children.find((uri) => {
+      try { return decodeURIComponent(uri).endsWith(BACKUP_DIRECTORY_NAME); } catch { return uri.endsWith(BACKUP_DIRECTORY_NAME); }
+    });
+    if (!existing) throw new Error("無法在選取位置建立「橘點POS」資料夾；請選擇可寫入的裝置資料夾。");
+    backupDirectoryUri = existing;
+  }
+  await SecureStore.setItemAsync(BACKUP_DIRECTORY_URI_KEY, backupDirectoryUri);
+  return backupDirectoryUri;
+}
+
+export async function savePosBackupToLocalFolder(state: PosState): Promise<string> {
+  const backup = await createPosBackupFile(state);
+  if (Platform.OS === "android") {
+    const directoryUri = await getAndroidBackupDirectoryUri();
+    const nameWithoutExtension = backup.fileName.replace(/\.json$/i, "");
+    const fileUri = await LegacyFileSystem.StorageAccessFramework.createFileAsync(directoryUri, nameWithoutExtension, "application/json");
+    await LegacyFileSystem.StorageAccessFramework.writeAsStringAsync(fileUri, backup.json);
+    return `裝置共用儲存空間／${BACKUP_DIRECTORY_NAME}/${backup.fileName}`;
+  }
+  if (Platform.OS === "web") {
+    const url = URL.createObjectURL(new Blob([backup.json], { type: "application/json;charset=utf-8" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = backup.fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return `已下載 ${backup.fileName}`;
+  }
+  const file = new File(Paths.document, backup.fileName);
+  file.write(backup.json);
+  return `App 文件區/${backup.fileName}`;
+}
 
 function mimeForUri(uri: string): string {
   const path = uri.split(/[?#]/, 1)[0].toLowerCase();

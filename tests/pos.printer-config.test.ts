@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_NETWORK_PRINTER_PORT,
+  isPrivateIpv4Address,
   isValidIpv4Address,
   isValidPrinterPort,
   PRINTER_MODEL_PRESETS,
@@ -13,11 +14,18 @@ describe("印表機型號選項", () => {
   it("提供手動標記 ESC/POS、使用者設備及手動型號入口", () => {
     expect(PRINTER_MODEL_PRESETS.some((preset) => preset.id === "manual-escpos" && preset.protocol === "escpos")).toBe(true);
     expect(PRINTER_MODEL_PRESETS.find((preset) => preset.id === "manual-escpos")?.label).toContain("需自行核對");
-    expect(PRINTER_MODEL_PRESETS.some((preset) => preset.id === "epson-tm-m30")).toBe(true);
-    expect(PRINTER_MODEL_PRESETS.some((preset) => preset.id === "ck-710")).toBe(true);
+    expect(PRINTER_MODEL_PRESETS.find((preset) => preset.id === "epson-tm-m30")?.protocol).toBe("epos");
+    expect(PRINTER_MODEL_PRESETS.some((preset) => preset.id === "ck-710")).toBe(false);
     expect(PRINTER_MODEL_PRESETS.some((preset) => preset.id === "gprinter-custom" && preset.model === "")).toBe(true);
     expect(PRINTER_MODEL_PRESETS.some((preset) => preset.id === "xprinter-custom" && preset.model === "")).toBe(true);
     expect(new Set(PRINTER_MODEL_PRESETS.map((preset) => preset.id)).size).toBe(PRINTER_MODEL_PRESETS.length);
+  });
+
+  it("預設 TM-m30 使用 ePOS，但網路介面仍未設定且不宣稱已連線", () => {
+    const settings = createDefaultPrinterSettings();
+    expect(settings.devices[0].protocol).toBe("epos");
+    expect(settings.devices[0].connection).toBe("unset");
+    expect(settings.devices[0].address).toBe("");
   });
 });
 
@@ -34,6 +42,17 @@ describe("網口印表機 IPv4 與 TCP 埠驗證", () => {
     expect(isValidIpv4Address("192.168.001.50")).toBe(false);
     expect(isValidIpv4Address("printer.local")).toBe(false);
     expect(isValidIpv4Address("192.168..50")).toBe(false);
+  });
+
+  it("印表機端點只接受 RFC1918 私有 IPv4，拒絕公網 IP", () => {
+    expect(isPrivateIpv4Address("10.0.0.3")).toBe(true);
+    expect(isPrivateIpv4Address("172.16.0.3")).toBe(true);
+    expect(isPrivateIpv4Address("172.31.255.254")).toBe(true);
+    expect(isPrivateIpv4Address("192.168.1.50")).toBe(true);
+    expect(isPrivateIpv4Address("172.15.0.3")).toBe(false);
+    expect(isPrivateIpv4Address("172.32.0.3")).toBe(false);
+    expect(isPrivateIpv4Address("8.8.8.8")).toBe(false);
+    expect(validateNetworkPrinterAddress("8.8.8.8", 80)).toContain("私有區域網路");
   });
 
   it("接受 1 到 65535 的整數埠，拒絕小數或超界值", () => {
@@ -75,20 +94,20 @@ describe("刪除本機打印機", () => {
   it("解除小票與標籤指派、移除該機廚房路由，不改派其他設備", () => {
     const settings = createDefaultPrinterSettings();
     settings.label.deviceId = "printer-tm-m30";
-    settings.kitchen.routes.push({ id: "kitchen-ck", deviceId: "printer-ck710", categoryIds: ["food"], productIds: [] });
+    settings.devices.push({ ...settings.devices[0], id: "printer-other", name: "測試印表機", brand: "測試品牌", model: "T1" });
+    settings.kitchen.routes.push({ id: "kitchen-other", deviceId: "printer-other", categoryIds: ["food"], productIds: [] });
 
     const result = removePrinterDevice(settings, "printer-tm-m30");
-    expect(result.devices.map((device) => device.id)).toEqual(["printer-ck710"]);
+    expect(result.devices.map((device) => device.id)).toEqual(["printer-other"]);
     expect(result.receipt.deviceId).toBeNull();
     expect(result.label.deviceId).toBeNull();
-    expect(result.kitchen.routes.map((route) => route.id)).toEqual(["kitchen-ck"]);
+    expect(result.kitchen.routes.map((route) => route.id)).toEqual(["kitchen-other"]);
     expect(normalizePrinterSettings(result).receipt.deviceId).toBeNull();
   });
 
   it("允許刪除最後一台打印機，正規化後仍維持空設備清單", () => {
     const settings = createDefaultPrinterSettings();
-    const withoutReceipt = removePrinterDevice(settings, "printer-tm-m30");
-    const empty = removePrinterDevice(withoutReceipt, "printer-ck710");
+    const empty = removePrinterDevice(settings, "printer-tm-m30");
     const normalized = normalizePrinterSettings(empty);
     expect(normalized.devices).toEqual([]);
     expect(normalized.receipt.deviceId).toBeNull();

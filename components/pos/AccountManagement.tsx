@@ -12,12 +12,13 @@ type Props = {
   notice: string;
   onSaveMerchant: (profile: MerchantProfile) => Promise<void>;
   onBackupAndEmail: (recipients: string[], profile: MerchantProfile) => Promise<void>;
+  onSaveLocalBackup: (profile: MerchantProfile) => Promise<void>;
   onImportBackup: () => Promise<void>;
 };
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", ink: "#292724", muted: "#8A8580", line: "#E2DED7", green: "#3B8D65", pale: "#FFF0E8" };
 
-export function AccountManagement({ merchantProfile, emailGroups, busy, notice, onSaveMerchant, onBackupAndEmail, onImportBackup }: Props) {
+export function AccountManagement({ merchantProfile, emailGroups, busy, notice, onSaveMerchant, onBackupAndEmail, onSaveLocalBackup, onImportBackup }: Props) {
   const [draft, setDraft] = useState<MerchantProfile>(merchantProfile ?? blankProfile);
   const [previousMerchantProfile, setPreviousMerchantProfile] = useState(merchantProfile);
   const [selectedGroup, setSelectedGroup] = useState<0 | 1>(emailGroups[0].trim() ? 0 : 1);
@@ -64,6 +65,15 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
     }
   };
 
+  const createLocalBackup = async () => {
+    setLocalNotice("");
+    try {
+      await onSaveLocalBackup(draft);
+    } catch (error) {
+      setLocalNotice(error instanceof Error ? error.message : "本機 JSON 備份失敗；請稍後重試。");
+    }
+  };
+
   return <View style={styles.root}>
     <View style={styles.section}>
       <View style={styles.sectionHeader}><View style={styles.icon}><Text style={styles.iconText}>店</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>商家基本資料</Text><Text style={styles.caption}>只保存在此裝置，並納入 JSON 還原備份。</Text></View></View>
@@ -78,13 +88,14 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
     </View>
 
     <View style={styles.section}>
-      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>備</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>資料備份／還原</Text><Text style={styles.caption}>產生包含商品圖片、訂單、Email 設定及商家資料的 v6 還原檔。</Text></View></View>
+      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>備</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>資料備份／還原</Text><Text style={styles.caption}>產生包含商品圖片、訂單、Email 設定及商家資料的 JSON 備份。</Text></View></View>
+      <Pressable disabled={busy} onPress={() => void createLocalBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "正在保存備份…" : "一鍵備份至裝置「橘點POS」資料夾"}</Text></Pressable>
       <Text style={styles.label}>備份 Email 收件組（沿用交班報表設定）</Text>
       <View style={styles.groupRow}>{([0, 1] as const).map((index) => <Pressable key={index} onPress={() => setSelectedGroup(index)} style={[styles.groupChip, selectedGroup === index && styles.groupChipSelected]}><Text style={[styles.groupText, selectedGroup === index && styles.groupTextSelected]}>收件組 {index + 1}{emailGroups[index].trim() ? " · 已設定" : " · 空白"}</Text></Pressable>)}</View>
-      <Pressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "正在建立備份…" : "一鍵備份、保存本機並寄送 Email"}</Text></Pressable>
+      <Pressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "正在建立備份…" : "備份至本機並建立 Email 草稿"}</Text></Pressable>
       <Pressable disabled={busy} onPress={() => void onImportBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>選取還原檔並匯入</Text></Pressable>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-      <Text style={styles.warning}>備份檔會先保存至本機（Web 下載至裝置；原生 App 保存於 App 文件區），再開啟郵件／分享流程。郵件需由你按「寄出」；Web 郵件不支援自動附檔時請手動附加已下載的 JSON。匯入前會驗證檔案並再次確認，還原會取代目前資料。</Text>
+      <Text style={styles.warning}>Android 首次備份會請你選擇裝置共用儲存位置，並在其中建立可見的「橘點POS」資料夾；之後沿用已授權位置。Web 以下載保存，iOS 存於 App 文件區。Email 僅建立草稿，需你確認寄出。匯入前會驗證檔案並再次確認，還原會取代目前資料。</Text>
     </View>
   </View>;
 }

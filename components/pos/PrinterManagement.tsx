@@ -17,6 +17,7 @@ import { createEmptySerialPrinterSettings } from "@/lib/pos/types";
 import { DEFAULT_NETWORK_PRINTER_PORT, isValidIpv4Address, isValidPrinterPort, PRINTER_MODEL_PRESETS, validateNetworkPrinterAddress } from "@/lib/pos/printer-catalog";
 import { removePrinterDevice } from "@/lib/pos/printer-settings";
 import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
+import { testEpsonPrinter } from "@/lib/pos/printer-jobs";
 import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A9472A" };
@@ -28,12 +29,27 @@ type Props = {
   categories: Category[];
   products: Product[];
   onChange: (settings: PrinterSettings) => void;
+  onSaveSettings: (settings: PrinterSettings) => Promise<void>;
   onProductLabelChange: (productId: string, enabled: boolean) => void;
   onOpenElectronicInvoice: () => void;
 };
 
-export function PrinterManagement({ settings, categories, products, onChange, onProductLabelChange, onOpenElectronicInvoice }: Props) {
+export function PrinterManagement({ settings, categories, products, onChange, onSaveSettings, onProductLabelChange, onOpenElectronicInvoice }: Props) {
   const [tab, setTab] = useState<Tab>("receipt");
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [saveNotice, setSaveNotice] = useState("");
+  const confirmSaveSettings = async () => {
+    setSavingSettings(true);
+    setSaveNotice("");
+    try {
+      await onSaveSettings(settings);
+      setSaveNotice("打印機設定已保存於本機；這不代表設備已連線或成功列印。");
+    } catch (error) {
+      setSaveNotice(error instanceof Error ? `保存失敗：${error.message}` : "打印機設定保存失敗，請稍後重試。");
+    } finally {
+      setSavingSettings(false);
+    }
+  };
   const updateDevice = (deviceId: string, patch: Partial<PrinterDevice>) => onChange({
     ...settings,
     devices: settings.devices.map((device) => device.id === deviceId ? { ...device, ...patch } : device),
@@ -58,8 +74,8 @@ export function PrinterManagement({ settings, categories, products, onChange, on
 
   return <View style={s.root}>
     <View style={s.warning}>
-      <Text style={s.warningTitle}>印表機管理已重做；實體列印尚未驗證</Text>
-      <Text style={s.warningText}>設定會保存於本機，但不代表設備已連線或已出紙。ESC/POS 需按完整機型確認；藍牙搜尋需含原生模組的 Android 自訂建置。</Text>
+      <Text style={s.warningTitle}>實際列印支援：EPSON ePOS 網路印表機</Text>
+      <Text style={s.warningText}>選擇 TM-m30 型號及網路介面、輸入同一 Wi‑Fi 下的印表機 IP，再按「實際測試列印」。其他 USB／藍牙／標籤設備仍未接通傳輸。</Text>
     </View>
     <View style={s.tabs}>{([
       ["receipt", "小票／電子發票"], ["kitchen", "廚房分區"], ["label", "標籤打印"],
@@ -79,7 +95,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為收據／發票印表機。</Text>
       </View>
-      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} showPaperWidth />}
+      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <View style={s.invoiceCard}>
         <Text style={s.cardTitle}>電子發票尚未啟用</Text>
@@ -94,7 +110,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         const device = settings.devices.find((candidate) => candidate.id === route.deviceId);
         return <View key={route.id} style={s.routeCard}>
           <View style={s.rowBetween}><Text style={s.cardTitle}>廚房機 {index + 1}</Text><Pressable onPress={() => updateKitchenRoutes(settings.kitchen.routes.filter((item) => item.id !== route.id))} style={s.removeButton}><Text style={s.removeText}>移除此路由</Text></Pressable></View>
-          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} onDelete={() => removeDevice(device.id)} showPaperWidth />}
+          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} onDelete={() => removeDevice(device.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
           <Text style={s.fieldLabel}>依分類分流（選取分類後，該分類商品會送到此機）</Text>
           <View style={s.chips}>{categories.map((category) => <ToggleChip key={category.id} label={category.name} selected={route.categoryIds.includes(category.id)} onPress={() => updateRoute(route.id, { categoryIds: toggleId(route.categoryIds, category.id) })} />)}</View>
           <Text style={s.fieldLabel}>額外指定商品</Text>
@@ -118,7 +134,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為標籤機。</Text>
       </View>
-      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} />}
+      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} />}
       <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} />
       <View style={s.productListHeader}><Text style={s.cardTitle}>商品是否打印標籤</Text><Text style={s.helpText}>逐項開啟；預設不打印。</Text></View>
       {products.map((product) => <Pressable key={product.id} accessibilityRole="checkbox" accessibilityState={{ checked: Boolean(product.printLabel) }} onPress={() => onProductLabelChange(product.id, !product.printLabel)} style={s.productToggle}>
@@ -139,13 +155,17 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
   return <View style={s.controlBlock}><Text style={s.fieldLabel}>{label}</Text><View style={s.choiceRow}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[s.choice, value === option.value && s.choiceSelected]}><Text style={[s.choiceText, value === option.value && s.choiceTextSelected]}>{option.label}</Text></Pressable>)}</View></View>;
 }
 
-function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void; onDelete: () => void; showPaperWidth?: boolean }) {
+function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSettings, saveNotice, showPaperWidth = false }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void; onDelete: () => void; onConfirmSave: () => Promise<void>; savingSettings: boolean; saveNotice: string; showPaperWidth?: boolean }) {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [portOpen, setPortOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanNotice, setScanNotice] = useState("");
   const [foundDevices, setFoundDevices] = useState<DiscoveredBluetoothDevice[]>([]);
-  const networkError = validateNetworkPrinterAddress(device.address, device.port ?? DEFAULT_NETWORK_PRINTER_PORT);
+  const [testingPrint, setTestingPrint] = useState(false);
+  const [testPrintNotice, setTestPrintNotice] = useState("");
+  const defaultNetworkPort = device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT;
+  const networkPort = device.port ?? defaultNetworkPort;
+  const networkError = validateNetworkPrinterAddress(device.address, networkPort);
 
   const confirmDelete = () => {
     const message = `確定刪除「${device.name || device.model || "印表機"}」？刪除後會解除小票／標籤指派並移除綁定此設備的廚房分流路由。`;
@@ -174,6 +194,18 @@ function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { 
     }
   };
 
+  const runTestPrint = async () => {
+    setTestingPrint(true);
+    setTestPrintNotice("");
+    try {
+      setTestPrintNotice(await testEpsonPrinter(device));
+    } catch (error) {
+      setTestPrintNotice(error instanceof Error ? error.message : "未能傳送測試列印資料。");
+    } finally {
+      setTestingPrint(false);
+    }
+  };
+
   return <View style={s.deviceCard}>
     <View style={s.deviceHeading}><View style={{ flex: 1 }}><Text style={s.cardTitle}>{device.name || device.model || "印表機設備"}</Text><Text style={s.helpText}>設定僅存本機；目前未驗證連線或出紙。</Text></View><View style={s.deviceActions}><Text style={s.deviceBadge}>{device.connection === "unset" ? "未設定" : "設定中"}</Text><Pressable accessibilityRole="button" onPress={confirmDelete} style={s.deleteButton}><Text style={s.deleteText}>刪除打印機</Text></Pressable></View></View>
     <View style={s.referenceField}>
@@ -188,9 +220,9 @@ function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { 
         <Text style={s.modelPickerArrow}>{modelsOpen ? "⌃" : "⌄"}</Text>
       </Pressable>
       {modelsOpen && <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={s.modelList}>
-        {PRINTER_MODEL_PRESETS.map((preset) => <Pressable key={preset.id} accessibilityRole="button" onPress={() => { onChange({ brand: preset.brand, model: preset.model, protocol: preset.protocol }); setModelsOpen(false); }} style={s.modelOption}>
+        {PRINTER_MODEL_PRESETS.map((preset) => <Pressable key={preset.id} accessibilityRole="button" onPress={() => { onChange({ brand: preset.brand, model: preset.model, protocol: preset.protocol, ...(preset.protocol === "epos" && device.connection === "network" && (!device.port || device.port === DEFAULT_NETWORK_PRINTER_PORT) ? { port: 80 } : {}) }); setModelsOpen(false); }} style={s.modelOption}>
           <Text style={s.modelOptionTitle}>{preset.label}</Text>
-          <Text style={s.helpText}>{preset.protocol === "escpos" ? "選取後標記為 ESC/POS；仍需實機核對" : "需填寫／核對完整型號及命令集"}</Text>
+          <Text style={s.helpText}>{preset.protocol === "escpos" ? "選取後標記為 ESC/POS；仍需實機核對" : preset.protocol === "epos" ? "支援 ePOS 網路測試列印；仍需設定 IP 並用實機核對" : "需填寫／核對完整型號及命令集"}</Text>
         </Pressable>)}
       </ScrollView>}
       <View style={s.twoFields}><TextInput value={device.brand} onChangeText={(brand) => onChange({ brand })} placeholder="品牌（可手動輸入）" style={[s.input, { flex: 1 }]} /><TextInput value={device.model} onChangeText={(model) => onChange({ model })} placeholder="完整型號（可手動輸入）" style={[s.input, { flex: 1 }]} /></View>
@@ -199,17 +231,19 @@ function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { 
 
     <InlineSelect label="介面" value={device.connection} options={[
       { value: "unset", label: "請選擇" }, { value: "network", label: "乙太網路" }, { value: "bluetooth", label: "藍牙" }, { value: "usb", label: "USB" }, { value: "serial", label: "RS-232 串口" },
-    ]} onChange={(connection) => { setFoundDevices([]); setScanNotice(""); onChange({ connection, ...(connection === "network" ? { port: device.port ?? DEFAULT_NETWORK_PRINTER_PORT } : {}), ...(connection === "serial" ? { serialSettings: device.serialSettings ?? createEmptySerialPrinterSettings() } : {}) }); }} />
+    ]} onChange={(connection) => { setFoundDevices([]); setScanNotice(""); onChange({ connection, ...(connection === "network" ? { port: device.port ?? (device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT) } : {}), ...(connection === "serial" ? { serialSettings: device.serialSettings ?? createEmptySerialPrinterSettings() } : {}) }); }} />
 
     {device.connection === "network" && <View style={s.connectionPanel}>
       <View style={s.referenceField}>
         <Text style={s.fieldLabel}>打印機的 IP 位址</Text>
         <TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="例如 192.168.1.50" autoCapitalize="none" keyboardType="decimal-pad" style={s.referenceInput} />
       </View>
-      {(!isValidIpv4Address(device.address) || !isValidPrinterPort(device.port ?? DEFAULT_NETWORK_PRINTER_PORT)) && <Text accessibilityRole="alert" style={s.validationError}>{networkError}</Text>}
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: portOpen }} onPress={() => setPortOpen((open) => !open)} style={s.advancedLink}><Text style={s.advancedLinkText}>TCP 埠設定（目前：{device.port ?? DEFAULT_NETWORK_PRINTER_PORT}） {portOpen ? "−" : "+"}</Text></Pressable>
-      {portOpen && <TextInput value={String(device.port ?? DEFAULT_NETWORK_PRINTER_PORT)} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder="9100" keyboardType="numeric" style={s.input} />}
-      <Text style={s.helpText}>只檢查 IP／埠格式，不會測試網路可達性或送出列印資料。預設 TCP 埠 9100，請以設備設定為準。</Text>
+      {(!isValidIpv4Address(device.address) || !isValidPrinterPort(networkPort)) && <Text accessibilityRole="alert" style={s.validationError}>{networkError}</Text>}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: portOpen }} onPress={() => setPortOpen((open) => !open)} style={s.advancedLink}><Text style={s.advancedLinkText}>網路服務埠（目前：{networkPort}） {portOpen ? "−" : "+"}</Text></Pressable>
+      {portOpen && <TextInput value={String(networkPort)} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder={String(defaultNetworkPort)} keyboardType="numeric" style={s.input} />}
+      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 使用 HTTP 服務，預設埠 80；請確認印表機已啟用 ePOS-Print。" : "ESC/POS Raw 常見 TCP 埠 9100；需依實際印表機設定為準。"}</Text>
+      {device.protocol === "epos" && /epson/i.test(`${device.brand} ${device.model}`) && <Pressable accessibilityRole="button" disabled={testingPrint || Boolean(networkError)} onPress={() => void runTestPrint()} style={[s.testPrintButton, (testingPrint || Boolean(networkError)) && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>實際測試列印（會送出並嘗試出紙）</Text>}</Pressable>}
+      {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
     </View>}
 
     {device.connection === "bluetooth" && <View style={s.connectionPanel}>
@@ -245,10 +279,12 @@ function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { 
 
     <View style={s.protocolPanel}>
       <ChoiceRow label="列印指令集" value={device.protocol} options={[
-        { value: "unknown", label: "未確認" }, { value: "escpos", label: "ESC/POS" }, { value: "vendor", label: "廠商專屬" },
-      ]} onChange={(protocol) => onChange({ protocol: protocol as PrinterProtocol })} />
-      <Text style={s.helpText}>{device.protocol === "escpos" ? "ESC/POS 只適用於已確認相容的機型；各命令、編碼與切紙功能仍可能不同。" : "未確認命令集前，不會假設此機型支援 ESC/POS 或通用列印。"}</Text>
+        { value: "unknown", label: "未確認" }, { value: "epos", label: "Epson ePOS-Print（網路）" }, { value: "escpos", label: "ESC/POS" }, { value: "vendor", label: "廠商專屬" },
+      ]} onChange={(protocol) => onChange({ protocol: protocol as PrinterProtocol, ...(protocol === "epos" && device.connection === "network" && (!device.port || device.port === DEFAULT_NETWORK_PRINTER_PORT) ? { port: 80 } : {}) })} />
+      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入實際網路傳輸；需 TM-m30 支援型號、網路連線和正確 IP。" : device.protocol === "escpos" ? "ESC/POS Raw 傳輸仍未接入；此選項本身不會打印。" : "未確認命令集前，不會假設此機型支援通用列印。"}</Text>
     </View>
+    <Pressable accessibilityRole="button" disabled={savingSettings} onPress={() => void onConfirmSave()} style={[s.saveSettingsButton, savingSettings && s.disabled]}><Text style={s.saveSettingsText}>{savingSettings ? "保存中…" : "確認並保存設定"}</Text></Pressable>
+    {!!saveNotice && <Text accessibilityLiveRegion="polite" style={s.saveNotice}>{saveNotice}</Text>}
     <Text style={s.deviceStatus}>設定已保存；尚未實際連線或列印驗證。</Text>
   </View>;
 }
@@ -260,16 +296,12 @@ function LayoutControls({ value, onChange }: { value: PrinterLayout; onChange: (
     <ChoiceRow label="商品字級" value={value.productFontSize} options={fontOptions} onChange={(productFontSize) => onChange({ productFontSize: productFontSize as PrinterFontSize })} />
     <ChoiceRow label="客製內容字級" value={value.customizationFontSize} options={fontOptions} onChange={(customizationFontSize) => onChange({ customizationFontSize: customizationFontSize as PrinterFontSize })} />
     <ChoiceRow label="文字對齊位置" value={value.alignment} options={alignmentOptions} onChange={(alignment) => onChange({ alignment: alignment as PrintAlignment })} />
-    <View style={s.offsetRow}><Text style={s.fieldLabel}>水平偏移 {value.horizontalOffsetMm} mm</Text><View style={s.offsetButtons}><StepButton label="−" onPress={() => onChange({ horizontalOffsetMm: Math.max(-50, value.horizontalOffsetMm - 1) })} /><StepButton label="＋" onPress={() => onChange({ horizontalOffsetMm: Math.min(50, value.horizontalOffsetMm + 1) })} /></View></View>
-    <View style={s.offsetRow}><Text style={s.fieldLabel}>垂直偏移 {value.verticalOffsetMm} mm</Text><View style={s.offsetButtons}><StepButton label="−" onPress={() => onChange({ verticalOffsetMm: Math.max(-50, value.verticalOffsetMm - 1) })} /><StepButton label="＋" onPress={() => onChange({ verticalOffsetMm: Math.min(50, value.verticalOffsetMm + 1) })} /></View></View>
+    <Text style={s.helpText}>ePOS 會套用紙寬自動換行、整體／商品／客製字級及文字對齊。水平與垂直毫米偏移尚未接入 Epson 傳輸，因此不提供無效調整。</Text>
   </View>;
 }
 
 function ToggleChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[s.chip, selected && s.chipSelected]}><Text style={[s.chipText, selected && s.chipTextSelected]}>{label}</Text></Pressable>;
-}
-function StepButton({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Pressable onPress={onPress} style={s.stepButton}><Text style={s.stepText}>{label}</Text></Pressable>;
 }
 function InlineSelect<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
   const [open, setOpen] = useState(false);
@@ -365,6 +397,13 @@ const s = StyleSheet.create({
   input: { minHeight: 38, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 10, paddingVertical: 7, color: C.ink, fontSize: 12 },
   twoFields: { flexDirection: "row", gap: 7 },
   deviceStatus: { color: C.red, fontSize: 11, fontWeight: "800" },
+  testPrintButton: { minHeight: 40, borderRadius: 9, backgroundColor: C.green, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  testPrintButtonText: { color: C.paper, fontSize: 12, fontWeight: "900", textAlign: "center" },
+  printNotice: { color: C.ink, fontSize: 11, lineHeight: 16 },
+  saveSettingsButton: { minHeight: 40, borderRadius: 9, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  saveSettingsText: { color: C.paper, fontSize: 12, fontWeight: "900" },
+  saveNotice: { color: C.green, fontSize: 11, fontWeight: "800", lineHeight: 16 },
+  disabled: { opacity: 0.55 },
   layoutCard: { borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: C.cream, padding: 11, gap: 10 },
   offsetRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   offsetButtons: { flexDirection: "row", gap: 6 },

@@ -48,7 +48,7 @@ export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
 
 export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "usb" | "serial";
-export type PrinterProtocol = "unknown" | "escpos" | "vendor";
+export type PrinterProtocol = "unknown" | "escpos" | "epos" | "vendor";
 export type PrinterPaperWidth = "58" | "80";
 export type SerialPrinterSettings = { portName: string; baudRate: string; dataBits: string; parity: string; stopBits: string; flowControl: string };
 export type PrintAlignment = "left" | "center" | "right";
@@ -82,6 +82,7 @@ export type PrinterSettings = {
   label: { deviceId: string | null; size: LabelSize; layout: PrinterLayout };
   invoice: { integrationMode: "none" | "turnkey" | "service-center"; providerName: string; environment: "test" | "production" };
 };
+export type PrinterJobResult = { label: string; success: boolean; message: string };
 
 export type PosState = {
   categories: Category[];
@@ -133,8 +134,7 @@ const defaultDevice = (id: string, name: string, brand: string, model: string): 
 
 export const createDefaultPrinterSettings = (): PrinterSettings => ({
   devices: [
-    defaultDevice("printer-tm-m30", "EPSON TM-m30", "EPSON", "TM-m30"),
-    defaultDevice("printer-ck710", "CK-710", "未確認", "CK-710"),
+    { ...defaultDevice("printer-tm-m30", "EPSON TM-m30", "EPSON", "TM-m30"), protocol: "epos" },
   ],
   receipt: { deviceId: "printer-tm-m30", outputMode: "receipt", layout: createDefaultPrinterLayout() },
   kitchen: {
@@ -177,7 +177,7 @@ function normalizePrinterDevice(value: unknown): PrinterDevice | null {
   const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
     ? source.port
     : null;
-  const protocol = source.protocol === "escpos" || source.protocol === "vendor" ? source.protocol : "unknown";
+  const protocol = source.protocol === "escpos" || source.protocol === "epos" || source.protocol === "vendor" ? source.protocol : "unknown";
   const serialSource = asRecord(source.serialSettings);
   const hasSerialSettings = source.serialSettings !== null && typeof source.serialSettings === "object" && !Array.isArray(source.serialSettings);
   const serialSettings = connection === "serial" || hasSerialSettings ? {
@@ -206,7 +206,10 @@ export function normalizePrinterSettings(value: unknown): PrinterSettings {
   const defaults = createDefaultPrinterSettings();
   const source = asRecord(value);
   const rawDevices = Array.isArray(source.devices) ? source.devices : defaults.devices;
-  const devices = rawDevices.map(normalizePrinterDevice).filter((device): device is PrinterDevice => device !== null).slice(0, 50);
+  const devices = rawDevices.map(normalizePrinterDevice)
+    .filter((device): device is PrinterDevice => device !== null)
+    .filter((device) => !(device.id === "printer-ck710" && device.name === "CK-710" && device.model === "CK-710"))
+    .slice(0, 50);
   const effectiveDevices = devices;
   const deviceIds = new Set(effectiveDevices.map((device) => device.id));
   const receiptSource = asRecord(source.receipt);

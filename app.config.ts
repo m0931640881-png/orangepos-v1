@@ -111,6 +111,7 @@ const config: ExpoConfig & { logoUrl: string } = {
     "expo-router",
     "expo-sqlite",
     "./plugins/withBluetoothPrinterPermissions.js",
+    "./plugins/withLocalPrinterCleartext.js",
     "./plugins/withLanOrderForegroundService.js",
     "./plugins/withLocalOnlyIosBackup.js",
     "expo-sharing",

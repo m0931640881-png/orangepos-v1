@@ -1,0 +1,154 @@
+import type { CartLine, Order, PrinterLayout, PrinterPaperWidth } from "./types";
+
+const EPOS_NAMESPACE = "http://www.epson-pos.com/schemas/2011/03/epos-print";
+type EposFont = "font_a" | "font_b";
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+export type EposLine = { text: string; align?: "left" | "center" | "right"; width?: number; height?: number; font?: EposFont };
+
+function fontForSize(size?: PrinterLayout["fontSize"]): EposFont {
+  return size === "small" ? "font_b" : "font_a";
+}
+
+function scaleForSize(size?: PrinterLayout["fontSize"]): number {
+  return size === "large" ? 2 : 1;
+}
+
+function isWideCharacter(value: string): boolean {
+  return /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff01-\uff60\u{20000}-\u{3fffd}]/u.test(value);
+}
+
+function wrapText(text: string, maxColumns: number): string[] {
+  const wrapped: string[] = [];
+  for (const paragraph of text.replace(/\r/g, "").split("\n")) {
+    let current = "";
+    let columns = 0;
+    for (const character of paragraph) {
+      const characterWidth = isWideCharacter(character) ? 2 : 1;
+      if (current && columns + characterWidth > maxColumns) {
+        wrapped.push(current);
+        current = "";
+        columns = 0;
+      }
+      current += character;
+      columns += characterWidth;
+    }
+    wrapped.push(current);
+  }
+  return wrapped.length ? wrapped : [""];
+}
+
+export function buildEposPrintXml(
+  lines: EposLine[],
+  cut = true,
+  paperWidth: PrinterPaperWidth = "80",
+  defaultFont: EposFont = "font_a",
+  defaultAlign: EposLine["align"] = "left",
+  defaultScale = 1,
+): string {
+  const paperColumns = paperWidth === "58" ? 30 : 48;
+  const textCommands = lines.flatMap((line) => {
+    const width = Math.max(1, Math.min(8, Math.round(line.width ?? defaultScale)));
+    const height = Math.max(1, Math.min(8, Math.round(line.height ?? defaultScale)));
+    const font = line.font ?? defaultFont;
+    const align = line.align ?? defaultAlign;
+    const maxColumns = Math.max(1, Math.floor(paperColumns / width));
+    return wrapText(line.text, maxColumns).map((text) =>
+      `<text lang="zh-hant" font="${font}" smooth="true" align="${align}" width="${width}" height="${height}">${escapeXml(text)}</text>`,
+    );
+  }).join("");
+  return `<epos-print xmlns="${EPOS_NAMESPACE}">${textCommands}<feed line="3"/>${cut ? '<cut type="feed"/>' : ""}</epos-print>`;
+}
+
+export function buildEposTestPrintXml(now = new Date()): string {
+  return buildEposPrintXml([
+    { text: "橘點 POS 測試列印", align: "center", width: 2, height: 2 },
+    { text: "若印出此張紙，網路列印測試已送達。", align: "center" },
+    { text: `時間：${now.toLocaleString("zh-TW", { hour12: false })}`, align: "center" },
+  ]);
+}
+
+function lineUnitPrice(line: CartLine): number {
+  return line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
+}
+
+function lineTotal(line: CartLine): number {
+  return lineUnitPrice(line) * line.quantity;
+}
+
+export function buildEposReceiptXml(
+  order: Order,
+  businessName: string,
+  layout?: PrinterLayout,
+  paperWidth: PrinterPaperWidth = "80",
+): string {
+  const defaultScale = scaleForSize(layout?.fontSize);
+  const productScale = scaleForSize(layout?.productFontSize ?? layout?.fontSize);
+  const customizationScale = scaleForSize(layout?.customizationFontSize ?? layout?.fontSize);
+  const productFont = fontForSize(layout?.productFontSize ?? layout?.fontSize);
+  const customizationFont = fontForSize(layout?.customizationFontSize ?? layout?.fontSize);
+  const align = layout?.alignment ?? "left";
+  const lines: EposLine[] = [
+    { text: businessName || "橘點 POS", align: "center", width: defaultScale, height: defaultScale },
+    { text: "收據", align: "center" },
+    { text: `訂單：${order.number}` },
+    { text: `時間：${new Date(order.createdAt).toLocaleString("zh-TW", { hour12: false })}` },
+    { text: `方式：${order.mode}${order.tableName ? `／桌號 ${order.tableName}` : ""}${order.pickupNumber ? `／牌號 ${order.pickupNumber}` : ""}` },
+    { text: "--------------------------------" },
+  ];
+  for (const line of order.lines) {
+    lines.push({ text: `${line.name} x ${line.quantity}`, align, width: productScale, height: productScale, font: productFont });
+    lines.push({ text: `  $${lineTotal(line).toFixed(0)}`, align, width: productScale, height: productScale, font: productFont });
+    for (const choice of line.choices) {
+      lines.push({ text: `  ${choice.optionName}${choice.quantity > 1 ? ` x${choice.quantity}` : ""}${choice.unitPrice ? ` +$${choice.unitPrice * choice.quantity}` : ""}`, align, width: customizationScale, height: customizationScale, font: customizationFont });
+    }
+  }
+  lines.push(
+    { text: "--------------------------------" },
+    { text: `應收：$${order.subtotal.toFixed(0)}`, align, width: defaultScale, height: defaultScale },
+    ...order.payments.map((payment) => ({ text: `${payment.method}：$${payment.amount.toFixed(0)}`, align })),
+    { text: `實收：$${order.received.toFixed(0)}`, align },
+    { text: `找零：$${order.change.toFixed(0)}`, align },
+  );
+  if (order.note.trim()) lines.push({ text: `備註：${order.note}`, align });
+  lines.push({ text: "謝謝光臨", align: "center" });
+  return buildEposPrintXml(lines, true, paperWidth, fontForSize(layout?.fontSize), align, defaultScale);
+}
+
+export function buildEposKitchenXml(
+  order: Order,
+  items: CartLine[],
+  routeName: string,
+  layout?: PrinterLayout,
+  paperWidth: PrinterPaperWidth = "80",
+): string {
+  const defaultScale = scaleForSize(layout?.fontSize);
+  const productScale = scaleForSize(layout?.productFontSize ?? layout?.fontSize);
+  const customizationScale = scaleForSize(layout?.customizationFontSize ?? layout?.fontSize);
+  const productFont = fontForSize(layout?.productFontSize ?? layout?.fontSize);
+  const customizationFont = fontForSize(layout?.customizationFontSize ?? layout?.fontSize);
+  const align = layout?.alignment ?? "left";
+  const lines: EposLine[] = [
+    { text: routeName || "廚房單", align: "center", width: defaultScale, height: defaultScale },
+    { text: `單號：${order.number}`, align: "center", width: defaultScale, height: defaultScale },
+    { text: `${order.mode}${order.tableName ? `／桌號 ${order.tableName}` : ""}${order.pickupNumber ? `／牌號 ${order.pickupNumber}` : ""}` },
+    { text: new Date(order.createdAt).toLocaleString("zh-TW", { hour12: false }) },
+    { text: "--------------------------------" },
+  ];
+  for (const line of items) {
+    lines.push({ text: `${line.name} x ${line.quantity}`, align, width: productScale, height: productScale, font: productFont });
+    for (const choice of line.choices) {
+      lines.push({ text: `  ${choice.optionName}${choice.quantity > 1 ? ` x${choice.quantity}` : ""}`, align, width: customizationScale, height: customizationScale, font: customizationFont });
+    }
+  }
+  if (order.note.trim()) lines.push({ text: `備註：${order.note}`, width: defaultScale, height: defaultScale });
+  return buildEposPrintXml(lines, true, paperWidth, fontForSize(layout?.fontSize), align, defaultScale);
+}

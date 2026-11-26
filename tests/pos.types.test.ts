@@ -48,14 +48,21 @@ describe("POS 點餐顯示偏好", () => {
 });
 
 describe("印表機紙張寬度本機設定", () => {
-  it("舊設備缺少紙寬欄位時預設為 80 毫米", () => {
+  const stateWithTwoPrinters = () => {
     const state = structuredClone(seedState);
+    const firstDevice = state.printerSettings!.devices[0];
+    state.printerSettings!.devices.push({ ...firstDevice, id: "printer-test-2", name: "測試印表機 2" });
+    return state;
+  };
+
+  it("舊設備缺少紙寬欄位時預設為 80 毫米", () => {
+    const state = stateWithTwoPrinters();
     for (const device of state.printerSettings!.devices) delete (device as Partial<typeof device>).paperWidth;
     expect(normalizePosState(state).printerSettings?.devices.map((device) => device.paperWidth)).toEqual(["80", "80"]);
   });
 
   it("保留 58 毫米與 80 毫米設備紙寬", () => {
-    const state = structuredClone(seedState);
+    const state = stateWithTwoPrinters();
     state.printerSettings!.devices[0].paperWidth = "58";
     state.printerSettings!.devices[1].paperWidth = "80";
     expect(normalizePosState(state).printerSettings?.devices.map((device) => device.paperWidth)).toEqual(["58", "80"]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePosBackup, serializePosBackup } from "../lib/pos/backup";
+import { isDeviceLocalBackupTreeUri, parsePosBackup, serializePosBackup } from "../lib/pos/backup";
 import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
 import { normalizePosState, type PosState } from "../lib/pos/types";
@@ -9,6 +9,12 @@ function createBackup() {
 }
 
 describe("POS local JSON backup", () => {
+  it("只接受 Android 本機外部儲存 Provider 的 SAF tree URI", () => {
+    expect(isDeviceLocalBackupTreeUri("content://com.android.externalstorage.documents/tree/primary%3ADocuments")).toBe(true);
+    expect(isDeviceLocalBackupTreeUri("content://com.google.android.apps.docs.storage/tree/root%3A")).toBe(false);
+    expect(isDeviceLocalBackupTreeUri("file:///storage/emulated/0/Documents")).toBe(false);
+  });
+
   it("round-trips complete local POS state", () => {
     const state = structuredClone(seedState);
     const parsed = parsePosBackup(serializePosBackup(state, {}));
@@ -152,9 +158,16 @@ describe("POS local JSON backup", () => {
       }
       const parsed = parsePosBackup(JSON.stringify(backup));
       const normalized = normalizePosState(parsed.state as unknown as PosState);
-      expect(normalized.printerSettings?.devices[0].protocol).toBe("unknown");
+      expect(normalized.printerSettings?.devices[0].protocol).toBe(version === 9 ? "unknown" : "epos");
       expect(normalized.printerSettings?.devices[0].paperWidth).toBe("80");
     }
+  });
+
+  it("round-trips the Epson ePOS network protocol in a local backup", () => {
+    const state = structuredClone(seedState);
+    state.printerSettings!.devices[0].protocol = "epos";
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.printerSettings?.devices[0].protocol).toBe("epos");
   });
 
   it("continues to read v1-v8 backups without employee or attendance data", () => {

@@ -5,6 +5,10 @@ export const POS_BACKUP_FORMAT = "orangepos-local-backup";
 export const POS_BACKUP_VERSION = 14;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
+export function isDeviceLocalBackupTreeUri(uri: string): boolean {
+  return /^content:\/\/com\.android\.externalstorage\.documents\/tree\//i.test(uri);
+}
+
 const id = z.string().min(1).max(200);
 const amount = z.number().finite().min(0);
 const choiceSchema = z.object({
@@ -40,7 +44,7 @@ const printerDeviceSchema = z.object({
   model: z.string().max(200),
   paperWidth: z.enum(["58", "80"]).optional(),
   connection: z.enum(["unset", "network", "bluetooth", "usb", "serial"]),
-  protocol: z.enum(["unknown", "escpos", "vendor"]).optional(),
+  protocol: z.enum(["unknown", "escpos", "epos", "vendor"]).optional(),
   address: z.string().max(300),
   port: z.number().int().min(1).max(65535).nullable(),
   serialSettings: z.object({
