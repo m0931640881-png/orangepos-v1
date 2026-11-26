@@ -59,28 +59,28 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
       setExportingLabels(false);
     }
   };
-  const statusText = status === "running" ? "運作中 · 僅限此 App 前景"
+  const statusText = status === "running" ? "運作中 · 背景接單通知已啟動"
     : status === "starting" ? "正在啟動本機服務…"
-      : status === "background-stopped" ? "App 離開前景，服務已自動停止"
+      : status === "background-stopped" ? "背景服務已停止，請回到前景確認並重新啟動"
         : status === "error" ? "服務尚未啟動"
           : "服務已停止";
   return <View style={styles.container}>
     <View style={styles.noticeCard}>
       <Text style={styles.title}>同 Wi‑Fi 自助掃碼點餐</Text>
       <Text style={styles.copy}>顧客手機必須連接同一店內 Wi‑Fi。訂單只送至這台平板本機 POS，不經付費雲端、不支援遠端下單，也不會自動傳 LINE 通知。</Text>
-      <Text style={styles.copy}>請讓 POS App 保持開啟並停留在前景；離開 App、鎖屏或系統回收時服務會停止，回到 App 後需手動重新啟動。</Text>
+      <Text style={styles.copy}>Android 自訂建置啟動服務後會顯示持續通知，切換到其他 App 時仍可接單。不要在系統設定中強制停止 App；Wi‑Fi 中斷、裝置重啟或白牌平板省電策略仍可能中止服務，請回到 POS 確認狀態並重新啟動。</Text>
     </View>
-    {!supported && <View style={styles.warning}><Text style={styles.warningText}>Web Preview 不支援 Android TCP 區網服務，也不會向第三方查詢 IP。請在含原生模組的 Android 自訂建置中使用。</Text></View>}
+    {!supported && <View style={styles.warning}><Text style={styles.warningText}>只有含原生 TCP 與 Android 前景服務模組的 Android 自訂建置支援背景接單；Web Preview、Expo Go 與 iOS 不支援，也不會向第三方查詢 IP。</Text></View>}
     <View style={styles.serviceCard}>
       <View style={{ flex: 1 }}><Text style={styles.cardTitle}>本機服務</Text><Text style={[styles.status, running && styles.statusRunning]}>{statusText}</Text><Text style={styles.ipText}>平板區網 IP：{ipAddress || "尚未讀取"}　·　連接埠 {LAN_ORDER_PORT}</Text></View>
       <View style={styles.actionRow}>
         <Pressable disabled={!supported || status === "starting"} onPress={onRefreshIp} style={[styles.secondaryButton, (!supported || status === "starting") && styles.disabled]}><Text style={styles.secondaryText}>重新讀取 IP</Text></Pressable>
         {running
           ? <Pressable onPress={onStop} style={styles.stopButton}><Text style={styles.stopText}>停止服務</Text></Pressable>
-          : <Pressable disabled={!supported || status === "starting"} onPress={onStart} style={[styles.startButton, (!supported || status === "starting") && styles.disabled]}><Text style={styles.startText}>{status === "starting" ? "啟動中…" : "啟動點餐服務"}</Text></Pressable>}
+          : <Pressable disabled={!supported || status === "starting"} onPress={onStart} style={[styles.startButton, (!supported || status === "starting") && styles.disabled]}><Text style={styles.startText}>{status === "starting" ? "啟動中…" : "啟動服務並顯示通知"}</Text></Pressable>}
       </View>
       {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-      {pendingCount > 0 && <Text style={styles.pending}>POS 目前有 {pendingCount} 筆掃碼訂單等待接單；請至銷售單據處理。</Text>}
+      {pendingCount > 0 && <Text style={styles.pending}>POS 目前有 {pendingCount} 筆掃碼訂單等待接單；請至獨立「掃碼訂單」區處理。已接單但尚未人工收款的訂單也會留在該區。</Text>}
     </View>
     <View style={styles.warning}><Text style={styles.warningText}>建議在路由器為收銀平板設定 DHCP 保留，避免 IP 改變後舊 QR 失效；店內 Wi‑Fi 需允許裝置彼此連線，訪客隔離／AP Isolation 可能阻擋送單。更換 IP 後請重新讀取並更新 QR 標籤。</Text></View>
     {ipAddress ? <>

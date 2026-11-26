@@ -5,6 +5,7 @@ import {
   filterSalesDocumentsByDateRange,
   getDefaultSalesDocumentDateRange,
   getMaximumSalesDocumentEndDate,
+  getSalesDocumentOrders,
 } from "../lib/pos/sales-documents-query";
 import {
   buildSalesDocumentWorkbook,
@@ -43,6 +44,16 @@ function makeOrder(overrides: Partial<Order> & Pick<Order, "id" | "number" | "cr
 }
 
 describe("銷售單據日期範圍查詢", () => {
+  it("排除待接單與已接單未收款 QR 訂單，保留已付款 QR 歷史及一般 POS 訂單", () => {
+    const pendingQr = makeOrder({ id: "qr-pending", number: "Q001", createdAt: localIso(2025, 6, 10), subtotal: 100, source: "qr", status: "待接單", payments: [], received: 0 });
+    const acceptedQr = makeOrder({ id: "qr-accepted", number: "Q002", createdAt: localIso(2025, 6, 10), subtotal: 200, source: "qr", status: "已接單", payments: [], received: 0 });
+    const paidQr = makeOrder({ id: "qr-paid", number: "Q003", createdAt: localIso(2025, 6, 10), subtotal: 300, source: "qr", status: "已結帳" });
+    const posOrder = makeOrder({ id: "pos-order", number: "T001", createdAt: localIso(2025, 6, 10), subtotal: 400, source: "pos", status: "已結帳" });
+
+    expect(getSalesDocumentOrders([pendingQr, acceptedQr, paidQr, posOrder]).map((order) => order.id))
+      .toEqual(["qr-paid", "pos-order"]);
+  });
+
   it("預設當月與前兩個月，依裝置本地日期切分起迄日", () => {
     const range = getDefaultSalesDocumentDateRange(new Date(2025, 5, 18, 20, 15));
     expect(range.startDate).toEqual(new Date(2025, 3, 1));

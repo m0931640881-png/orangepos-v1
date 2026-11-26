@@ -1,4 +1,5 @@
 import type { Order } from "./types";
+import { isOpenQrOrder } from "./orders";
 
 export const MAX_SALES_DOCUMENT_QUERY_MONTHS = 3;
 
@@ -22,6 +23,10 @@ export function getDefaultSalesDocumentDateRange(now = new Date()): { startDate:
   const endDate = localDateStart(now);
   const startDate = new Date(endDate.getFullYear(), endDate.getMonth() - MAX_SALES_DOCUMENT_QUERY_MONTHS + 1, 1);
   return { startDate, endDate };
+}
+
+export function getSalesDocumentOrders(orders: Order[]): Order[] {
+  return orders.filter((order) => !isOpenQrOrder(order));
 }
 
 export function filterSalesDocumentsByDateRange(orders: Order[], startDate: Date, endDate: Date): Order[] {

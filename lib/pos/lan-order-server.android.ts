@@ -1,12 +1,13 @@
 import TcpSocket from "react-native-tcp-socket";
 import { Buffer } from "buffer";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import { getIpAddressAsync, getNetworkStateAsync, NetworkStateType } from "expo-network";
 import { buildCustomerOrderPage } from "./customer-order-page";
 import { isPrivateLanIPv4, type LanOrderServerHandle, type LanOrderServerHandlers } from "./lan-order-server.types";
 import { QrOrderValidationError } from "./qr-order";
 import type { PosState } from "./types";
 
-export const isLanOrderServerSupported = true;
+export const isLanOrderServerSupported = Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
 const MAX_REQUEST_BYTES = 96 * 1024;
 const HEADER_END = Buffer.from("\r\n\r\n");
 
@@ -181,6 +182,7 @@ export async function startLanOrderServer(handlers: LanOrderServerHandlers, port
     throw new Error(`本機伺服器啟動失敗：${error instanceof Error ? error.message : "連接埠可能已被占用"}`);
   });
   return {
+    isListening: () => server.listening,
     close: () => new Promise<void>((resolve, reject) => {
       if (!server.listening) {
         resolve();

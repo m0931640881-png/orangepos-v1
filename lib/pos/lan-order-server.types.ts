@@ -6,6 +6,7 @@ export type LanOrderServerHandlers = {
 };
 
 export type LanOrderServerHandle = {
+  isListening: () => boolean;
   close: () => Promise<void>;
 };
 

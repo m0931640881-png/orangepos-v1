@@ -13,6 +13,16 @@ export function getOrderStatus(order: Pick<Order, "status" | "statusHistory">): 
   return order.status ?? order.statusHistory?.at(-1)?.status ?? "已結帳";
 }
 
+export function isOpenQrOrder(order: Order): boolean {
+  if (order.source !== "qr") return false;
+  const status = getOrderStatus(order);
+  return status === "待接單" || status === "已接單";
+}
+
+export function getOpenQrOrders(orders: Order[]): Order[] {
+  return orders.filter(isOpenQrOrder);
+}
+
 export function transitionSettledOrder(order: Order, changedAt = new Date().toISOString()): Order {
   const currentStatus = getOrderStatus(order);
   if (currentStatus !== "已結帳") {

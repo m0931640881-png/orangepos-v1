@@ -88,6 +88,19 @@ describe("Wi-Fi QR customer order validation", () => {
     expect(() => prepareQrOrder(state, payload(), () => "line-stop", now)).toThrow("已停售");
   });
 
+  it("omits sold-out products from the customer QR menu while keeping active products", () => {
+    const state = stateFixture();
+    const activeProduct = state.products.find((product) => product.active && product.id !== "p1");
+    expect(activeProduct).toBeDefined();
+    state.products.find((product) => product.id === "p1")!.active = false;
+    const page = buildCustomerOrderPage(state, { mode: "外帶" });
+    const menuJson = page.match(/<script id="menu-data" type="application\/json">([^<]*)<\/script>/)?.[1];
+    expect(menuJson).toBeTruthy();
+    const menu = JSON.parse(menuJson!);
+    expect(menu.products.map((product: { id: string }) => product.id)).not.toContain("p1");
+    expect(menu.products.map((product: { id: string }) => product.id)).toContain(activeProduct!.id);
+  });
+
   it("rejects an order whose duplicate merged item quantity exceeds 99", () => {
     const state = stateFixture();
     const line = { productId: "p1", quantity: 99, choices: [{ groupId: "g-spicy", optionId: "sp1", quantity: 1 }] };
