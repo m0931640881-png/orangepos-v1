@@ -1,7 +1,7 @@
 export type Category = { id: string; name: string; color: string; sort: number };
 export type Option = { id: string; name: string; price: number };
 export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; options: Option[] };
-export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean };
+export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; printLabel?: boolean };
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[] };
 export type DiningMode = "內用" | "外帶" | "電話";
@@ -32,6 +32,37 @@ export type HandoverRecord = { id: string; recordedAt: string; reportPeriod: Han
 export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };
 export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
+
+export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "usb";
+export type PrintAlignment = "left" | "center" | "right";
+export type PrinterFontSize = "small" | "medium" | "large";
+export type LabelSize = "35x25" | "40x30";
+export type PrinterDevice = {
+  id: string;
+  name: string;
+  brand: string;
+  model: string;
+  connection: PrinterConnectionType;
+  address: string;
+  port: number | null;
+};
+export type PrinterLayout = {
+  fontSize: PrinterFontSize;
+  productFontSize: PrinterFontSize;
+  customizationFontSize: PrinterFontSize;
+  alignment: PrintAlignment;
+  horizontalOffsetMm: number;
+  verticalOffsetMm: number;
+};
+export type KitchenPrinterRoute = { id: string; deviceId: string; categoryIds: string[]; productIds: string[] };
+export type PrinterSettings = {
+  devices: PrinterDevice[];
+  receipt: { deviceId: string | null; outputMode: "receipt" | "invoice" | "both"; layout: PrinterLayout };
+  kitchen: { routes: KitchenPrinterRoute[]; layout: PrinterLayout };
+  label: { deviceId: string | null; size: LabelSize; layout: PrinterLayout };
+  invoice: { integrationMode: "none" | "turnkey" | "service-center"; providerName: string };
+};
+
 export type PosState = {
   categories: Category[];
   products: Product[];
@@ -46,16 +77,143 @@ export type PosState = {
   merchantProfile?: MerchantProfile;
   /** Optional in persisted legacy state and backups before v7; normalized to visible images and medium text. */
   productDisplay?: ProductDisplayPreferences;
+  /** Optional in persisted legacy state and backups before v8; normalized to unverified local printer settings. */
+  printerSettings?: PrinterSettings;
 };
+
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
 export const createDefaultMerchantProfile = (): MerchantProfile => ({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
 export const createDefaultProductDisplayPreferences = (): ProductDisplayPreferences => ({ showImages: true, fontSize: "medium" });
+export const createDefaultPrinterLayout = (): PrinterLayout => ({
+  fontSize: "medium",
+  productFontSize: "medium",
+  customizationFontSize: "medium",
+  alignment: "left",
+  horizontalOffsetMm: 0,
+  verticalOffsetMm: 0,
+});
+
+const defaultDevice = (id: string, name: string, brand: string, model: string): PrinterDevice => ({
+  id,
+  name,
+  brand,
+  model,
+  connection: "unset",
+  address: "",
+  port: null,
+});
+
+export const createDefaultPrinterSettings = (): PrinterSettings => ({
+  devices: [
+    defaultDevice("printer-tm-m30", "EPSON TM-m30", "EPSON", "TM-m30"),
+    defaultDevice("printer-ck710", "CK-710", "未確認", "CK-710"),
+  ],
+  receipt: { deviceId: "printer-tm-m30", outputMode: "receipt", layout: createDefaultPrinterLayout() },
+  kitchen: {
+    routes: [{ id: "kitchen-route-tm-m30", deviceId: "printer-tm-m30", categoryIds: [], productIds: [] }],
+    layout: createDefaultPrinterLayout(),
+  },
+  label: { deviceId: null, size: "35x25", layout: createDefaultPrinterLayout() },
+  invoice: { integrationMode: "none", providerName: "" },
+});
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const safeText = (value: unknown, fallback = "", maxLength = 200) =>
+  typeof value === "string" ? value.slice(0, maxLength) : fallback;
+const fontSizeOrDefault = (value: unknown): PrinterFontSize =>
+  value === "small" || value === "large" ? value : "medium";
+const alignmentOrDefault = (value: unknown): PrintAlignment =>
+  value === "center" || value === "right" ? value : "left";
+const offsetOrDefault = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? Math.max(-50, Math.min(50, value)) : 0;
+
+function normalizePrinterLayout(value: unknown): PrinterLayout {
+  const source = asRecord(value);
+  return {
+    fontSize: fontSizeOrDefault(source.fontSize),
+    productFontSize: fontSizeOrDefault(source.productFontSize),
+    customizationFontSize: fontSizeOrDefault(source.customizationFontSize),
+    alignment: alignmentOrDefault(source.alignment),
+    horizontalOffsetMm: offsetOrDefault(source.horizontalOffsetMm),
+    verticalOffsetMm: offsetOrDefault(source.verticalOffsetMm),
+  };
+}
+
+function normalizePrinterDevice(value: unknown): PrinterDevice | null {
+  const source = asRecord(value);
+  if (typeof source.id !== "string" || !source.id.trim()) return null;
+  const connection: PrinterConnectionType = source.connection === "network" || source.connection === "bluetooth" || source.connection === "usb"
+    ? source.connection
+    : "unset";
+  const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
+    ? source.port
+    : null;
+  return {
+    id: source.id.slice(0, 200),
+    name: safeText(source.name, "印表機"),
+    brand: safeText(source.brand),
+    model: safeText(source.model),
+    connection,
+    address: safeText(source.address, "", 300),
+    port,
+  };
+}
+
+export function normalizePrinterSettings(value: unknown): PrinterSettings {
+  const defaults = createDefaultPrinterSettings();
+  const source = asRecord(value);
+  const rawDevices = Array.isArray(source.devices) ? source.devices : defaults.devices;
+  const devices = rawDevices.map(normalizePrinterDevice).filter((device): device is PrinterDevice => device !== null).slice(0, 50);
+  const effectiveDevices = devices.length ? devices : defaults.devices;
+  const deviceIds = new Set(effectiveDevices.map((device) => device.id));
+  const receiptSource = asRecord(source.receipt);
+  const kitchenSource = asRecord(source.kitchen);
+  const labelSource = asRecord(source.label);
+  const invoiceSource = asRecord(source.invoice);
+  const receiptId = typeof receiptSource.deviceId === "string" && deviceIds.has(receiptSource.deviceId) ? receiptSource.deviceId : null;
+  const rawRoutes = Array.isArray(kitchenSource.routes) ? kitchenSource.routes : defaults.kitchen.routes;
+  const routes = rawRoutes.flatMap((rawRoute, index) => {
+    const route = asRecord(rawRoute);
+    if (typeof route.deviceId !== "string" || !deviceIds.has(route.deviceId)) return [];
+    return [{
+      id: safeText(route.id, `kitchen-route-${index + 1}`),
+      deviceId: route.deviceId,
+      categoryIds: Array.isArray(route.categoryIds) ? route.categoryIds.filter((id): id is string => typeof id === "string").slice(0, 1000) : [],
+      productIds: Array.isArray(route.productIds) ? route.productIds.filter((id): id is string => typeof id === "string").slice(0, 10000) : [],
+    }];
+  }).slice(0, 50);
+  const labelId = typeof labelSource.deviceId === "string" && deviceIds.has(labelSource.deviceId) ? labelSource.deviceId : null;
+  return {
+    devices: effectiveDevices,
+    receipt: {
+      deviceId: receiptId ?? (deviceIds.has(defaults.receipt.deviceId ?? "") ? defaults.receipt.deviceId : null),
+      outputMode: receiptSource.outputMode === "invoice" || receiptSource.outputMode === "both" ? receiptSource.outputMode : "receipt",
+      layout: normalizePrinterLayout(receiptSource.layout),
+    },
+    kitchen: {
+      routes: Array.isArray(kitchenSource.routes) ? routes : defaults.kitchen.routes,
+      layout: normalizePrinterLayout(kitchenSource.layout),
+    },
+    label: {
+      deviceId: labelId,
+      size: labelSource.size === "40x30" ? "40x30" : "35x25",
+      layout: normalizePrinterLayout(labelSource.layout),
+    },
+    invoice: {
+      integrationMode: invoiceSource.integrationMode === "turnkey" || invoiceSource.integrationMode === "service-center" ? invoiceSource.integrationMode : "none",
+      providerName: safeText(invoiceSource.providerName, "", 200),
+    },
+  };
+}
+
 export function normalizePosState(state: PosState): PosState {
   const groups = state.emailGroups;
   const profile = state.merchantProfile;
   const display = state.productDisplay;
   return {
     ...state,
+    products: state.products.map((product) => ({ ...product, printLabel: typeof product.printLabel === "boolean" ? product.printLabel : false })),
     emailGroups: Array.isArray(groups) && groups.length === 2
       ? [String(groups[0] ?? ""), String(groups[1] ?? "")]
       : createDefaultEmailGroups(),
@@ -72,8 +230,10 @@ export function normalizePosState(state: PosState): PosState {
       showImages: typeof display?.showImages === "boolean" ? display.showImages : true,
       fontSize: display?.fontSize === "small" || display?.fontSize === "large" ? display.fontSize : "medium",
     },
+    printerSettings: normalizePrinterSettings(state.printerSettings),
   };
 }
+
 export const emptyPosState: PosState = {
   categories: [],
   products: [],
@@ -84,6 +244,7 @@ export const emptyPosState: PosState = {
   handoverRecords: [],
   merchantProfile: createDefaultMerchantProfile(),
   productDisplay: createDefaultProductDisplayPreferences(),
+  printerSettings: createDefaultPrinterSettings(),
 };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
 export const lineTotal = (line: CartLine) => lineUnitTotal(line) * line.quantity;

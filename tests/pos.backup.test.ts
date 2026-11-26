@@ -14,7 +14,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(7);
+    expect(parsed.version).toBe(8);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -76,14 +76,24 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.productDisplay).toEqual(state.productDisplay);
   });
 
-  it("continues to read v1-v6 backups without newer settings and merchant profile", () => {
-    for (const version of [1, 2, 3, 4, 5, 6]) {
+  it("round-trips local printer settings and product label flags in v8 backup", () => {
+    const state = structuredClone(seedState);
+    state.products[0].printLabel = true;
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.printerSettings).toEqual(state.printerSettings);
+    expect(parsed.state.products[0].printLabel).toBe(true);
+  });
+
+  it("continues to read v1-v7 backups without newer settings and merchant profile", () => {
+    for (const version of [1, 2, 3, 4, 5, 6, 7]) {
       const backup = createBackup();
       backup.version = version;
       delete backup.state.emailGroups;
       delete backup.state.handoverRecords;
       delete backup.state.merchantProfile;
       delete backup.state.productDisplay;
+      delete backup.state.printerSettings;
+      for (const product of backup.state.products) delete product.printLabel;
       backup.state.orders.push({ id: `legacy-${version}`, number: "L001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
       const parsed = parsePosBackup(JSON.stringify(backup));
       expect(parsed.version).toBe(version);

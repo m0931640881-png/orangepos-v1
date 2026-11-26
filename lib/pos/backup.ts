@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { createDefaultMerchantProfile, createDefaultProductDisplayPreferences, type PosState } from "./types";
+import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 7;
+export const POS_BACKUP_VERSION = 8;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 const id = z.string().min(1).max(200);
@@ -24,6 +24,34 @@ const lineSchema = z.object({
   choices: z.array(choiceSchema).max(100),
 }).strict();
 const orderStatusSchema = z.enum(["待接單", "已接單", "已結帳", "已反結帳", "已退貨"]);
+const fontSizeSchema = z.enum(["small", "medium", "large"]);
+const printerLayoutSchema = z.object({
+  fontSize: fontSizeSchema,
+  productFontSize: fontSizeSchema,
+  customizationFontSize: fontSizeSchema,
+  alignment: z.enum(["left", "center", "right"]),
+  horizontalOffsetMm: z.number().finite().min(-50).max(50),
+  verticalOffsetMm: z.number().finite().min(-50).max(50),
+}).strict();
+const printerDeviceSchema = z.object({
+  id,
+  name: z.string().max(200),
+  brand: z.string().max(200),
+  model: z.string().max(200),
+  connection: z.enum(["unset", "network", "bluetooth", "usb"]),
+  address: z.string().max(300),
+  port: z.number().int().min(1).max(65535).nullable(),
+}).strict();
+const printerSettingsSchema = z.object({
+  devices: z.array(printerDeviceSchema).max(50),
+  receipt: z.object({ deviceId: id.nullable(), outputMode: z.enum(["receipt", "invoice", "both"]), layout: printerLayoutSchema }).strict(),
+  kitchen: z.object({
+    routes: z.array(z.object({ id, deviceId: id, categoryIds: z.array(id).max(1000), productIds: z.array(id).max(10000) }).strict()).max(50),
+    layout: printerLayoutSchema,
+  }).strict(),
+  label: z.object({ deviceId: id.nullable(), size: z.enum(["35x25", "40x30"]), layout: printerLayoutSchema }).strict(),
+  invoice: z.object({ integrationMode: z.enum(["none", "turnkey", "service-center"]), providerName: z.string().max(200) }).strict(),
+}).strict();
 const stateSchema = z.object({
   categories: z.array(z.object({ id, name: z.string(), color: z.string(), sort: z.number().finite() }).strict()).max(500),
   products: z.array(z.object({
@@ -35,6 +63,7 @@ const stateSchema = z.object({
     imageUri: z.string().optional(),
     groupIds: z.array(id).max(500),
     active: z.boolean(),
+    printLabel: z.boolean().optional(),
   }).strict()).max(10000),
   groups: z.array(z.object({
     id,
@@ -60,6 +89,7 @@ const stateSchema = z.object({
     taxId: z.string().max(50),
   }).strict().optional(),
   productDisplay: z.object({ showImages: z.boolean(), fontSize: z.enum(["small", "medium", "large"]) }).strict().optional(),
+  printerSettings: printerSettingsSchema.optional(),
   orders: z.array(z.object({
     id,
     number: z.string(),
@@ -96,7 +126,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),
@@ -122,11 +152,12 @@ const backupSchema = z.object({
 export type PosBackup = z.infer<typeof backupSchema>;
 
 export function serializePosBackup(state: PosState, images: Record<string, string>): string {
+  const normalizedState = normalizePosState(state);
   const backup = {
     format: POS_BACKUP_FORMAT,
     version: POS_BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
-    state: { ...state, emailGroups: state.emailGroups ?? ["", ""], handoverRecords: state.handoverRecords ?? [], merchantProfile: state.merchantProfile ?? createDefaultMerchantProfile(), productDisplay: state.productDisplay ?? createDefaultProductDisplayPreferences() },
+    state: normalizedState,
     images,
   };
   const checked = backupSchema.safeParse(backup);

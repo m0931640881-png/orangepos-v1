@@ -1,6 +1,6 @@
-import type { PosState } from "./types";
+import { createDefaultPrinterSettings, normalizePosState, type PosState } from "./types";
 const id = (s: string) => s;
-export const seedState: PosState = {
+export const seedState: PosState = normalizePosState({
   categories: [
     { id: id("hotpot"), name: "鍋物", color: "#F5B341", sort: 0 },
     { id: id("staple"), name: "主食", color: "#F7CD79", sort: 1 },
@@ -50,4 +50,5 @@ export const seedState: PosState = {
   handoverRecords: [],
   merchantProfile: { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" },
   productDisplay: { showImages: true, fontSize: "medium" },
-};
+  printerSettings: createDefaultPrinterSettings(),
+});
