@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import type { EmailRecipientGroups, MerchantProfile } from "@/lib/pos/types";
+
+const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" };
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type Props = {
+  merchantProfile?: MerchantProfile;
+  emailGroups: EmailRecipientGroups;
+  busy: boolean;
+  notice: string;
+  onSaveMerchant: (profile: MerchantProfile) => Promise<void>;
+  onBackupAndEmail: (recipients: string[], profile: MerchantProfile) => Promise<void>;
+  onImportBackup: () => Promise<void>;
+};
+
+const C = { orange: "#F15A24", orangeDark: "#CE4B1D", ink: "#292724", muted: "#8A8580", line: "#E2DED7", green: "#3B8D65", pale: "#FFF0E8" };
+
+export function AccountManagement({ merchantProfile, emailGroups, busy, notice, onSaveMerchant, onBackupAndEmail, onImportBackup }: Props) {
+  const [draft, setDraft] = useState<MerchantProfile>(merchantProfile ?? blankProfile);
+  const [previousMerchantProfile, setPreviousMerchantProfile] = useState(merchantProfile);
+  const [selectedGroup, setSelectedGroup] = useState<0 | 1>(emailGroups[0].trim() ? 0 : 1);
+  const [saving, setSaving] = useState(false);
+  const [localNotice, setLocalNotice] = useState("");
+
+  if (merchantProfile !== previousMerchantProfile) {
+    setPreviousMerchantProfile(merchantProfile);
+    setDraft(merchantProfile ?? blankProfile);
+  }
+
+  const update = (key: keyof MerchantProfile, value: string) => setDraft((current) => ({ ...current, [key]: value }));
+  const saveProfile = async () => {
+    setSaving(true);
+    setLocalNotice("");
+    try {
+      await onSaveMerchant(draft);
+      setLocalNotice("商家基本資料已保存於本機。");
+    } catch (error) {
+      setLocalNotice(error instanceof Error ? error.message : "商家資料保存失敗；請稍後重試。");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createAndEmailBackup = async () => {
+    const raw = emailGroups[selectedGroup];
+    const entries = raw.split(/[;,，；\n]+/).map((email) => email.trim()).filter(Boolean);
+    const invalid = entries.filter((email) => !emailPattern.test(email));
+    const recipients = [...new Set(entries)];
+    if (!recipients.length) {
+      setLocalNotice(`收件組 ${selectedGroup + 1} 尚未設定 Email；請先至「交接班營收」填寫收件人。`);
+      return;
+    }
+    if (invalid.length) {
+      setLocalNotice(`收件組 ${selectedGroup + 1} 有格式錯誤的地址：${invalid.join("、")}`);
+      return;
+    }
+    setLocalNotice("");
+    try {
+      await onBackupAndEmail(recipients, draft);
+    } catch (error) {
+      setLocalNotice(error instanceof Error ? error.message : "備份建立失敗；原本的本機資料未變更。");
+    }
+  };
+
+  return <View style={styles.root}>
+    <View style={styles.section}>
+      <View style={styles.sectionHeader}><View style={styles.icon}><Text style={styles.iconText}>店</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>商家基本資料</Text><Text style={styles.caption}>只保存在此裝置，並納入 JSON 還原備份。</Text></View></View>
+      <Field label="商家／店家名稱" value={draft.businessName} onChange={(value) => update("businessName", value)} placeholder="例如：橘點餐飲" />
+      <Field label="聯絡人" value={draft.contactName} onChange={(value) => update("contactName", value)} placeholder="選填" />
+      <Field label="聯絡電話" value={draft.phone} onChange={(value) => update("phone", value)} placeholder="選填" keyboardType="phone-pad" />
+      <Field label="Email" value={draft.email} onChange={(value) => update("email", value)} placeholder="選填" keyboardType="email-address" />
+      <Field label="地址" value={draft.address} onChange={(value) => update("address", value)} placeholder="選填" />
+      <Field label="統一編號" value={draft.taxId} onChange={(value) => update("taxId", value)} placeholder="選填" keyboardType="numeric" />
+      <Pressable disabled={saving} onPress={() => void saveProfile()} style={[styles.primaryButton, saving && styles.disabled]}><Text style={styles.primaryText}>{saving ? "保存中…" : "保存商家資料"}</Text></Pressable>
+      {!!localNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{localNotice}</Text>}
+    </View>
+
+    <View style={styles.section}>
+      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>備</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>資料備份／還原</Text><Text style={styles.caption}>產生包含商品圖片、訂單、Email 設定及商家資料的 v6 還原檔。</Text></View></View>
+      <Text style={styles.label}>備份 Email 收件組（沿用交班報表設定）</Text>
+      <View style={styles.groupRow}>{([0, 1] as const).map((index) => <Pressable key={index} onPress={() => setSelectedGroup(index)} style={[styles.groupChip, selectedGroup === index && styles.groupChipSelected]}><Text style={[styles.groupText, selectedGroup === index && styles.groupTextSelected]}>收件組 {index + 1}{emailGroups[index].trim() ? " · 已設定" : " · 空白"}</Text></Pressable>)}</View>
+      <Pressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "正在建立備份…" : "一鍵備份、保存本機並寄送 Email"}</Text></Pressable>
+      <Pressable disabled={busy} onPress={() => void onImportBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>選取還原檔並匯入</Text></Pressable>
+      {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
+      <Text style={styles.warning}>備份檔會先保存至本機（Web 下載至裝置；原生 App 保存於 App 文件區），再開啟郵件／分享流程。郵件需由你按「寄出」；Web 郵件不支援自動附檔時請手動附加已下載的 JSON。匯入前會驗證檔案並再次確認，還原會取代目前資料。</Text>
+    </View>
+  </View>;
+}
+
+function Field({ label, value, onChange, placeholder, keyboardType }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address" }) {
+  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} style={styles.input} /></View>;
+}
+
+const styles = StyleSheet.create({
+  root: { gap: 12, paddingBottom: 16 },
+  section: { backgroundColor: "#FFFEFC", borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 10 },
+  sectionHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 2 },
+  icon: { width: 34, height: 34, borderRadius: 10, backgroundColor: C.pale, alignItems: "center", justifyContent: "center" },
+  backupIcon: { backgroundColor: "#EFF7F1" },
+  iconText: { color: C.orangeDark, fontSize: 16, fontWeight: "900" },
+  title: { color: C.ink, fontSize: 15, fontWeight: "900" },
+  caption: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 2 },
+  field: { gap: 4 },
+  label: { color: C.ink, fontSize: 11, fontWeight: "800" },
+  input: { minHeight: 40, borderWidth: 1, borderColor: C.line, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 8, color: C.ink, backgroundColor: "white", fontSize: 12 },
+  primaryButton: { minHeight: 42, borderRadius: 10, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, marginTop: 3 },
+  primaryText: { color: "white", fontSize: 12, fontWeight: "900", textAlign: "center" },
+  secondaryButton: { minHeight: 42, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white", alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  secondaryText: { color: C.ink, fontSize: 12, fontWeight: "900" },
+  disabled: { opacity: 0.55 },
+  groupRow: { flexDirection: "row", gap: 8 },
+  groupChip: { minHeight: 34, flex: 1, borderRadius: 9, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 7 },
+  groupChipSelected: { backgroundColor: C.pale, borderColor: "#F4B297" },
+  groupText: { color: C.muted, fontSize: 10, fontWeight: "800" },
+  groupTextSelected: { color: C.orangeDark },
+  notice: { color: C.green, fontSize: 11, fontWeight: "700", lineHeight: 16 },
+  warning: { color: C.muted, fontSize: 10, lineHeight: 16, backgroundColor: "#FFF8EF", borderRadius: 9, padding: 9 },
+});

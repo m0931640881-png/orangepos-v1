@@ -29,6 +29,7 @@ export type Order = {
 export type EmailRecipientGroups = [string, string];
 export type HandoverPeriod = "day" | "month" | "year";
 export type HandoverRecord = { id: string; recordedAt: string; reportPeriod: HandoverPeriod; reportLabel: string };
+export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };
 export type PosState = {
   categories: Category[];
   products: Product[];
@@ -39,16 +40,28 @@ export type PosState = {
   emailGroups?: EmailRecipientGroups;
   /** Optional in persisted legacy state and backups before v5; normalized to an empty list. */
   handoverRecords?: HandoverRecord[];
+  /** Optional in persisted legacy state and backups before v6; normalized to blank local fields. */
+  merchantProfile?: MerchantProfile;
 };
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
+export const createDefaultMerchantProfile = (): MerchantProfile => ({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
 export function normalizeEmailGroups(state: PosState): PosState {
   const groups = state.emailGroups;
+  const profile = state.merchantProfile;
   return {
     ...state,
     emailGroups: Array.isArray(groups) && groups.length === 2
       ? [String(groups[0] ?? ""), String(groups[1] ?? "")]
       : createDefaultEmailGroups(),
     handoverRecords: Array.isArray(state.handoverRecords) ? state.handoverRecords : [],
+    merchantProfile: {
+      businessName: String(profile?.businessName ?? ""),
+      contactName: String(profile?.contactName ?? ""),
+      phone: String(profile?.phone ?? ""),
+      email: String(profile?.email ?? ""),
+      address: String(profile?.address ?? ""),
+      taxId: String(profile?.taxId ?? ""),
+    },
   };
 }
 export const emptyPosState: PosState = {
@@ -59,6 +72,7 @@ export const emptyPosState: PosState = {
   orders: [],
   emailGroups: createDefaultEmailGroups(),
   handoverRecords: [],
+  merchantProfile: createDefaultMerchantProfile(),
 };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
 export const lineTotal = (line: CartLine) => lineUnitTotal(line) * line.quantity;

@@ -14,7 +14,8 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(5);
+    expect(parsed.version).toBe(6);
+    expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
   it("round-trips embedded product images", () => {
@@ -60,12 +61,21 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.handoverRecords).toEqual(state.handoverRecords);
   });
 
-  it("continues to read v1-v4 backups without newer settings and handover records", () => {
-    for (const version of [1, 2, 3, 4]) {
+  it("round-trips merchant business profile in v6 backup", () => {
+    const state = structuredClone(seedState);
+    state.merchantProfile = { businessName: "橘點小館", contactName: "王小明", phone: "02-12345678", email: "shop@example.com", address: "台北市中正區", taxId: "12345678" };
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.merchantProfile).toEqual(state.merchantProfile);
+    expect(normalizeEmailGroups(parsed.state).merchantProfile).toEqual(state.merchantProfile);
+  });
+
+  it("continues to read v1-v5 backups without newer settings and merchant profile", () => {
+    for (const version of [1, 2, 3, 4, 5]) {
       const backup = createBackup();
       backup.version = version;
       delete backup.state.emailGroups;
       delete backup.state.handoverRecords;
+      delete backup.state.merchantProfile;
       backup.state.orders.push({ id: `legacy-${version}`, number: "L001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
       const parsed = parsePosBackup(JSON.stringify(backup));
       expect(parsed.version).toBe(version);
@@ -74,6 +84,7 @@ describe("POS local JSON backup", () => {
       const normalized = normalizeEmailGroups(parsed.state as PosState);
       expect(normalized.emailGroups).toEqual(["", ""]);
       expect(normalized.handoverRecords).toEqual([]);
+      expect(normalized.merchantProfile?.businessName).toBe("");
     }
   });
 

@@ -48,4 +48,5 @@ export const seedState: PosState = {
   orders: [],
   emailGroups: ["", ""],
   handoverRecords: [],
+  merchantProfile: { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" },
 };

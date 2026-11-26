@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { PosState } from "./types";
+import { createDefaultMerchantProfile, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 5;
+export const POS_BACKUP_VERSION = 6;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 const id = z.string().min(1).max(200);
@@ -51,6 +51,14 @@ const stateSchema = z.object({
     reportPeriod: z.enum(["day", "month", "year"]),
     reportLabel: z.string().max(100),
   }).strict()).max(100000).optional(),
+  merchantProfile: z.object({
+    businessName: z.string().max(200),
+    contactName: z.string().max(200),
+    phone: z.string().max(100),
+    email: z.string().max(320),
+    address: z.string().max(500),
+    taxId: z.string().max(50),
+  }).strict().optional(),
   orders: z.array(z.object({
     id,
     number: z.string(),
@@ -87,7 +95,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),
@@ -117,7 +125,7 @@ export function serializePosBackup(state: PosState, images: Record<string, strin
     format: POS_BACKUP_FORMAT,
     version: POS_BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
-    state: { ...state, emailGroups: state.emailGroups ?? ["", ""], handoverRecords: state.handoverRecords ?? [] },
+    state: { ...state, emailGroups: state.emailGroups ?? ["", ""], handoverRecords: state.handoverRecords ?? [], merchantProfile: state.merchantProfile ?? createDefaultMerchantProfile() },
     images,
   };
   const checked = backupSchema.safeParse(backup);

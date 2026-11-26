@@ -39,15 +39,18 @@ async function imageAsDataUri(uri: string): Promise<string> {
   }
 }
 
-export async function exportPosBackup(state: PosState): Promise<void> {
+export async function createPosBackupFile(state: PosState): Promise<{ fileName: string; json: string }> {
   const images: Record<string, string> = {};
   for (const product of state.products) {
     if (product.imageUri && !images[product.imageUri]) {
       images[product.imageUri] = await imageAsDataUri(product.imageUri);
     }
   }
-  const json = serializePosBackup(state, images);
-  const name = fileName();
+  return { fileName: fileName(), json: serializePosBackup(state, images) };
+}
+
+export async function exportPosBackup(state: PosState): Promise<void> {
+  const { fileName: name, json } = await createPosBackupFile(state);
   if (Platform.OS === "web") {
     const url = URL.createObjectURL(new Blob([json], { type: "application/json;charset=utf-8" }));
     const anchor = document.createElement("a");
