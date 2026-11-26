@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import { buildHandoverWorkbook } from "../lib/pos/handover-workbook";
-import { buildHandoverReport, getRevenuePeriodBounds } from "../lib/pos/revenue";
+import { buildCurrentShiftReport, buildHandoverReport, getRevenuePeriodBounds } from "../lib/pos/revenue";
 import type { Order } from "../lib/pos/types";
 
 const localTime = (year: number, month: number, day: number, hour = 12) =>
@@ -117,6 +117,23 @@ describe("本機交接班營收彙總", () => {
     expect(buildHandoverReport([], "month", new Date(2025, 6, 1), records).handoverRecords[0]?.id).toBe("handover-3");
   });
 
+  it("交班後只計算新班營收，且保留完整歷史日營收與交易", () => {
+    const beforeHandover = makeOrder({ id: "shift-old", number: "S001", createdAt: localTime(2025, 6, 10, 9), subtotal: 100 });
+    const afterHandover = makeOrder({ id: "shift-new", number: "S002", createdAt: localTime(2025, 6, 10, 13), subtotal: 200 });
+    const handoverRecords = [{ id: "shift-close", recordedAt: localTime(2025, 6, 10, 12), reportPeriod: "day" as const, reportLabel: "2025 年 06 月 10 日" }];
+    const orders = [beforeHandover, afterHandover];
+
+    const currentShift = buildCurrentShiftReport(orders, new Date(2025, 5, 10, 15), handoverRecords);
+    const justClosedShift = buildCurrentShiftReport(orders, new Date(2025, 5, 10, 12), handoverRecords);
+    const dayHistory = buildHandoverReport(orders, "day", new Date(2025, 5, 10));
+    expect(currentShift.netRevenue).toBe(200);
+    expect(currentShift.settledOrderCount).toBe(1);
+    expect(justClosedShift.netRevenue).toBe(0);
+    expect(dayHistory.netRevenue).toBe(300);
+    expect(dayHistory.settledOrderCount).toBe(2);
+    expect(orders).toHaveLength(2);
+  });
+
   it("輸出可重新讀取的 XLSX 活頁簿，含摘要、交易明細與交接班記錄", () => {
     const handoverRecords = [{ id: "handover-1", recordedAt: saleAt, reportPeriod: "month" as const, reportLabel: "2025 年 06 月" }];
     const report = buildHandoverReport([reversedOrder], "month", new Date(2025, 5, 20), handoverRecords);
@@ -132,5 +149,12 @@ describe("本機交接班營收彙總", () => {
     expect(details[1]?.[1]).toBe("銷售");
     const handovers = XLSX.utils.sheet_to_json(workbook.Sheets["交接班記錄"], { header: 1 }) as unknown[][];
     expect(handovers[1]?.[1]).toContain("2025");
+  });
+
+  it("將交班當下的本班淨營收封存在 Excel 摘要與郵件內容", () => {
+    const report = { ...buildHandoverReport([], "day", new Date(2025, 5, 10)), shiftNetRevenue: 275 };
+    const workbook = XLSX.read(buildHandoverWorkbook(report), { type: "array" });
+    const summary = XLSX.utils.sheet_to_json(workbook.Sheets["交接班摘要"], { header: 1 }) as unknown[][];
+    expect(summary).toContainEqual(["本班淨營收（NT$）", 275]);
   });
 });

@@ -30,6 +30,7 @@ export type HandoverReport = {
   handoverCount: number;
   handoverRecords: HandoverRecord[];
   events: RevenueEvent[];
+  shiftNetRevenue?: number;
 };
 
 export function getRevenuePeriodBounds(anchor: Date, period: RevenuePeriod): { start: Date; end: Date } {
@@ -122,8 +123,11 @@ export function buildHandoverReport(
   period: RevenuePeriod,
   anchor: Date,
   handoverRecords: HandoverRecord[] = [],
+  boundsOverride?: { start: Date; end: Date },
 ): HandoverReport {
-  const { start, end } = getRevenuePeriodBounds(anchor, period);
+  const calendarBounds = getRevenuePeriodBounds(anchor, period);
+  const start = boundsOverride?.start ?? calendarBounds.start;
+  const end = boundsOverride?.end ?? calendarBounds.end;
   const startMs = start.getTime();
   const endMs = end.getTime();
   const events: RevenueEvent[] = [];
@@ -206,4 +210,17 @@ export function buildHandoverReport(
     handoverRecords: periodHandovers,
     events,
   };
+}
+
+export function buildCurrentShiftReport(orders: Order[], now: Date, handoverRecords: HandoverRecord[] = []): HandoverReport {
+  const dayBounds = getRevenuePeriodBounds(now, "day");
+  const lastHandoverAt = handoverRecords.reduce<Date | null>((latest, record) => {
+    const timestamp = Date.parse(record.recordedAt);
+    if (!Number.isFinite(timestamp) || timestamp < dayBounds.start.getTime() || timestamp > now.getTime()) return latest;
+    return !latest || timestamp > latest.getTime() ? new Date(timestamp) : latest;
+  }, null);
+  return buildHandoverReport(orders, "day", now, handoverRecords, {
+    start: lastHandoverAt ?? dayBounds.start,
+    end: now,
+  });
 }

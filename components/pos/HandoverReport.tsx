@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { sendHandoverEmail } from "@/lib/pos/handover-email";
-import { buildHandoverReport, formatRevenuePeriodLabel, type RevenuePeriod } from "@/lib/pos/revenue";
+import { buildCurrentShiftReport, buildHandoverReport, formatRevenuePeriodLabel, type RevenuePeriod } from "@/lib/pos/revenue";
 import { money, type EmailRecipientGroups, type HandoverRecord, type Order } from "@/lib/pos/types";
 
 const C = {
@@ -27,7 +27,7 @@ type Props = {
   orders: Order[];
   handoverRecords: HandoverRecord[];
   emailGroups: EmailRecipientGroups;
-  onRecordHandover: (record: HandoverRecord) => void;
+  onRecordHandover: (record: HandoverRecord) => Promise<void>;
   onEmailGroupsChange: (groups: EmailRecipientGroups) => void;
 };
 
@@ -76,60 +76,59 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
-  const [sendingIndex, setSendingIndex] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [draftUrl, setDraftUrl] = useState<string | null>(null);
   const recordGuard = useRef(false);
   const report = useMemo(() => buildHandoverReport(orders, period, anchor, handoverRecords), [orders, period, anchor, handoverRecords]);
+  const shiftReport = useMemo(() => buildCurrentShiftReport(orders, new Date(), handoverRecords), [orders, handoverRecords]);
   const metricWidth = width < 580 ? "48%" : "31.5%";
 
   const updateGroup = (index: 0 | 1, value: string) => {
     const next: EmailRecipientGroups = [emailGroups[0], emailGroups[1]];
     next[index] = value;
     onEmailGroupsChange(next);
-    setDraftUrl(null);
     setNotice("");
   };
 
-  const recordHandover = () => {
-    if (recordGuard.current) return;
+  const completeHandover = async () => {
+    if (recordGuard.current || busy) return;
+    const parsedGroups = emailGroups.map(parseRecipients);
+    const invalid = parsedGroups.flatMap((group, index) => group.invalid.map((email) => `收件組 ${index + 1}：${email}`));
+    const recipients = [...new Set(parsedGroups.flatMap((group) => group.recipients))];
+    if (invalid.length) {
+      setNotice(`Email 格式不正確：${invalid.join("、")}`);
+      return;
+    }
+    if (recipients.length === 0) {
+      setNotice("請先填寫至少一組 Email 收件人；設定一次後即可一鍵交班並準備郵件。");
+      return;
+    }
+
     recordGuard.current = true;
-    const record: HandoverRecord = {
-      id: `handover-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      recordedAt: new Date().toISOString(),
-      reportPeriod: period,
-      reportLabel: report.periodLabel,
-    };
-    onRecordHandover(record);
-    setNotice("已記錄本次交接班；次數依本機記錄時間統計。");
-    setTimeout(() => { recordGuard.current = false; }, 900);
-  };
-
-  const openEmail = async (index: 0 | 1) => {
-    const parsed = parseRecipients(emailGroups[index]);
-    if (parsed.recipients.length === 0) {
-      setNotice(`請先輸入收件組 ${index + 1} 的 Email 地址。`);
-      return;
-    }
-    if (parsed.invalid.length) {
-      setNotice(`收件組 ${index + 1} 有格式不正確的地址：${parsed.invalid.join("、")}`);
-      return;
-    }
-    setSendingIndex(index);
-    setDraftUrl(null);
+    setBusy(true);
     setNotice("");
+    let handoverSaved = false;
     try {
-      const result = await sendHandoverEmail(report, parsed.recipients);
-      if (result.startsWith("mailto:")) {
-        setDraftUrl(result);
-        setNotice("Excel 已下載。請先確認下載完成，再按下方按鈕開啟郵件草稿；請手動附加檔案並確認寄出。");
-      } else {
-        setNotice(result);
-      }
+      const record: HandoverRecord = {
+        id: `handover-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        recordedAt: new Date().toISOString(),
+        reportPeriod: period,
+        reportLabel: report.periodLabel,
+      };
+      const emailReport = buildHandoverReport(orders, period, anchor, [...handoverRecords, record]);
+      emailReport.shiftNetRevenue = shiftReport.netRevenue;
+      await onRecordHandover(record);
+      handoverSaved = true;
+      const result = await sendHandoverEmail(emailReport, recipients);
+      setNotice(`交班完成，新班營收已從 NT$ 0 重新起算。${result}`);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "建立 Excel 郵件草稿失敗，資料仍保留在本機。 ");
+      const detail = error instanceof Error ? error.message : "未知錯誤";
+      setNotice(handoverSaved
+        ? `交班已完成、新班已開始，但郵件未能開啟：${detail}。請確認收件地址與裝置的郵件 App。`
+        : `交班未能保存，本班營收未重置：${detail}`);
     } finally {
-      setSendingIndex(null);
+      setBusy(false);
+      recordGuard.current = false;
     }
   };
 
@@ -175,9 +174,14 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
           <Text style={styles.handoverCountLabel}>本期交接班記錄</Text>
           <Text style={styles.handoverCount}>{report.handoverCount.toLocaleString("zh-TW")} 次</Text>
         </View>
-        <Pressable accessibilityRole="button" onPress={recordHandover} style={styles.recordButton}>
-          <Text style={styles.recordButtonText}>＋ 記錄本次交接班</Text>
+        <Pressable accessibilityRole="button" disabled={busy} onPress={() => void completeHandover()} style={[styles.recordButton, busy && styles.disabledButton]}>
+          <Text style={styles.recordButtonText}>{busy ? "正在交班…" : "交班並寄送 Excel"}</Text>
         </Pressable>
+      </View>
+      <View style={styles.shiftSummary}>
+        <Text style={styles.shiftTitle}>本班淨營收</Text>
+        <Text style={styles.shiftValue}>{money(shiftReport.netRevenue)}</Text>
+        <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
       </View>
       {report.handoverRecords.length > 0 && <View style={styles.historyBox}>
         <Text style={styles.historyTitle}>本期記錄時間</Text>
@@ -220,19 +224,10 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
               style={styles.recipientInput}
               value={emailGroups[index]}
             />
-            <Pressable
-              accessibilityRole="button"
-              disabled={sendingIndex !== null}
-              onPress={() => void openEmail(index)}
-              style={[styles.sendButton, sendingIndex !== null && styles.disabledButton]}
-            >
-              <Text style={styles.sendButtonText}>{sendingIndex === index ? "準備 Excel…" : `寄送 Excel 至收件組 ${index + 1}`}</Text>
-            </Pressable>
           </View>
         ))}
         {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-        {!!draftUrl && <Pressable accessibilityRole="button" onPress={() => { void Linking.openURL(draftUrl).then(() => setDraftUrl(null)).catch(() => setNotice("無法開啟郵件程式，請手動建立草稿並附加已下載的 Excel。")); }} style={styles.sendButton}><Text style={styles.sendButtonText}>開啟郵件草稿</Text></Pressable>}
-        <Text style={styles.emailFootnote}>手機會開啟附有 Excel 的郵件草稿，請確認後按寄出；Web 預覽先下載 Excel，確認下載完成後再開啟草稿並手動附加檔案。</Text>
+        <Text style={styles.emailFootnote}>上方按鈕會一次記錄交班、產生 Excel 並開啟郵件流程。手機郵件 App 仍需按「寄出」；Web 若不支援檔案分享，會下載 Excel 並開啟郵件草稿，需手動附加檔案。</Text>
       </View>
     </View>
   );
@@ -259,6 +254,10 @@ const styles = StyleSheet.create({
   handoverCount: { color: C.orangeDark, fontSize: 20, fontWeight: "900", marginTop: 2 },
   recordButton: { minHeight: 40, borderRadius: 9, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   recordButtonText: { color: "white", fontSize: 11, fontWeight: "900" },
+  shiftSummary: { borderRadius: 11, borderWidth: 1, borderColor: "#C7E2D0", backgroundColor: "#EFF7F1", paddingHorizontal: 12, paddingVertical: 10, gap: 3 },
+  shiftTitle: { color: C.green, fontSize: 11, fontWeight: "800" },
+  shiftValue: { color: C.green, fontSize: 22, fontWeight: "900" },
+  shiftHint: { color: C.muted, fontSize: 10, lineHeight: 15 },
   historyBox: { borderRadius: 9, backgroundColor: "white", borderWidth: 1, borderColor: C.line, padding: 9, gap: 4 },
   historyTitle: { color: C.ink, fontSize: 10, fontWeight: "900" },
   historyEntry: { color: C.muted, fontSize: 9 },

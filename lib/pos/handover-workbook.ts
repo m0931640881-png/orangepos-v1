@@ -29,6 +29,7 @@ export function getHandoverEmailBody(report: HandoverReport): string {
     `已結帳訂單數：${report.settledOrderCount}`,
     `商品銷售數量：${report.productQuantity}`,
     `交接班記錄次數：${report.handoverCount}`,
+    ...(report.shiftNetRevenue === undefined ? [] : [`本班淨營收：NT$ ${report.shiftNetRevenue.toLocaleString("zh-TW")}`]),
     `反結帳金額：NT$ ${report.reversalAmount.toLocaleString("zh-TW")}`,
     `品項退貨金額：NT$ ${report.itemReturnAmount.toLocaleString("zh-TW")}`,
     `淨營收：NT$ ${report.netRevenue.toLocaleString("zh-TW")}`,
@@ -53,6 +54,7 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
     ["期間結束（不含，本機時間）", formatLocalDateTime(report.endAt)],
     ["報表產生時間", new Date().toLocaleString("zh-TW", { hour12: false })],
     ["交接班記錄次數", report.handoverCount],
+    ...(report.shiftNetRevenue === undefined ? [] : [["本班淨營收（NT$）", report.shiftNetRevenue] as (string | number)[]]),
     [],
     ["銷售金額（NT$）", report.salesAmount],
     ["已結帳訂單數", report.settledOrderCount],
@@ -65,8 +67,10 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
   ];
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
   summarySheet["!cols"] = [{ wch: 32 }, { wch: 68 }];
-  for (const rowNumber of [8, 11, 13, 14]) {
-    const cell = summarySheet[`B${rowNumber}`];
+  for (let rowIndex = 0; rowIndex < summaryRows.length; rowIndex += 1) {
+    const label = summaryRows[rowIndex]?.[0];
+    if (typeof label !== "string" || !label.includes("NT$") && label !== "本班淨營收（NT$）") continue;
+    const cell = summarySheet[`B${rowIndex + 1}`];
     if (cell) cell.z = "#,##0.00;[Red]-#,##0.00";
   }
   XLSX.utils.book_append_sheet(workbook, summarySheet, "交接班摘要");

@@ -16,7 +16,13 @@ export async function sendHandoverEmail(report: HandoverReport, recipients: stri
       attachments: [file.uri],
     });
     if (result.status === MailComposer.MailComposerStatus.CANCELLED) {
-      return "已取消郵件草稿；Excel 檔已在裝置暫存區建立。";
+      return "已取消郵件草稿；交班已記錄，Excel 檔已在裝置暫存區建立，但郵件未寄出。";
+    }
+    if (result.status === MailComposer.MailComposerStatus.SENT) {
+      return "郵件 App 回報已送出；實際投遞仍由郵件服務處理。";
+    }
+    if (result.status === MailComposer.MailComposerStatus.SAVED) {
+      return "郵件草稿已儲存但尚未寄出；請到郵件 App 開啟草稿並按寄出。";
     }
     return "已開啟郵件草稿並附上 Excel；請在郵件程式核對收件人後自行確認寄出。";
   }
