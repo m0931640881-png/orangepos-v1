@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { findOpenAttendanceRecord, formatWorkDuration, getAttendanceTotals } from "../lib/pos/attendance";
-import type { AttendanceRecord } from "../lib/pos/types";
+import { getAttendanceReportRows, selectAttendanceEmailGroups } from "../lib/pos/attendance-report";
+import type { AttendanceRecord, Employee } from "../lib/pos/types";
 
 const localTime = (month: number, day: number, hour: number, minute = 0) => new Date(2026, month - 1, day, hour, minute).toISOString();
 const shift = (id: string, employeeId: string, clockIn: string, clockOut?: string): AttendanceRecord => ({ id, employeeId, clockIn, clockOut });
+
+const employees: Employee[] = [
+  { id: "e1", employeeNumber: "A001", name: "王小明" },
+  { id: "e2", employeeNumber: "B002", name: "林小華" },
+];
 
 describe("local employee attendance totals", () => {
   it("sums daily and monthly completed work periods", () => {
@@ -28,6 +34,27 @@ describe("local employee attendance totals", () => {
     expect(november.monthlyMinutes).toBe(30);
     expect(december.dailyMinutes).toBe(60);
     expect(december.monthlyMinutes).toBe(60);
+  });
+
+  it("filters report rows by inclusive local clock-in date range and keeps all matching employees", () => {
+    const records = [
+      shift("before", "e1", localTime(11, 25, 23), localTime(11, 26, 1)),
+      shift("first-day", "e1", localTime(11, 26, 9), localTime(11, 26, 17)),
+      shift("last-day", "e2", localTime(11, 27, 10), localTime(11, 27, 15)),
+      shift("after", "e1", localTime(11, 28, 9), localTime(11, 28, 12)),
+    ];
+    const rows = getAttendanceReportRows(employees, records, new Date(2026, 10, 26), new Date(2026, 10, 27));
+    expect(rows.map((row) => row.employeeNumber)).toEqual(["A001", "B002"]);
+    expect(rows.map((row) => row.clockIn)).toEqual(["09:00", "10:00"]);
+    expect(rows.map((row) => row.dailyWorkMinutes)).toEqual([540, 300]);
+    expect(rows.map((row) => row.monthlyWorkMinutes)).toEqual([780, 300]);
+  });
+
+  it("selects either saved recipient group or both", () => {
+    const groups: [string, string] = ["owner@example.com", "accountant@example.com"];
+    expect(selectAttendanceEmailGroups(groups, "first")).toEqual([groups[0]]);
+    expect(selectAttendanceEmailGroups(groups, "second")).toEqual([groups[1]]);
+    expect(selectAttendanceEmailGroups(groups, "both")).toEqual(groups);
   });
 
   it("finds only open shifts and formats totals readably", () => {

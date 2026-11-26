@@ -1,22 +1,21 @@
-import { getAttendanceEmailBody, getAttendanceEmailSubject, type AttendanceEmailDetails } from "./attendance-email-content";
-import { buildEmployeeAttendanceWorkbook, getAttendanceFileName, XLSX_MIME_TYPE } from "./attendance-workbook";
+import type { AttendanceReportEmailPayload } from "./attendance-email-content";
+import { XLSX_MIME_TYPE } from "./attendance-workbook";
 
-export async function sendEmployeeAttendanceEmail(details: AttendanceEmailDetails, recipients: string[]): Promise<string> {
-  if (!recipients.length) throw new Error("尚未設定 Email 收件人。");
-  const bytes = buildEmployeeAttendanceWorkbook(details);
-  const blobBuffer = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(blobBuffer).set(bytes);
+export async function sendEmployeeAttendanceEmail(payload: AttendanceReportEmailPayload): Promise<string> {
+  if (!payload.recipients.length) throw new Error("尚未設定 Email 收件人。");
+  const blobBuffer = new ArrayBuffer(payload.bytes.byteLength);
+  new Uint8Array(blobBuffer).set(payload.bytes);
   const blob = new Blob([blobBuffer], { type: XLSX_MIME_TYPE });
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = objectUrl;
-  anchor.download = getAttendanceFileName(details);
+  anchor.download = payload.fileName;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
-  const query = new URLSearchParams({ subject: getAttendanceEmailSubject(details), body: getAttendanceEmailBody(details) });
-  const to = recipients.map((email) => encodeURIComponent(email)).join(",");
+  const query = new URLSearchParams({ subject: payload.subject, body: payload.body });
+  const to = payload.recipients.map((email) => encodeURIComponent(email)).join(",");
   window.location.href = `mailto:${to}?${query.toString()}`;
-  return "員工工時 Excel 已下載並嘗試開啟預填郵件草稿；請在郵件 App 手動附加該 Excel 並按寄出。";
+  return "所選期間的工時 Excel 已下載並嘗試開啟郵件草稿；請在郵件 App 手動附加該 Excel 並按寄出。";
 }

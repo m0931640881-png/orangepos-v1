@@ -7,6 +7,7 @@ type DateRangePickerProps = {
   maxStartDate: Date;
   minEndDate: Date;
   maxEndDate: Date;
+  calendarHint?: string;
   onStartDateChange: (date: Date) => void;
   onEndDateChange: (date: Date) => void;
 };
@@ -26,7 +27,7 @@ function sameDate(left: Date, right: Date): boolean {
   return left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate();
 }
 
-export function DateRangePicker({ startDate, endDate, maxStartDate, minEndDate, maxEndDate, onStartDateChange, onEndDateChange }: DateRangePickerProps) {
+export function DateRangePicker({ startDate, endDate, maxStartDate, minEndDate, maxEndDate, calendarHint, onStartDateChange, onEndDateChange }: DateRangePickerProps) {
   const [activeField, setActiveField] = useState<"start" | "end" | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(startDate.getFullYear(), startDate.getMonth(), 1));
   const year = calendarMonth.getFullYear();
@@ -81,7 +82,7 @@ export function DateRangePicker({ startDate, endDate, maxStartDate, minEndDate, 
           <Text style={[styles.dayText, selected && styles.dayTextSelected, disabled && styles.dayTextDisabled]}>{day}</Text>
         </Pressable>;
       })}</View>
-      <Text style={styles.calendarHint}>{activeField === "start" ? "選擇查詢起日" : "選擇查詢迄日（最多三個月）"}</Text>
+      <Text style={styles.calendarHint}>{calendarHint ?? (activeField === "start" ? "選擇查詢起日" : "選擇查詢迄日（最多三個月）")}</Text>
     </View>}
   </View>;
 }

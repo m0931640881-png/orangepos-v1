@@ -1,12 +1,12 @@
 import { Platform } from "react-native";
-import type { AttendanceEmailDetails } from "./attendance-email-content";
-export type { AttendanceEmailDetails } from "./attendance-email-content";
+import type { AttendanceReportEmailPayload } from "./attendance-email-content";
+export type { AttendanceReportEmailPayload } from "./attendance-email-content";
 
-export async function sendEmployeeAttendanceEmail(details: AttendanceEmailDetails, recipients: string[]): Promise<string> {
+export async function sendEmployeeAttendanceEmail(payload: AttendanceReportEmailPayload): Promise<string> {
   if (Platform.OS === "web") {
     const web = await import("./attendance-email.web");
-    return web.sendEmployeeAttendanceEmail(details, recipients);
+    return web.sendEmployeeAttendanceEmail(payload);
   }
   const native = await import("./attendance-email.native");
-  return native.sendEmployeeAttendanceEmail(details, recipients);
+  return native.sendEmployeeAttendanceEmail(payload);
 }
