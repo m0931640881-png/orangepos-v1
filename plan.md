@@ -192,3 +192,7 @@ Android 原生 ePOS HTTP 傳輸與印表機設定都要求 RFC1918 私有 IPv4 �
 ePOS XML 會依設定套用整體／商品／客製字級、文字對齊及 58／80mm 紙寬自動換行。Epson 標準 XML 的水平／垂直毫米偏移目前未接入，因此介面不展示這些無效調整值。電子發票服務、USB、藍牙、ESC/POS Raw 及標籤列印仍未接通。實際印表機出紙與 Android 7.1 硬體相容性待使用者提供完整型號、IP 並實測。
 
 Android 本機一鍵備份只接受 `content://com.android.externalstorage.documents/tree/` URI，拒絕 Google Drive 或其他雲端／網路 DocumentsProvider，以避免本機 POS 備份被使用者誤選上傳雲端。此限制以 Android 7.1 白牌平板上實際 Storage Access Framework provider URI 驗證為後續待辦。
+
+## 收據版型（依使用者參考照片）
+
+Epson ePOS 收據採用照片中的直式熱感紙排版：頂端置中顯示店名與用餐方式，下一行以較大字級顯示取餐號碼；內用若有桌號則顯示桌號。其下為本地時間 `YYYY-MM-DD HH:mm:ss`。商品表頭與每筆商品分別使用商品名稱、數量、小計欄；客製內容緊接商品列下方，客製加價併入小計並在選項文字標示金額。不同商品以虛線分隔，長商品名／客製依 58／80mm 紙寬自動換行。頁尾左右分欄顯示應收與商品總數，再列實收及找零。這只更改收據 XML 版型，廚房單與本機訂單計算維持原樣。

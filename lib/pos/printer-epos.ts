@@ -84,6 +84,49 @@ function lineTotal(line: CartLine): number {
   return lineUnitPrice(line) * line.quantity;
 }
 
+function displayWidth(text: string): number {
+  return Array.from(text).reduce((sum, character) => sum + (isWideCharacter(character) ? 2 : 1), 0);
+}
+
+function padColumns(text: string, columns: number, align: "left" | "center" | "right" = "left"): string {
+  const spaces = Math.max(0, columns - displayWidth(text));
+  if (align === "right") return `${" ".repeat(spaces)}${text}`;
+  if (align === "center") {
+    const left = Math.floor(spaces / 2);
+    return `${" ".repeat(left)}${text}${" ".repeat(spaces - left)}`;
+  }
+  return `${text}${" ".repeat(spaces)}`;
+}
+
+function receiptColumns(paperWidth: PrinterPaperWidth, scale: number) {
+  const total = Math.max(1, Math.floor((paperWidth === "58" ? 30 : 48) / scale));
+  const quantity = paperWidth === "58" ? 4 : 6;
+  const amount = paperWidth === "58" ? 8 : 10;
+  const name = Math.max(1, total - quantity - amount - 2);
+  return { total, name, quantity, amount };
+}
+
+function formatReceiptRow(name: string, quantity: number | string, amount: number | string, paperWidth: PrinterPaperWidth, scale: number): string[] {
+  const columns = receiptColumns(paperWidth, scale);
+  const nameLines = wrapText(name, columns.name);
+  const row = `${padColumns(nameLines[0], columns.name)} ${padColumns(String(quantity), columns.quantity, "center")} ${padColumns(typeof amount === "number" ? amount.toFixed(0) : amount, columns.amount, "right")}`;
+  return [row, ...nameLines.slice(1)];
+}
+
+function formatReceiptTime(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  const two = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}
+
+function formatSummaryRow(left: string, right: string, paperWidth: PrinterPaperWidth, scale: number): string {
+  const { total } = receiptColumns(paperWidth, scale);
+  const leftColumns = Math.floor((total - 2) / 2);
+  const rightColumns = total - leftColumns - 2;
+  return `${padColumns(left, leftColumns)}  ${padColumns(right, rightColumns, "right")}`;
+}
+
 export function buildEposReceiptXml(
   order: Order,
   businessName: string,
@@ -98,28 +141,32 @@ export function buildEposReceiptXml(
   const align = layout?.alignment ?? "left";
   const lines: EposLine[] = [
     { text: businessName || "橘點 POS", align: "center", width: defaultScale, height: defaultScale },
-    { text: "收據", align: "center" },
-    { text: `訂單：${order.number}` },
-    { text: `時間：${new Date(order.createdAt).toLocaleString("zh-TW", { hour12: false })}` },
-    { text: `方式：${order.mode}${order.tableName ? `／桌號 ${order.tableName}` : ""}${order.pickupNumber ? `／牌號 ${order.pickupNumber}` : ""}` },
-    { text: "--------------------------------" },
+    { text: order.mode, align: "center" },
+    { text: order.mode === "內用" && order.tableName ? `桌號：${order.tableName}` : `取餐號碼：${order.pickupNumber || order.number}`, width: 2, height: 2 },
+    { text: `時間：${formatReceiptTime(order.createdAt)}` },
   ];
-  for (const line of order.lines) {
-    lines.push({ text: `${line.name} x ${line.quantity}`, align, width: productScale, height: productScale, font: productFont });
-    lines.push({ text: `  $${lineTotal(line).toFixed(0)}`, align, width: productScale, height: productScale, font: productFont });
-    for (const choice of line.choices) {
-      lines.push({ text: `  ${choice.optionName}${choice.quantity > 1 ? ` x${choice.quantity}` : ""}${choice.unitPrice ? ` +$${choice.unitPrice * choice.quantity}` : ""}`, align, width: customizationScale, height: customizationScale, font: customizationFont });
-    }
-  }
+  if (order.mode === "電話" && order.phoneNumber) lines.push({ text: `電話：${order.phoneNumber}` });
+  const columns = receiptColumns(paperWidth, productScale);
   lines.push(
-    { text: "--------------------------------" },
-    { text: `應收：$${order.subtotal.toFixed(0)}`, align, width: defaultScale, height: defaultScale },
-    ...order.payments.map((payment) => ({ text: `${payment.method}：$${payment.amount.toFixed(0)}`, align })),
-    { text: `實收：$${order.received.toFixed(0)}`, align },
-    { text: `找零：$${order.change.toFixed(0)}`, align },
+    { text: "-".repeat(columns.total), width: productScale },
+    { text: `${padColumns("商品名稱", columns.name)} ${padColumns("數量", columns.quantity, "center")} ${padColumns("小計", columns.amount, "right")}`, width: productScale, font: productFont },
+    { text: "-".repeat(columns.total), width: productScale },
+  );
+  for (const line of order.lines) {
+    for (const row of formatReceiptRow(line.name, line.quantity, lineTotal(line), paperWidth, productScale)) {
+      lines.push({ text: row, align: "left", width: productScale, height: productScale, font: productFont });
+    }
+    const choices = line.choices.map((choice) => `${choice.optionName}${choice.quantity > 1 ? ` x${choice.quantity}` : ""}${choice.unitPrice ? `($${choice.unitPrice * choice.quantity})` : ""}`).join("，");
+    if (choices) lines.push({ text: `  ${choices}`, align, width: customizationScale, height: customizationScale, font: customizationFont });
+    lines.push({ text: "-".repeat(columns.total), width: productScale });
+  }
+  const totalQuantity = order.lines.reduce((sum, line) => sum + line.quantity, 0);
+  lines.push(
+    { text: formatSummaryRow(`應收：${order.subtotal.toFixed(0)}`, `總數：${totalQuantity}`, paperWidth, defaultScale), width: defaultScale, height: defaultScale },
+    { text: `實收：${order.received.toFixed(0)}`, width: defaultScale, height: defaultScale },
+    { text: `找零：${order.change.toFixed(0)}`, width: defaultScale, height: defaultScale },
   );
   if (order.note.trim()) lines.push({ text: `備註：${order.note}`, align });
-  lines.push({ text: "謝謝光臨", align: "center" });
   return buildEposPrintXml(lines, true, paperWidth, fontForSize(layout?.fontSize), align, defaultScale);
 }
 
