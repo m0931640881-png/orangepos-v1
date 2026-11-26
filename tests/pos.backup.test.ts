@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parsePosBackup, serializePosBackup } from "../lib/pos/backup";
+import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
 
 function createBackup() {
@@ -12,7 +13,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(2);
+    expect(parsed.version).toBe(3);
   });
 
   it("round-trips embedded product images", () => {
@@ -30,6 +31,29 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(JSON.stringify(backup));
     expect(parsed.state.orders[0].phoneNumber).toBe("0912345678");
     expect(parsed.state.orders[0].pickupNumber).toBe("001");
+  });
+
+  it("round-trips order status and audit history", () => {
+    const backup = createBackup();
+    const settledAt = new Date().toISOString();
+    const changedAt = new Date(Date.now() + 1000).toISOString();
+    backup.state.orders.push({ id: "returned-1", number: "T001", createdAt: settledAt, mode: "外帶", pickupNumber: "001", status: "已退貨", statusHistory: [{ status: "已結帳", changedAt: settledAt }, { status: "已退貨", changedAt }], lines: [], subtotal: 100, payments: [{ method: "現金", amount: 100 }], received: 100, change: 0, note: "" });
+    const parsed = parsePosBackup(JSON.stringify(backup));
+    expect(parsed.state.orders[0].status).toBe("已退貨");
+    expect(parsed.state.orders[0].statusHistory).toHaveLength(2);
+    expect(parsed.state.orders[0].payments[0].amount).toBe(100);
+  });
+
+  it("continues to read v1 and v2 backups without order status fields", () => {
+    for (const version of [1, 2]) {
+      const backup = createBackup();
+      backup.version = version;
+      backup.state.orders.push({ id: `legacy-${version}`, number: "L001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
+      const parsed = parsePosBackup(JSON.stringify(backup));
+      expect(parsed.version).toBe(version);
+      expect(parsed.state.orders[0].status).toBeUndefined();
+      expect(getOrderStatus(parsed.state.orders[0])).toBe("已結帳");
+    }
   });
 
   it("rejects malformed JSON", () => {

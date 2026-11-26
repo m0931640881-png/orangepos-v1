@@ -5,7 +5,9 @@ export type Product = { id: string; name: string; subtitle: string; price: numbe
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[] };
 export type DiningMode = "內用" | "外帶" | "電話";
-export type Order = { id: string; number: string; createdAt: string; mode: DiningMode; tableName?: string; pickupNumber?: string; phoneNumber?: string; lines: CartLine[]; subtotal: number; payments: { method: string; amount: number }[]; received: number; change: number; note: string };
+export type OrderStatus = "待接單" | "已接單" | "已結帳" | "已反結帳" | "已退貨";
+export type OrderStatusEvent = { status: OrderStatus; changedAt: string };
+export type Order = { id: string; number: string; createdAt: string; mode: DiningMode; tableName?: string; pickupNumber?: string; phoneNumber?: string; status?: OrderStatus; statusHistory?: OrderStatusEvent[]; lines: CartLine[]; subtotal: number; payments: { method: string; amount: number }[]; received: number; change: number; note: string };
 export type PosState = { categories: Category[]; products: Product[]; groups: ModifierGroup[]; tables: string[]; orders: Order[] };
 export const emptyPosState: PosState = { categories: [], products: [], groups: [], tables: [], orders: [] };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, c) => sum + c.unitPrice * c.quantity, 0);
