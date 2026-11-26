@@ -32,6 +32,7 @@ export type Order = {
 };
 export type EmailRecipientGroups = [string, string];
 export type HandoverPeriod = "day" | "month" | "year";
+export type HandoverProductSale = { productId: string; productName: string; quantity: number; totalAmount: number };
 export type HandoverRecord = {
   id: string;
   recordedAt: string;
@@ -40,7 +41,9 @@ export type HandoverRecord = {
   qrSalesAmount?: number;
   posSalesAmount?: number;
   totalSalesAmount?: number;
+  /** Legacy aggregate from v15; new handovers save per-product details in productSales. */
   productQuantity?: number;
+  productSales?: HandoverProductSale[];
 };
 export type Employee = { id: string; employeeNumber: string; name: string };
 export type AttendanceRecord = { id: string; employeeId: string; clockIn: string; clockOut?: string };

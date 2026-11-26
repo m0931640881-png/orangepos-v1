@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { DateRangePicker } from "@/components/pos/DateRangePicker";
-import { findOpenAttendanceRecord, formatLocalDateTime, formatWorkDuration, getAttendanceTotals } from "@/lib/pos/attendance";
+import { findOpenAttendanceRecord, formatLocalDateTime, formatWorkDuration, getAttendanceTotals, validateAttendanceIdentity } from "@/lib/pos/attendance";
 import { sendEmployeeAttendanceEmail } from "@/lib/pos/attendance-email";
 import { getAttendanceEmailBody, getAttendanceEmailSubject } from "@/lib/pos/attendance-email-content";
 import { formatAttendanceDateRange, getAttendanceReportRows, selectAttendanceEmailGroups } from "@/lib/pos/attendance-report";
@@ -32,6 +32,8 @@ function monthStart() { const now = new Date(); return new Date(now.getFullYear(
 export function EmployeeAttendancePanel({ employees, attendanceRecords, currentEmployeeId, emailGroups, onAddEmployee, onClockIn, onClockOut }: Props) {
   const [name, setName] = useState("");
   const [employeeNumber, setEmployeeNumber] = useState("");
+  const [clockEmployeeNumber, setClockEmployeeNumber] = useState("");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
   const [notice, setNotice] = useState("");
   const [reportNotice, setReportNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -40,6 +42,7 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   const [reportStartDate, setReportStartDate] = useState(monthStart);
   const [reportEndDate, setReportEndDate] = useState(todayOnly);
   const employee = employees.find((item) => item.id === currentEmployeeId);
+  const identityError = validateAttendanceIdentity(employees, selectedEmployeeId, clockEmployeeNumber, currentEmployeeId);
   const openRecord = findOpenAttendanceRecord(attendanceRecords, currentEmployeeId);
   const anyOpenRecord = findOpenAttendanceRecord(attendanceRecords);
   const today = todayOnly();
@@ -57,15 +60,17 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   };
 
   const clockIn = async () => {
+    if (identityError) { setNotice(identityError); return; }
     setBusy(true); setNotice("");
-    try { await onClockIn(); setNotice("上班打卡完成，時間已保存於本機。"); }
+    try { await onClockIn(); setClockEmployeeNumber(""); setNotice("上班打卡完成，時間已保存於本機。"); }
     catch (error) { setNotice(error instanceof Error ? error.message : "上班打卡失敗。"); }
     finally { setBusy(false); }
   };
 
   const clockOut = async () => {
+    if (identityError) { setNotice(identityError); return; }
     setBusy(true); setNotice("");
-    try { await onClockOut(); setNotice("下班打卡完成，時間已保存於本機；不會自動發送 Email。"); }
+    try { await onClockOut(); setClockEmployeeNumber(""); setNotice("下班打卡完成，時間已保存於本機；不會自動發送 Email。"); }
     catch (error) { setNotice(error instanceof Error ? error.message : "下班打卡失敗。"); }
     finally { setBusy(false); }
   };
@@ -111,12 +116,22 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
       <View style={{ flex: 1 }}><Text style={styles.sectionLabel}>目前登入員工</Text><Text style={styles.employeeName}>{employee.name}</Text><Text style={styles.employeeNo}>工號　{employee.employeeNumber}</Text></View>
       <View style={[styles.statusPill, openRecord ? styles.statusOn : styles.statusOff]}><Text style={[styles.statusText, openRecord ? { color: C.green } : { color: C.muted }]}>{openRecord ? "上班中" : "未打卡"}</Text></View>
     </View>
+    <View style={styles.identityBox}>
+      <Text style={styles.identityTitle}>打卡身分確認</Text>
+      <Text style={styles.sectionCaption}>請選擇自己的姓名並輸入工號；兩者須符合目前登入員工，確認後才能完成上下班打卡。</Text>
+      <View style={styles.nameChoices}>{employees.map((item) => {
+        const selected = selectedEmployeeId === item.id;
+        return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setSelectedEmployeeId(item.id); setClockEmployeeNumber(""); setNotice(""); }} style={[styles.nameChoice, selected && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, selected && styles.nameChoiceTextActive]}>{item.name}</Text></Pressable>;
+      })}</View>
+      <TextInput value={clockEmployeeNumber} onChangeText={(value) => { setClockEmployeeNumber(value); setNotice(""); }} placeholder="輸入自己的工號" autoCapitalize="characters" autoCorrect={false} accessibilityLabel="打卡驗證工號" style={styles.identityInput}/>
+      <Text style={[styles.identityHint, identityError && styles.identityError]}>{identityError ?? "姓名與工號符合目前登入員工。"}</Text>
+    </View>
     {openRecord && <Text style={styles.openShift}>上班時間：{formatLocalDateTime(openRecord.clockIn)}</Text>}
     {anyOpenRecord && anyOpenRecord.employeeId !== currentEmployeeId && <Text style={styles.notice}>其他員工有未完成打卡，請先結束該班或完成交接班。</Text>}
     <View style={styles.actions}>
       {!openRecord
-        ? <Pressable disabled={busy || Boolean(anyOpenRecord)} onPress={() => void clockIn()} style={[styles.primaryButton, (busy || Boolean(anyOpenRecord)) && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "上班打卡"}</Text></Pressable>
-        : <Pressable disabled={busy} onPress={() => void clockOut()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "處理中…" : "下班打卡"}</Text></Pressable>}
+        ? <Pressable disabled={busy || Boolean(anyOpenRecord) || Boolean(identityError)} onPress={() => void clockIn()} style={[styles.primaryButton, (busy || Boolean(anyOpenRecord) || Boolean(identityError)) && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "上班打卡"}</Text></Pressable>
+        : <Pressable disabled={busy || Boolean(identityError)} onPress={() => void clockOut()} style={[styles.secondaryButton, (busy || Boolean(identityError)) && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "處理中…" : "下班打卡"}</Text></Pressable>}
     </View>
     <View style={styles.totalsRow}>
       <View style={styles.totalCard}><Text style={styles.sectionLabel}>今日工作總時</Text><Text style={styles.totalValue}>{formatWorkDuration(totals.dailyMinutes)}</Text></View>
@@ -144,6 +159,16 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
 const styles = StyleSheet.create({
   container: { gap: 12, paddingVertical: 12 },
   sessionCard: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: "#F4B79A", borderRadius: 12, backgroundColor: C.pale, padding: 12 },
+  identityBox: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderRadius: 11, padding: 11, gap: 8 },
+  identityTitle: { color: C.ink, fontSize: 12, fontWeight: "900" },
+  nameChoices: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  nameChoice: { minWidth: "30%", minHeight: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: C.line, borderRadius: 8, backgroundColor: "white", paddingHorizontal: 10 },
+  nameChoiceActive: { borderColor: C.orange, backgroundColor: C.pale },
+  nameChoiceText: { color: C.ink, fontSize: 11, fontWeight: "700" },
+  nameChoiceTextActive: { color: C.orangeDark, fontWeight: "900" },
+  identityInput: { minHeight: 42, borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 10, backgroundColor: "white", color: C.ink, fontSize: 13 },
+  identityHint: { color: C.green, fontSize: 10, lineHeight: 15, fontWeight: "700" },
+  identityError: { color: C.orangeDark },
   sectionLabel: { color: C.muted, fontSize: 10, fontWeight: "700" },
   employeeName: { color: C.ink, fontSize: 19, fontWeight: "900", marginTop: 2 },
   employeeNo: { color: C.orangeDark, fontSize: 11, fontWeight: "800", marginTop: 3 },

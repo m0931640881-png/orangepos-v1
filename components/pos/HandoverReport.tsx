@@ -49,10 +49,30 @@ function handoverSalesSummary(record: HandoverRecord): string {
     : presentCount !== amounts.length
       ? "交班分項快照不完整"
       : `掃碼 ${money(record.qrSalesAmount!)} · 前台 ${money(record.posSalesAmount!)} · 合計 ${money(record.totalSalesAmount!)}`;
-  const quantitySummary = record.productQuantity === undefined
-    ? "商品件數未留存"
-    : `商品 ${record.productQuantity.toLocaleString("zh-TW")} 件`;
-  return `${amountSummary} · ${quantitySummary}`;
+  const productSummary = record.productSales === undefined
+    ? "舊記錄未保存逐商品明細"
+    : `${record.productSales.length} 項商品明細`;
+  return `${amountSummary} · ${productSummary}`;
+}
+
+function ProductSalesTable({ title, products, emptyMessage }: { title: string; products: HandoverRecord["productSales"]; emptyMessage: string }) {
+  return (
+    <View style={styles.productSalesBox}>
+      <Text style={styles.productSalesTitle}>{title}</Text>
+      <View style={styles.productSalesHeader}>
+        <Text style={[styles.productSalesName, styles.productSalesHeaderText]}>商品</Text>
+        <Text style={[styles.productSalesQuantity, styles.productSalesHeaderText]}>數量</Text>
+        <Text style={[styles.productSalesAmount, styles.productSalesHeaderText]}>總金額</Text>
+      </View>
+      {products?.length ? products.map((product) => (
+        <View key={`${product.productId}-${product.productName}`} style={styles.productSalesRow}>
+          <Text style={styles.productSalesName}>{product.productName}</Text>
+          <Text style={styles.productSalesQuantity}>{product.quantity}</Text>
+          <Text style={styles.productSalesAmount}>{money(product.totalAmount)}</Text>
+        </View>
+      )) : <Text style={styles.productSalesEmpty}>{emptyMessage}</Text>}
+    </View>
+  );
 }
 
 function movePeriod(date: Date, period: RevenuePeriod, delta: number): Date {
@@ -167,18 +187,18 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         qrSalesAmount: closingShiftReport.qrSalesAmount,
         posSalesAmount: closingShiftReport.posSalesAmount,
         totalSalesAmount: closingShiftReport.salesAmount,
-        productQuantity: closingShiftReport.productQuantity,
+        productSales: closingShiftReport.productSales,
       };
       const emailReport = buildHandoverReport(orders, period, anchor, [...handoverRecords, record]);
       emailReport.shiftQrSalesAmount = closingShiftReport.qrSalesAmount;
       emailReport.shiftPosSalesAmount = closingShiftReport.posSalesAmount;
       emailReport.shiftSalesAmount = closingShiftReport.salesAmount;
       emailReport.shiftNetRevenue = closingShiftReport.netRevenue;
-      emailReport.shiftProductQuantity = closingShiftReport.productQuantity;
+      emailReport.shiftProductSales = closingShiftReport.productSales;
       await onRecordHandover(record);
       handoverSaved = true;
       const result = await sendHandoverEmail(emailReport, recipients);
-      setNotice(`交班完成，本班商品銷售數量 ${closingShiftReport.productQuantity.toLocaleString("zh-TW")} 件；新班營收已從 NT$ 0 重新起算。${result}`);
+      setNotice(`交班完成，已保存本班各商品的銷售數量與金額；新班營收已從 NT$ 0 重新起算。${result}`);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "未知錯誤";
       setNotice(handoverSaved
@@ -266,12 +286,17 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
           <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {money(shiftReport.salesAmount)}</Text>
         </View>
         <Text style={styles.shiftNetLine}>本班淨營收：{money(shiftReport.netRevenue)}</Text>
-        <Text style={styles.shiftNetLine}>本班商品銷售數量：{shiftReport.productQuantity.toLocaleString("zh-TW")} 件</Text>
+        <ProductSalesTable title="本班各商品銷售明細" products={shiftReport.productSales} emptyMessage="本班尚無商品銷售" />
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
       </View>
       {report.handoverRecords.length > 0 && <View style={styles.historyBox}>
         <Text style={styles.historyTitle}>本期記錄時間</Text>
-        {report.handoverRecords.slice(-3).reverse().map((record) => <Text key={record.id} style={styles.historyEntry}>{localTimestamp(record.recordedAt)} · 報表：{record.reportLabel} · {handoverSalesSummary(record)}</Text>)}
+        {report.handoverRecords.slice(-3).reverse().map((record) => <View key={record.id} style={styles.historyRecord}>
+          <Text style={styles.historyEntry}>{localTimestamp(record.recordedAt)} · 報表：{record.reportLabel} · {handoverSalesSummary(record)}</Text>
+          {record.productSales === undefined ? <Text style={styles.historyProduct}>舊交班記錄沒有保存逐商品明細</Text>
+            : record.productSales.length === 0 ? <Text style={styles.historyProduct}>本班沒有商品銷售</Text>
+              : record.productSales.map((product) => <Text key={`${product.productId}-${product.productName}`} style={styles.historyProduct}>{product.productName} × {product.quantity} · {money(product.totalAmount)}</Text>)}
+        </View>)}
       </View>}
 
       <View style={styles.metricGrid}>
@@ -279,11 +304,12 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         <View style={{ width: metricWidth }}><MetricCard label="前台訂單金額" value={money(report.posSalesAmount)} detail="櫃檯收銀訂單" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="總銷售金額" value={money(report.salesAmount)} detail="掃碼＋前台" tone="orange" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="已結帳訂單數" value={report.settledOrderCount.toLocaleString("zh-TW")} detail="每張單據計 1 筆" /></View>
-        <View style={{ width: metricWidth }}><MetricCard label="商品銷售數量" value={report.productQuantity.toLocaleString("zh-TW")} detail="按商品件數加總" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="反結帳金額" value={money(report.reversalAmount)} detail={`${report.reversalCount} 筆反結帳`} tone="danger" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="品項退貨金額" value={money(report.itemReturnAmount)} detail="依退貨事件時間" tone="danger" /></View>
         <View style={{ width: metricWidth }}><MetricCard label="淨營收" value={money(report.netRevenue)} detail="銷售 − 反結帳 − 退貨" tone="green" /></View>
       </View>
+
+      <ProductSalesTable title={`${report.periodLabel} 各商品銷售明細`} products={report.productSales} emptyMessage="所選期間沒有商品銷售" />
 
       <View style={styles.ruleBox}>
         <Text style={styles.ruleText}>反結帳按狀態歷程日期列帳；若此前已退品項，反結帳金額會先扣除已退金額，避免重複計算。</Text>
@@ -366,9 +392,20 @@ const styles = StyleSheet.create({
   shiftTotal: { color: C.green, fontWeight: "900" },
   shiftNetLine: { color: C.green, fontSize: 12, fontWeight: "900", marginTop: 2 },
   shiftHint: { color: C.muted, fontSize: 10, lineHeight: 15 },
+  productSalesBox: { borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "white", padding: 9, gap: 5 },
+  productSalesTitle: { color: C.ink, fontSize: 11, fontWeight: "900" },
+  productSalesHeader: { flexDirection: "row", alignItems: "center", paddingVertical: 4, borderBottomWidth: 1, borderColor: C.line },
+  productSalesHeaderText: { color: C.muted, fontSize: 9, fontWeight: "900" },
+  productSalesRow: { flexDirection: "row", alignItems: "center", paddingVertical: 4, borderBottomWidth: 1, borderColor: "#F1EEE8" },
+  productSalesName: { flex: 1, color: C.ink, fontSize: 10 },
+  productSalesQuantity: { width: 54, color: C.ink, fontSize: 10, textAlign: "right" },
+  productSalesAmount: { width: 104, color: C.ink, fontSize: 10, textAlign: "right", fontWeight: "800" },
+  productSalesEmpty: { color: C.muted, fontSize: 10, paddingVertical: 4 },
   historyBox: { borderRadius: 9, backgroundColor: "white", borderWidth: 1, borderColor: C.line, padding: 9, gap: 4 },
   historyTitle: { color: C.ink, fontSize: 10, fontWeight: "900" },
+  historyRecord: { gap: 2, paddingVertical: 4, borderBottomWidth: 1, borderColor: "#F1EEE8" },
   historyEntry: { color: C.muted, fontSize: 9 },
+  historyProduct: { color: C.ink, fontSize: 9, paddingLeft: 8 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 8 },
   metricCard: { minHeight: 79, padding: 10, borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: "white", justifyContent: "center" },
   metricOrange: { backgroundColor: C.pale, borderColor: "#F4B79A" },

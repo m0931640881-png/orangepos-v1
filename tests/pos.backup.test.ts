@@ -20,7 +20,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -62,7 +62,7 @@ describe("POS local JSON backup", () => {
 
   it("round-trips local handover records", () => {
     const state = structuredClone(seedState);
-    state.handoverRecords = [{ id: "handover-1", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日", qrSalesAmount: 125, posSalesAmount: 300, totalSalesAmount: 425, productQuantity: 3 }];
+    state.handoverRecords = [{ id: "handover-1", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日", qrSalesAmount: 125, posSalesAmount: 300, totalSalesAmount: 425, productSales: [{ productId: "tea", productName: "冬瓜茶", quantity: 3, totalAmount: 150 }] }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state.handoverRecords).toEqual(state.handoverRecords);
   });
@@ -85,6 +85,17 @@ describe("POS local JSON backup", () => {
     expect(normalizePosState(parsed.state as PosState).handoverRecords?.[0].productQuantity).toBeUndefined();
   });
 
+  it("仍可讀取 v15 舊件數快照，且不誤當逐商品明細", () => {
+    const backup = createBackup();
+    backup.version = 15;
+    backup.state.handoverRecords = [{ id: "v15-handover", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日", productQuantity: 3 }];
+    const parsed = parsePosBackup(JSON.stringify(backup));
+    const record = normalizePosState(parsed.state as PosState).handoverRecords?.[0];
+    expect(parsed.version).toBe(15);
+    expect(record?.productQuantity).toBe(3);
+    expect(record?.productSales).toBeUndefined();
+  });
+
   it("rejects partial handover amount snapshots instead of interpreting missing amounts as zero", () => {
     const backup = createBackup();
     backup.state.handoverRecords = [{ id: "partial-handover", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日", qrSalesAmount: 125, totalSalesAmount: 425 }];
@@ -95,6 +106,18 @@ describe("POS local JSON backup", () => {
     const backup = createBackup();
     backup.state.handoverRecords = [{ id: "invalid-quantity", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日", productQuantity: -1 }];
     expect(() => parsePosBackup(JSON.stringify(backup))).toThrow("備份欄位或圖片資料不完整");
+  });
+
+  it("rejects invalid per-product handover quantity and amount snapshots", () => {
+    const baseRecord = { id: "invalid-product-sale", recordedAt: new Date().toISOString(), reportPeriod: "day" as const, reportLabel: "2025 年 06 月 10 日" };
+    for (const productSale of [
+      { productId: "tea", productName: "冬瓜茶", quantity: 0, totalAmount: 50 },
+      { productId: "tea", productName: "冬瓜茶", quantity: 1, totalAmount: -1 },
+    ]) {
+      const backup = createBackup();
+      backup.state.handoverRecords = [{ ...baseRecord, productSales: [productSale] }];
+      expect(() => parsePosBackup(JSON.stringify(backup))).toThrow("備份欄位或圖片資料不完整");
+    }
   });
 
   it("round-trips merchant business profile in v6 backup", () => {
@@ -157,7 +180,7 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);

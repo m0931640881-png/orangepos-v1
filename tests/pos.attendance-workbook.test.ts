@@ -31,8 +31,10 @@ describe("employee attendance Excel workbook", () => {
     expect(rows[1]?.[1]).toBe("王小明");
     expect(rows[1]?.[3]).toBe("09:00");
     expect(rows[1]?.[5]).toBe("7 小時");
+    expect(rows[1]?.[6]).toBe("9 小時");
     expect(rows[2]?.[3]).toBe("13:00");
     expect(rows[2]?.[5]).toBe("7 小時");
+    expect(rows[2]?.[6]).toBe("9 小時");
     expect(rows[3]?.[0]).toBe("B002");
     expect(rows[3]?.[5]).toBe("5 小時");
   });

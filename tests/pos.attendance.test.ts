@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findOpenAttendanceRecord, formatWorkDuration, getAttendanceTotals } from "../lib/pos/attendance";
+import { findOpenAttendanceRecord, formatWorkDuration, getAttendanceTotals, validateAttendanceIdentity } from "../lib/pos/attendance";
 import { getAttendanceReportRows, selectAttendanceEmailGroups } from "../lib/pos/attendance-report";
 import type { AttendanceRecord, Employee } from "../lib/pos/types";
 
@@ -12,6 +12,14 @@ const employees: Employee[] = [
 ];
 
 describe("local employee attendance totals", () => {
+  it("requires the employee to select their own name and enter the matching employee number", () => {
+    expect(validateAttendanceIdentity(employees, "", "A001", "e1")).toBe("請先選擇自己的姓名。");
+    expect(validateAttendanceIdentity(employees, "e1", "", "e1")).toBe("請輸入自己的工號。");
+    expect(validateAttendanceIdentity(employees, "e2", "B002", "e1")).toContain("目前登入員工不符");
+    expect(validateAttendanceIdentity(employees, "e1", "B002", "e1")).toBe("工號不正確，尚未完成打卡。");
+    expect(validateAttendanceIdentity(employees, "e1", " a001 ", "e1")).toBeNull();
+  });
+
   it("sums daily and monthly completed work periods", () => {
     const records = [
       shift("a", "e1", localTime(11, 26, 9), localTime(11, 26, 13, 30)),

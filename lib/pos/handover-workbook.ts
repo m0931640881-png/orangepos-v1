@@ -29,7 +29,10 @@ export function getHandoverEmailBody(report: HandoverReport): string {
     `前台訂單金額：NT$ ${report.posSalesAmount.toLocaleString("zh-TW")}`,
     `總銷售金額：NT$ ${report.salesAmount.toLocaleString("zh-TW")}`,
     `已結帳訂單數：${report.settledOrderCount}`,
-    `商品銷售數量：${report.productQuantity}`,
+    "本期各商品銷售數量與金額：",
+    ...(report.productSales.length
+      ? report.productSales.map((product) => `${product.productName}：${product.quantity} 件，總金額 NT$ ${product.totalAmount.toLocaleString("zh-TW")}`)
+      : ["（本期無商品銷售）"]),
     `交接班記錄次數：${report.handoverCount}`,
     ...(report.shiftSalesAmount === undefined ? [] : [
       `本班掃碼訂單金額：NT$ ${(report.shiftQrSalesAmount ?? 0).toLocaleString("zh-TW")}`,
@@ -37,12 +40,17 @@ export function getHandoverEmailBody(report: HandoverReport): string {
       `本班總銷售金額：NT$ ${report.shiftSalesAmount.toLocaleString("zh-TW")}`,
     ]),
     ...(report.shiftNetRevenue === undefined ? [] : [`本班淨營收：NT$ ${report.shiftNetRevenue.toLocaleString("zh-TW")}`]),
-    ...(report.shiftProductQuantity === undefined ? [] : [`本班商品銷售數量：${report.shiftProductQuantity.toLocaleString("zh-TW")} 件`]),
+    ...(report.shiftProductSales === undefined ? [] : [
+      "本班各商品銷售數量與金額：",
+      ...(report.shiftProductSales.length
+        ? report.shiftProductSales.map((product) => `${product.productName}：${product.quantity} 件，總金額 NT$ ${product.totalAmount.toLocaleString("zh-TW")}`)
+        : ["（本班無商品銷售）"]),
+    ]),
     `反結帳金額：NT$ ${report.reversalAmount.toLocaleString("zh-TW")}`,
     `品項退貨金額：NT$ ${report.itemReturnAmount.toLocaleString("zh-TW")}`,
     `淨營收：NT$ ${report.netRevenue.toLocaleString("zh-TW")}`,
     "",
-    "詳細交易事件與交接班記錄時間請參閱附件 Excel 活頁簿。",
+    "逐商品銷售彙總及每次交班商品明細請參閱附件 Excel 活頁簿。",
   ].join("\n");
 }
 
@@ -69,10 +77,9 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
     ...(report.shiftPosSalesAmount === undefined ? [] : [["本班前台訂單金額（NT$）", report.shiftPosSalesAmount] as (string | number)[]]),
     ...(report.shiftSalesAmount === undefined ? [] : [["本班總銷售金額（NT$）", report.shiftSalesAmount] as (string | number)[]]),
     ...(report.shiftNetRevenue === undefined ? [] : [["本班淨營收（NT$）", report.shiftNetRevenue] as (string | number)[]]),
-    ...(report.shiftProductQuantity === undefined ? [] : [["本班商品銷售數量", report.shiftProductQuantity] as (string | number)[]]),
     [],
     ["已結帳訂單數", report.settledOrderCount],
-    ["商品銷售數量", report.productQuantity],
+    ["商品銷售明細", "詳見「商品銷售彙總」與「交班商品明細」工作表"],
     ["反結帳金額（NT$）", report.reversalAmount],
     ["反結帳筆數", report.reversalCount],
     ["品項退貨金額（NT$）", report.itemReturnAmount],
@@ -88,6 +95,20 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
     if (cell) cell.z = "#,##0.00;[Red]-#,##0.00";
   }
   XLSX.utils.book_append_sheet(workbook, summarySheet, "交接班摘要");
+
+  const productRows: (string | number)[][] = [
+    ["商品名稱", "商品 ID", "銷售數量（件）", "商品總金額（NT$）"],
+    ...report.productSales.map((product) => [product.productName, product.productId, product.quantity, product.totalAmount]),
+  ];
+  if (report.productSales.length === 0) productRows.push(["本期間無商品銷售", "", 0, 0]);
+  const productSheet = XLSX.utils.aoa_to_sheet(productRows);
+  productSheet["!cols"] = [{ wch: 32 }, { wch: 28 }, { wch: 18 }, { wch: 24 }];
+  productSheet["!autofilter"] = { ref: `A1:D${productRows.length}` };
+  for (let rowNumber = 2; rowNumber <= productRows.length; rowNumber += 1) {
+    const amountCell = productSheet[`D${rowNumber}`];
+    if (amountCell) amountCell.z = "#,##0.00;[Red]-#,##0.00";
+  }
+  XLSX.utils.book_append_sheet(workbook, productSheet, "商品銷售彙總");
 
   const detailRows: (string | number)[][] = [
     ["時間（本機）", "事件", "訂單編號", "品項／事件內容", "數量", "金額（NT$；調整為負數）", "訂單來源"],
@@ -112,7 +133,7 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
   XLSX.utils.book_append_sheet(workbook, detailSheet, "交易明細");
 
   const handoverRows: (string | number)[][] = [
-    ["序號", "記錄時間（本機）", "當次所選報表區間", "掃碼訂單金額（NT$）", "前台訂單金額（NT$）", "總銷售金額（NT$）", "商品銷售數量（件）"],
+    ["序號", "記錄時間（本機）", "當次所選報表區間", "掃碼訂單金額（NT$）", "前台訂單金額（NT$）", "總銷售金額（NT$）"],
     ...report.handoverRecords.map((record, index) => [
       index + 1,
       formatLocalDateTime(record.recordedAt),
@@ -120,13 +141,12 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
       record.qrSalesAmount ?? "",
       record.posSalesAmount ?? "",
       record.totalSalesAmount ?? "",
-      record.productQuantity ?? "",
     ]),
   ];
-  if (report.handoverRecords.length === 0) handoverRows.push(["", "本期間尚無交接班記錄", "", "", "", "", ""]);
+  if (report.handoverRecords.length === 0) handoverRows.push(["", "本期間尚無交接班記錄", "", "", "", ""]);
   const handoverSheet = XLSX.utils.aoa_to_sheet(handoverRows);
-  handoverSheet["!cols"] = [{ wch: 10 }, { wch: 26 }, { wch: 24 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 24 }];
-  handoverSheet["!autofilter"] = { ref: `A1:G${handoverRows.length}` };
+  handoverSheet["!cols"] = [{ wch: 10 }, { wch: 26 }, { wch: 24 }, { wch: 22 }, { wch: 22 }, { wch: 22 }];
+  handoverSheet["!autofilter"] = { ref: `A1:F${handoverRows.length}` };
   for (let rowNumber = 2; rowNumber <= handoverRows.length; rowNumber += 1) {
     for (const column of ["D", "E", "F"]) {
       const amountCell = handoverSheet[`${column}${rowNumber}`];
@@ -134,6 +154,31 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
     }
   }
   XLSX.utils.book_append_sheet(workbook, handoverSheet, "交接班記錄");
+
+  const handoverProductRows: (string | number)[][] = [
+    ["交班序號", "記錄時間（本機）", "當次所選報表區間", "商品 ID", "商品名稱", "銷售數量（件）", "商品總金額（NT$）"],
+  ];
+  report.handoverRecords.forEach((record, index) => {
+    const prefix = [index + 1, formatLocalDateTime(record.recordedAt), record.reportLabel];
+    if (record.productSales === undefined) {
+      handoverProductRows.push([...prefix, "", "舊記錄未保存逐商品明細", "", ""]);
+    } else if (record.productSales.length === 0) {
+      handoverProductRows.push([...prefix, "", "本班無商品銷售", 0, 0]);
+    } else {
+      for (const product of record.productSales) {
+        handoverProductRows.push([...prefix, product.productId, product.productName, product.quantity, product.totalAmount]);
+      }
+    }
+  });
+  if (report.handoverRecords.length === 0) handoverProductRows.push(["", "本期間尚無交接班記錄", "", "", "", "", ""]);
+  const handoverProductSheet = XLSX.utils.aoa_to_sheet(handoverProductRows);
+  handoverProductSheet["!cols"] = [{ wch: 12 }, { wch: 26 }, { wch: 24 }, { wch: 28 }, { wch: 32 }, { wch: 18 }, { wch: 24 }];
+  handoverProductSheet["!autofilter"] = { ref: `A1:G${handoverProductRows.length}` };
+  for (let rowNumber = 2; rowNumber <= handoverProductRows.length; rowNumber += 1) {
+    const amountCell = handoverProductSheet[`G${rowNumber}`];
+    if (amountCell && typeof amountCell.v === "number") amountCell.z = "#,##0.00;[Red]-#,##0.00";
+  }
+  XLSX.utils.book_append_sheet(workbook, handoverProductSheet, "交班商品明細");
 
   const output = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true });
   return output instanceof ArrayBuffer ? new Uint8Array(output) : new Uint8Array(output as Uint8Array);

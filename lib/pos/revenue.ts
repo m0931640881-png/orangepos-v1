@@ -1,5 +1,5 @@
 import { getOrderStatus } from "./orders";
-import { lineUnitTotal, type HandoverPeriod, type HandoverRecord, type Order, type OrderSource } from "./types";
+import { lineUnitTotal, type HandoverPeriod, type HandoverProductSale, type HandoverRecord, type Order, type OrderSource } from "./types";
 
 export type RevenuePeriod = HandoverPeriod;
 export type RevenueEventKind = "銷售" | "反結帳" | "品項退貨";
@@ -33,11 +33,12 @@ export type HandoverReport = {
   handoverCount: number;
   handoverRecords: HandoverRecord[];
   events: RevenueEvent[];
+  productSales: HandoverProductSale[];
   shiftQrSalesAmount?: number;
   shiftPosSalesAmount?: number;
   shiftSalesAmount?: number;
   shiftNetRevenue?: number;
-  shiftProductQuantity?: number;
+  shiftProductSales?: HandoverProductSale[];
 };
 
 export function getRevenuePeriodBounds(anchor: Date, period: RevenuePeriod): { start: Date; end: Date } {
@@ -206,6 +207,22 @@ export function buildHandoverReport(
   const salesAmount = roundMoney(qrSalesAmount + posSalesAmount);
   const settledOrderCount = salesEvents.length;
   const productQuantity = salesEvents.reduce((sum, event) => sum + event.quantity, 0);
+  const productTotals = new Map<string, HandoverProductSale>();
+  for (const order of orders) {
+    if (!isSettled(order) || !isWithin(order.createdAt, startMs, endMs)) continue;
+    for (const line of order.lines) {
+      const key = JSON.stringify([line.productId, line.name]);
+      const amount = roundMoney(lineUnitTotal(line) * line.quantity);
+      const existing = productTotals.get(key);
+      productTotals.set(key, {
+        productId: line.productId,
+        productName: line.name,
+        quantity: (existing?.quantity ?? 0) + line.quantity,
+        totalAmount: roundMoney((existing?.totalAmount ?? 0) + amount),
+      });
+    }
+  }
+  const productSales = [...productTotals.values()].sort((left, right) => left.productName.localeCompare(right.productName));
   const reversalEvents = events.filter((event) => event.kind === "反結帳");
   const returnEvents = events.filter((event) => event.kind === "品項退貨");
   const reversalAmount = -reversalEvents.reduce((sum, event) => sum + event.amount, 0);
@@ -228,6 +245,7 @@ export function buildHandoverReport(
     handoverCount: periodHandovers.length,
     handoverRecords: periodHandovers,
     events,
+    productSales,
   };
 }
 
