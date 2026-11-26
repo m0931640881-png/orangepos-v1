@@ -76,12 +76,45 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerDate, setPickerDate] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const recordGuard = useRef(false);
   const report = useMemo(() => buildHandoverReport(orders, period, anchor, handoverRecords), [orders, period, anchor, handoverRecords]);
   const shiftReport = useMemo(() => buildCurrentShiftReport(orders, new Date(), handoverRecords), [orders, handoverRecords]);
   const metricWidth = width < 580 ? "48%" : "31.5%";
+  const pickerYear = pickerDate.getFullYear();
+  const pickerMonth = pickerDate.getMonth();
+  const calendarOffset = new Date(pickerYear, pickerMonth, 1).getDay();
+  const daysInPickerMonth = new Date(pickerYear, pickerMonth + 1, 0).getDate();
+  const calendarCells = Array.from({ length: calendarOffset + daysInPickerMonth }, (_, index) =>
+    index < calendarOffset ? null : index - calendarOffset + 1,
+  );
+  const pickerMonths = Array.from({ length: 12 }, (_, index) => index);
+  const pickerYears = Array.from({ length: 12 }, (_, index) => pickerYear - 5 + index);
+
+  const togglePicker = () => {
+    setPickerDate(anchor);
+    setPickerOpen((open) => !open);
+  };
+  const shiftPicker = (delta: number) => setPickerDate((date) => period === "day"
+    ? new Date(date.getFullYear(), date.getMonth() + delta, 1)
+    : period === "month"
+      ? new Date(date.getFullYear() + delta, date.getMonth(), 1)
+      : new Date(date.getFullYear() + delta * 12, date.getMonth(), 1));
+  const selectDay = (day: number) => {
+    setAnchor(new Date(pickerYear, pickerMonth, day));
+    setPickerOpen(false);
+  };
+  const selectMonth = (month: number) => {
+    setAnchor(new Date(pickerYear, month, 1));
+    setPickerOpen(false);
+  };
+  const selectYear = (year: number) => {
+    setAnchor(new Date(year, 0, 1));
+    setPickerOpen(false);
+  };
 
   const updateGroup = (index: 0 | 1, value: string) => {
     const next: EmailRecipientGroups = [emailGroups[0], emailGroups[1]];
@@ -147,7 +180,7 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
               accessibilityRole="button"
               accessibilityState={{ selected }}
               key={option.value}
-              onPress={() => setPeriod(option.value)}
+              onPress={() => { setPeriod(option.value); setPickerOpen(false); }}
               style={[styles.periodTab, selected && styles.periodTabActive]}
             >
               <Text style={[styles.periodTabText, selected && styles.periodTabTextActive]}>{option.label}</Text>
@@ -160,14 +193,35 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         <Pressable accessibilityLabel="上一個統計期間" onPress={() => setAnchor((date) => movePeriod(date, period, -1))} style={styles.dateArrow}>
           <Text style={styles.dateArrowText}>‹</Text>
         </Pressable>
-        <View style={styles.dateCenter}>
-          <Text style={styles.dateLabel}>{dateLabel(anchor, period)}</Text>
-          <Text style={styles.dateRangeHint}>依裝置本地時間</Text>
-        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={period === "day" ? "選擇日報日期" : period === "month" ? "選擇月報月份" : "選擇年報年份"} accessibilityHint="開啟選擇器以指定報表期間" onPress={togglePicker} style={styles.dateCenter}>
+          <View style={styles.dateLabelRow}><Text style={styles.dateLabel}>{dateLabel(anchor, period)}</Text><Text style={styles.datePickerChevron}>{pickerOpen ? "⌃" : "⌄"}</Text></View>
+          <Text style={styles.dateRangeHint}>{period === "day" ? "點選選擇日期" : period === "month" ? "點選選擇月份" : "點選選擇年份"}</Text>
+        </Pressable>
         <Pressable accessibilityLabel="下一個統計期間" onPress={() => setAnchor((date) => movePeriod(date, period, 1))} style={styles.dateArrow}>
           <Text style={styles.dateArrowText}>›</Text>
         </Pressable>
       </View>
+      {pickerOpen && <View style={styles.pickerPanel}>
+        <View style={styles.pickerHeader}>
+          <Pressable accessibilityLabel={period === "day" ? "上一個月份" : period === "month" ? "上一年" : "前十二年"} onPress={() => shiftPicker(-1)} style={styles.pickerArrow}><Text style={styles.pickerArrowText}>‹</Text></Pressable>
+          <Text style={styles.pickerHeaderTitle}>{period === "day" ? `${pickerYear} 年 ${String(pickerMonth + 1).padStart(2, "0")} 月` : period === "month" ? `${pickerYear} 年選擇月份` : "選擇報表年份"}</Text>
+          <Pressable accessibilityLabel={period === "day" ? "下一個月份" : period === "month" ? "下一年" : "後十二年"} onPress={() => shiftPicker(1)} style={styles.pickerArrow}><Text style={styles.pickerArrowText}>›</Text></Pressable>
+        </View>
+        {period === "day" ? <>
+          <View style={styles.weekdayRow}>{["日", "一", "二", "三", "四", "五", "六"].map((day) => <Text key={day} style={styles.weekdayLabel}>{day}</Text>)}</View>
+          <View style={styles.calendarGrid}>{calendarCells.map((day, index) => day === null
+            ? <View key={`blank-${index}`} style={styles.dayCell} />
+            : <Pressable key={day} accessibilityRole="button" accessibilityLabel={`${pickerYear}年${pickerMonth + 1}月${day}日`} accessibilityState={{ selected: anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day }} onPress={() => selectDay(day)} style={[styles.dayCell, anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day && styles.pickerCellTextSelected]}>{day}</Text></Pressable>,
+          )}</View>
+        </> : period === "month" ? <View style={styles.selectionGrid}>{pickerMonths.map((month) => {
+          const selected = anchor.getFullYear() === pickerYear && anchor.getMonth() === month;
+          return <Pressable key={month} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => selectMonth(month)} style={[styles.selectionCell, selected && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, selected && styles.pickerCellTextSelected]}>{month + 1} 月</Text></Pressable>;
+        })}</View> : <View style={styles.selectionGrid}>{pickerYears.map((year) => {
+          const selected = anchor.getFullYear() === year;
+          return <Pressable key={year} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => selectYear(year)} style={[styles.selectionCell, selected && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, selected && styles.pickerCellTextSelected]}>{year}</Text></Pressable>;
+        })}</View>}
+        <Text style={styles.pickerHint}>{period === "day" ? "選擇日期後立即查詢當日報表" : period === "month" ? "選擇月份後立即查詢該月報表" : "選擇年份後立即查詢年度報表"}</Text>
+      </View>}
 
       <View style={styles.handoverSummary}>
         <View style={{ flex: 1 }}>
@@ -246,9 +300,26 @@ const styles = StyleSheet.create({
   dateNavigator: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 10, backgroundColor: "white", borderWidth: 1, borderColor: C.line, paddingHorizontal: 8 },
   dateArrow: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: C.pale },
   dateArrowText: { color: C.orangeDark, fontSize: 27, lineHeight: 30, fontWeight: "700" },
-  dateCenter: { alignItems: "center" },
+  dateCenter: { flex: 1, alignItems: "center" },
+  dateLabelRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   dateLabel: { color: C.ink, fontSize: 14, fontWeight: "900" },
+  datePickerChevron: { color: C.orangeDark, fontSize: 12, fontWeight: "900" },
   dateRangeHint: { color: C.muted, fontSize: 10, marginTop: 2 },
+  pickerPanel: { padding: 10, borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: "white", gap: 8 },
+  pickerHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  pickerArrow: { width: 36, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: C.pale },
+  pickerArrowText: { color: C.orangeDark, fontSize: 23, lineHeight: 26, fontWeight: "800" },
+  pickerHeaderTitle: { color: C.ink, fontSize: 13, fontWeight: "900" },
+  weekdayRow: { flexDirection: "row" },
+  weekdayLabel: { width: "14.2857%", textAlign: "center", color: C.muted, fontSize: 10, fontWeight: "800", paddingVertical: 4 },
+  calendarGrid: { flexDirection: "row", flexWrap: "wrap" },
+  dayCell: { width: "14.2857%", minHeight: 36, alignItems: "center", justifyContent: "center", borderRadius: 8 },
+  selectionGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 7 },
+  selectionCell: { width: "31.5%", minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: "#F7F5F1" },
+  pickerCellSelected: { backgroundColor: C.orange },
+  pickerCellText: { color: C.ink, fontSize: 11, fontWeight: "700" },
+  pickerCellTextSelected: { color: "white", fontWeight: "900" },
+  pickerHint: { color: C.muted, fontSize: 10, textAlign: "center" },
   handoverSummary: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 11, borderWidth: 1, borderColor: "#F4B79A", backgroundColor: C.pale, paddingHorizontal: 12, paddingVertical: 9 },
   handoverCountLabel: { color: C.orangeDark, fontSize: 10, fontWeight: "700" },
   handoverCount: { color: C.orangeDark, fontSize: 20, fontWeight: "900", marginTop: 2 },

@@ -73,6 +73,20 @@ describe("本機交接班營收彙總", () => {
     expect(reversal.netRevenue).toBe(-250);
   });
 
+  it("依指定的日報日期與月報月份彙總所選期間", () => {
+    const june10 = makeOrder({ id: "selected-day", number: "D010", createdAt: localTime(2025, 6, 10), subtotal: 100 });
+    const june11 = makeOrder({ id: "other-day", number: "D011", createdAt: localTime(2025, 6, 11), subtotal: 200 });
+    const july1 = makeOrder({ id: "other-month", number: "M001", createdAt: localTime(2025, 7, 1), subtotal: 300 });
+
+    const selectedDay = buildHandoverReport([june10, june11, july1], "day", new Date(2025, 5, 10));
+    const selectedMonth = buildHandoverReport([june10, june11, july1], "month", new Date(2025, 5, 27));
+
+    expect(selectedDay.periodLabel).toBe("2025 年 06 月 10 日");
+    expect(selectedDay.salesAmount).toBe(100);
+    expect(selectedMonth.periodLabel).toBe("2025 年 06 月");
+    expect(selectedMonth.salesAmount).toBe(300);
+  });
+
   it("反結帳會扣除反結帳前已退品項價值，避免同一金額重複扣除", () => {
     const report = buildHandoverReport([reversedOrder], "month", new Date(2025, 5, 20));
     expect(report.salesAmount).toBe(300);
