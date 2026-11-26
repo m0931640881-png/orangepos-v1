@@ -97,6 +97,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
       </View>
       {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
+      <ReceiptPreview layout={settings.receipt.layout} paperWidth={selectedReceiptDevice?.paperWidth ?? "80"} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <View style={s.invoiceCard}>
         <Text style={s.cardTitle}>電子發票尚未啟用</Text>
         <Text style={s.helpText}>目前未串接服務商 API 或原生列印傳輸；此輸出選項僅記錄偏好，不會開立或傳送電子發票。服務商、商家開票資料、測試／正式環境及串口參數請至工作台「電子發票」區管理。</Text>
@@ -120,6 +121,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
       })}
       <Pressable style={s.addButton} onPress={addKitchenPrinter}><Text style={s.addButtonText}>＋ 新增廚房機</Text></Pressable>
       <LayoutControls value={settings.kitchen.layout} onChange={updateKitchenLayout} />
+      <KitchenPreview layout={settings.kitchen.layout} />
     </View>}
 
     {tab === "label" && <View style={s.section}>
@@ -135,7 +137,8 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         <Text style={s.helpText}>新增後會直接設為標籤機。</Text>
       </View>
       {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} />}
-      <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} />
+      <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} previewOnly />
+      <LabelPreview layout={settings.label.layout} size={settings.label.size} />
       <View style={s.productListHeader}><Text style={s.cardTitle}>商品是否打印標籤</Text><Text style={s.helpText}>逐項開啟；預設不打印。</Text></View>
       {products.map((product) => <Pressable key={product.id} accessibilityRole="checkbox" accessibilityState={{ checked: Boolean(product.printLabel) }} onPress={() => onProductLabelChange(product.id, !product.printLabel)} style={s.productToggle}>
         <View style={{ flex: 1 }}><Text style={s.productName}>{product.name}</Text><Text style={s.helpText}>{categories.find((category) => category.id === product.categoryId)?.name ?? "未分類"}</Text></View>
@@ -289,14 +292,107 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
   </View>;
 }
 
-function LayoutControls({ value, onChange }: { value: PrinterLayout; onChange: (patch: Partial<PrinterLayout>) => void }) {
+function LayoutControls({ value, onChange, previewOnly = false }: { value: PrinterLayout; onChange: (patch: Partial<PrinterLayout>) => void; previewOnly?: boolean }) {
   return <View style={s.layoutCard}>
     <Text style={s.cardTitle}>字級與打印位置</Text>
     <ChoiceRow label="整體字級" value={value.fontSize} options={fontOptions} onChange={(fontSize) => onChange({ fontSize: fontSize as PrinterFontSize })} />
     <ChoiceRow label="商品字級" value={value.productFontSize} options={fontOptions} onChange={(productFontSize) => onChange({ productFontSize: productFontSize as PrinterFontSize })} />
     <ChoiceRow label="客製內容字級" value={value.customizationFontSize} options={fontOptions} onChange={(customizationFontSize) => onChange({ customizationFontSize: customizationFontSize as PrinterFontSize })} />
     <ChoiceRow label="文字對齊位置" value={value.alignment} options={alignmentOptions} onChange={(alignment) => onChange({ alignment: alignment as PrintAlignment })} />
-    <Text style={s.helpText}>ePOS 會套用紙寬自動換行、整體／商品／客製字級及文字對齊。水平與垂直毫米偏移尚未接入 Epson 傳輸，因此不提供無效調整。</Text>
+    <Text style={s.helpText}>{previewOnly ? "標籤字級設定只會改變下方版型示意；商品標籤列印傳輸尚未接通，不能據此確認實際出紙效果。" : "ePOS 會套用紙寬自動換行、整體／商品／客製字級及文字對齊。水平與垂直毫米偏移尚未接入 Epson 傳輸，因此不提供無效調整。"}</Text>
+  </View>;
+}
+
+function previewFontSize(size: PrinterFontSize, base: number): number {
+  const scale = size === "small" ? 0.8 : size === "large" ? 1.6 : 1;
+  return Math.round(base * scale);
+}
+
+function ReceiptPreview({ layout, paperWidth }: { layout: PrinterLayout; paperWidth: PrinterPaperWidth }) {
+  return <View style={s.previewCard}>
+    <Text style={s.cardTitle}>收據版型示意預覽</Text>
+    <Text style={s.helpText}>調整上方字級後即時更新；範例內容不會送到印表機。</Text>
+    <View style={[s.previewPaper, paperWidth === "58" && s.narrowPreviewPaper]}>
+      <View style={s.previewCentered}>
+        <Text style={[s.previewShopName, { fontSize: previewFontSize(layout.fontSize, 17) }]}>橘點 POS</Text>
+        <Text style={[s.previewBodyText, { fontSize: previewFontSize(layout.fontSize, 12) }]}>內用　桌號 A03</Text>
+      </View>
+      <Text style={[s.previewBodyText, { fontSize: previewFontSize(layout.fontSize, 10) }]}>時間：2026-11-27 12:30:00</Text>
+      <View style={s.previewDivider} />
+      <View style={s.previewColumns}>
+        <Text style={[s.previewColumnText, { flex: 1, fontSize: previewFontSize(layout.productFontSize, 10) }]}>商品名稱</Text>
+        <Text style={[s.previewColumnText, { width: 38, textAlign: "center", fontSize: previewFontSize(layout.productFontSize, 10) }]}>數量</Text>
+        <Text style={[s.previewColumnText, { width: 52, textAlign: "right", fontSize: previewFontSize(layout.productFontSize, 10) }]}>小計</Text>
+      </View>
+      <View style={s.previewDivider} />
+      <View style={s.previewColumns}>
+        <Text style={[s.previewProductName, { flex: 1, fontSize: previewFontSize(layout.productFontSize, 13) }]}>招牌牛肉麵</Text>
+        <Text style={[s.previewProductName, { width: 38, textAlign: "center", fontSize: previewFontSize(layout.productFontSize, 13) }]}>1</Text>
+        <Text style={[s.previewProductName, { width: 52, textAlign: "right", fontSize: previewFontSize(layout.productFontSize, 13) }]}>220</Text>
+      </View>
+      <Text style={[s.previewModifier, { fontSize: previewFontSize(layout.customizationFontSize, 11) }]}>　加牛肉（+$40）</Text>
+      <View style={s.previewDivider} />
+      <View style={s.previewColumns}>
+        <Text style={[s.previewProductName, { flex: 1, fontSize: previewFontSize(layout.productFontSize, 13) }]}>奶茶</Text>
+        <Text style={[s.previewProductName, { width: 38, textAlign: "center", fontSize: previewFontSize(layout.productFontSize, 13) }]}>2</Text>
+        <Text style={[s.previewProductName, { width: 52, textAlign: "right", fontSize: previewFontSize(layout.productFontSize, 13) }]}>90</Text>
+      </View>
+      <View style={s.previewDivider} />
+      <Text style={[s.previewTotal, { fontSize: previewFontSize(layout.fontSize, 12) }]}>應收：310　　總數：3</Text>
+      <Text style={[s.previewTotal, { fontSize: previewFontSize(layout.fontSize, 12) }]}>實收：500　　找零：190</Text>
+      <Text style={[s.previewBodyText, { fontSize: previewFontSize(layout.fontSize, 10) }]}>備註：牛肉麵湯分開</Text>
+    </View>
+    <Text style={s.previewDisclaimer}>版型示意；實際字型、換行及出紙仍須以 Epson 實機確認。</Text>
+  </View>;
+}
+
+function KitchenPreview({ layout }: { layout: PrinterLayout }) {
+  return <View style={s.previewCard}>
+    <Text style={s.cardTitle}>廚房單版型示意預覽</Text>
+    <Text style={s.helpText}>調整上方字級後即時更新；示例不會送到廚房機。</Text>
+    <View style={s.previewPaper}>
+      <View style={s.previewCentered}>
+        <Text style={[s.previewShopName, { fontSize: previewFontSize(layout.fontSize, 17) }]}>廚房機 1</Text>
+        <Text style={[s.previewBodyText, { fontSize: previewFontSize(layout.fontSize, 13) }]}>單號：A-102</Text>
+      </View>
+      <Text style={[s.previewBodyText, { fontSize: previewFontSize(layout.fontSize, 12) }]}>內用／桌號 A03／牌號 07</Text>
+      <Text style={[s.previewBodyText, { fontSize: previewFontSize(layout.fontSize, 10) }]}>2026-11-27 12:30</Text>
+      <View style={s.previewDivider} />
+      <Text style={[s.previewKitchenItem, { fontSize: previewFontSize(layout.productFontSize, 16) }]}>招牌牛肉麵　× 1</Text>
+      <Text style={[s.previewModifier, { fontSize: previewFontSize(layout.customizationFontSize, 12) }]}>　加牛肉</Text>
+      <Text style={[s.previewKitchenItem, { fontSize: previewFontSize(layout.productFontSize, 16) }]}>奶茶　× 2</Text>
+      <Text style={[s.previewTotal, { fontSize: previewFontSize(layout.fontSize, 12) }]}>備註：牛肉麵湯分開</Text>
+    </View>
+    <Text style={s.previewDisclaimer}>廚房單示意不顯示金額；實際出紙仍須以 Epson 實機確認。</Text>
+  </View>;
+}
+
+function LabelPreview({ layout, size }: { layout: PrinterLayout; size: LabelSize }) {
+  const aspectRatio = size === "35x25" ? 1.4 : 4 / 3;
+  return <View style={s.previewCard}>
+    <Text style={s.cardTitle}>標籤版型示意預覽（{size === "35x25" ? "35 × 25" : "40 × 30"} mm）</Text>
+    <Text style={s.helpText}>選擇不同貼紙尺寸會改變示意比例；字級選項會即時更新下方範例。</Text>
+    <View style={s.labelRollPreview}>
+      <View style={[s.labelStickerPreview, { aspectRatio }]}>
+        <View style={s.labelPreviewTop}>
+          <Text style={[s.labelShop, { fontSize: previewFontSize(layout.fontSize, 12) }]}>橘點茶舖</Text>
+          <Text style={[s.labelOrder, { fontSize: previewFontSize(layout.fontSize, 14) }]}>牌號：07</Text>
+        </View>
+        <View style={s.labelPreviewProductRow}>
+          <Text style={[s.labelProduct, { fontSize: previewFontSize(layout.productFontSize, 16) }]}>招牌奶茶</Text>
+          <Text style={[s.labelPrice, { fontSize: previewFontSize(layout.productFontSize, 15) }]}>$75</Text>
+        </View>
+        <Text style={[s.labelMods, { fontSize: previewFontSize(layout.customizationFontSize, 12) }]}>少冰、半糖、珍珠</Text>
+        <View style={s.labelPreviewFooter}>
+          <View style={{ flex: 1 }}>
+            <Text style={[s.labelFooterText, { fontSize: previewFontSize(layout.fontSize, 9) }]}>電話：09XX-XXX-XXX</Text>
+            <Text style={[s.labelFooterText, { fontSize: previewFontSize(layout.fontSize, 9) }]}>地址：示意地址</Text>
+          </View>
+          <Text style={[s.labelCount, { fontSize: previewFontSize(layout.fontSize, 13) }]}>(1/2)</Text>
+        </View>
+      </View>
+    </View>
+    <Text style={s.previewDisclaimer}>版型示意・非實機出紙；標籤列印傳輸尚未接通，實際字級需依標籤機測試。</Text>
   </View>;
 }
 
@@ -421,5 +517,31 @@ const s = StyleSheet.create({
   productName: { color: C.ink, fontSize: 12, fontWeight: "800" },
   switchBadge: { minWidth: 70, textAlign: "center", borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 8, paddingVertical: 6, color: C.muted, fontSize: 10, fontWeight: "800" },
   switchBadgeOn: { borderColor: C.orange, backgroundColor: C.pale, color: C.orangeDark },
+  previewCard: { borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, padding: 11, gap: 8 },
+  previewPaper: { width: "100%", maxWidth: 440, alignSelf: "center", borderRadius: 5, borderWidth: 1, borderColor: "#D8D3CB", backgroundColor: "#FFFEFA", padding: 12, gap: 5 },
+  narrowPreviewPaper: { width: "84%" },
+  previewCentered: { alignItems: "center", gap: 3, paddingBottom: 3 },
+  previewShopName: { color: C.ink, fontWeight: "900", textAlign: "center" },
+  previewBodyText: { color: C.ink, lineHeight: 18 },
+  previewDivider: { borderBottomWidth: 1, borderStyle: "dashed", borderColor: "#C8C1B8", marginVertical: 3 },
+  previewColumns: { flexDirection: "row", alignItems: "flex-start", gap: 4 },
+  previewColumnText: { color: C.muted, fontWeight: "800" },
+  previewProductName: { color: C.ink, fontWeight: "800" },
+  previewModifier: { color: C.muted, paddingLeft: 3 },
+  previewTotal: { color: C.ink, fontWeight: "800", lineHeight: 20 },
+  previewKitchenItem: { color: C.ink, fontWeight: "900", lineHeight: 24 },
+  previewDisclaimer: { color: C.muted, fontSize: 10, lineHeight: 15 },
+  labelRollPreview: { width: "100%", maxWidth: 440, alignSelf: "center", borderRadius: 10, backgroundColor: "#A9BDC0", padding: 9 },
+  labelStickerPreview: { width: "100%", alignSelf: "center", borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, padding: 10, justifyContent: "space-between" },
+  labelPreviewTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 4, paddingBottom: 5, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
+  labelShop: { color: C.ink, fontWeight: "800" },
+  labelOrder: { color: C.ink, fontWeight: "900" },
+  labelPreviewProductRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 6, paddingTop: 4 },
+  labelProduct: { flex: 1, color: C.ink, fontWeight: "900" },
+  labelPrice: { color: C.ink, fontWeight: "900" },
+  labelMods: { color: C.ink, paddingTop: 2 },
+  labelPreviewFooter: { flexDirection: "row", alignItems: "flex-end", gap: 6, borderTopWidth: 1, borderStyle: "dashed", borderColor: C.line, paddingTop: 5 },
+  labelFooterText: { color: C.muted, lineHeight: 14 },
+  labelCount: { color: C.ink, fontWeight: "900" },
   localNote: { color: C.muted, fontSize: 10, lineHeight: 15, paddingTop: 4 },
 });
