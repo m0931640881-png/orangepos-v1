@@ -54,6 +54,7 @@ const stateSchema = z.object({
     phoneNumber: z.string().optional(),
     status: orderStatusSchema.optional(),
     statusHistory: z.array(z.object({ status: orderStatusSchema, changedAt: z.string().datetime() }).strict()).max(100).optional(),
+    itemReturns: z.array(z.object({ lineId: id, quantity: z.number().int().positive(), returnedAt: z.string().datetime() }).strict()).max(1000).optional(),
     lines: z.array(lineSchema).max(1000),
     subtotal: amount,
     payments: z.array(z.object({ method: z.string(), amount }).strict()).max(100),

@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { getOrderStatus, ORDER_FILTERS } from "@/lib/pos/orders";
+import { getOrderStatus, ORDER_FILTERS, remainingReturnQuantity, returnedQuantity } from "@/lib/pos/orders";
 import { lineTotal, money } from "@/lib/pos/types";
 import type { Order, OrderStatus } from "@/lib/pos/types";
 
 type Filter = (typeof ORDER_FILTERS)[number];
-type ReversalStatus = "已反結帳" | "已退貨";
+type ReversalStatus = "已反結帳";
 type SalesDocumentsProps = {
   orders: Order[];
-  onStatusChange: (orderId: string, status: ReversalStatus) => Promise<void>;
+  onStatusChange: (orderId: string) => Promise<void>;
+  onItemReturn: (orderId: string, lineId: string) => Promise<void>;
 };
 
 const statusColors: Record<OrderStatus, { background: string; text: string }> = {
@@ -43,11 +44,12 @@ function ActionButton({ label, onPress, tone = "normal" }: { label: string; onPr
   return <Pressable onPress={onPress} style={[styles.actionButton, tone === "danger" && styles.actionDanger]}><Text style={[styles.actionText, tone === "danger" && styles.actionDangerText]}>{label}</Text></Pressable>;
 }
 
-export function SalesDocuments({ orders, onStatusChange }: SalesDocumentsProps) {
+export function SalesDocuments({ orders, onStatusChange, onItemReturn }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [view, setView] = useState<"list" | "details" | "receipt" | "confirm">("list");
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [pendingStatus, setPendingStatus] = useState<ReversalStatus | null>(null);
+  const [pendingItemReturnId, setPendingItemReturnId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? null;
@@ -64,20 +66,30 @@ export function SalesDocuments({ orders, onStatusChange }: SalesDocumentsProps) 
 
   const askForStatusChange = (status: ReversalStatus) => {
     setPendingStatus(status);
+    setPendingItemReturnId(null);
+    setError("");
+    setView("confirm");
+  };
+
+  const askForItemReturn = (lineId: string) => {
+    setPendingStatus(null);
+    setPendingItemReturnId(lineId);
     setError("");
     setView("confirm");
   };
 
   const confirmStatusChange = async () => {
-    if (!selectedOrder || !pendingStatus || busy) return;
+    if (!selectedOrder || busy || (!pendingStatus && !pendingItemReturnId)) return;
     setBusy(true);
     setError("");
     try {
-      await onStatusChange(selectedOrder.id, pendingStatus);
+      if (pendingItemReturnId) await onItemReturn(selectedOrder.id, pendingItemReturnId);
+      else await onStatusChange(selectedOrder.id);
       setPendingStatus(null);
+      setPendingItemReturnId(null);
       setView("details");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "單據狀態更新失敗；原訂單與付款資料未變更。");
+      setError(cause instanceof Error ? cause.message : "本機單據更新失敗；原訂單與付款資料未變更。");
     } finally {
       setBusy(false);
     }
@@ -87,6 +99,7 @@ export function SalesDocuments({ orders, onStatusChange }: SalesDocumentsProps) 
     setView("list");
     setSelectedOrderId(null);
     setPendingStatus(null);
+    setPendingItemReturnId(null);
     setError("");
   };
 
@@ -96,19 +109,22 @@ export function SalesDocuments({ orders, onStatusChange }: SalesDocumentsProps) 
       ? selectedOrder.statusHistory
       : [{ status, changedAt: selectedOrder.createdAt }];
 
-    if (view === "confirm" && pendingStatus) {
-      const returning = pendingStatus === "已退貨";
+    if (view === "confirm" && (pendingStatus || pendingItemReturnId)) {
+      const returningItem = pendingItemReturnId !== null;
+      const returnLine = returningItem ? selectedOrder.lines.find((line) => line.id === pendingItemReturnId) : undefined;
+      const returnQuantity = returnLine ? remainingReturnQuantity(selectedOrder, returnLine.id) : 0;
+      const returnAmount = returnLine ? lineTotal({ ...returnLine, quantity: returnQuantity }) : 0;
       return <View style={styles.subPage}>
-        <Pressable onPress={() => { setPendingStatus(null); setView("details"); }} style={styles.backButton}><Text style={styles.backText}>‹　返回訂單詳情</Text></Pressable>
+        <Pressable onPress={() => { setPendingStatus(null); setPendingItemReturnId(null); setView("details"); }} style={styles.backButton}><Text style={styles.backText}>‹　返回訂單詳情</Text></Pressable>
         <View style={styles.confirmCard}>
-          <Text style={styles.confirmTitle}>{returning ? "確認整筆退貨" : "確認反結帳"}</Text>
+          <Text style={styles.confirmTitle}>{returningItem ? "確認單品項退貨" : "確認反結帳"}</Text>
           <Text style={styles.confirmOrder}>訂單 #{selectedOrder.number}</Text>
-          <Text style={styles.confirmCopy}>{returning ? "此操作會將單據標記為「已退貨」。" : "此操作會將單據標記為「已反結帳」。"}</Text>
-          <Text style={styles.confirmNote}>原訂單、商品明細及付款紀錄都會保留。此操作只更新本機狀態，不會呼叫外部金流或發起退款。</Text>
+          <Text style={styles.confirmCopy}>{returningItem && returnLine ? `僅退回「${returnLine.name}」× ${returnQuantity}，金額 ${money(returnAmount)}；其他商品與訂單付款紀錄不變。` : "此操作會將單據標記為「已反結帳」。"}</Text>
+          <Text style={styles.confirmNote}>確認後只更新此裝置的退貨／單據紀錄，原訂單及付款資料會保留；不會呼叫外部金流或發起退款。</Text>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <View style={styles.confirmActions}>
-            <ActionButton label="取消" onPress={() => { setPendingStatus(null); setView("details"); }} />
-            <Pressable disabled={busy} onPress={() => void confirmStatusChange()} style={[styles.confirmButton, busy && styles.disabled]}><Text style={styles.confirmButtonText}>{busy ? "儲存中…" : returning ? "確認整筆退貨" : "確認反結帳"}</Text></Pressable>
+            <ActionButton label="取消" onPress={() => { setPendingStatus(null); setPendingItemReturnId(null); setView("details"); }} />
+            <Pressable disabled={busy || (returningItem && (!returnLine || returnQuantity <= 0))} onPress={() => void confirmStatusChange()} style={[styles.confirmButton, busy && styles.disabled]}><Text style={styles.confirmButtonText}>{busy ? "儲存中…" : returningItem ? "確認退貨此品項" : "確認反結帳"}</Text></Pressable>
           </View>
         </View>
       </View>;
@@ -128,7 +144,7 @@ export function SalesDocuments({ orders, onStatusChange }: SalesDocumentsProps) 
           <View style={styles.receiptDivider} />
           {selectedOrder.lines.map((line, index) => <View key={`${line.id}-${index}`} style={styles.receiptLine}>
             <View style={styles.receiptLineInfo}>
-              <Text style={styles.receiptProduct}>{line.name} × {line.quantity}</Text>
+              <Text style={styles.receiptProduct}>{line.name} × {line.quantity}{returnedQuantity(selectedOrder, line.id) > 0 ? ` · 已退 ${returnedQuantity(selectedOrder, line.id)}` : ""}</Text>
               {line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.receiptChoice}>{choice.groupName}：{choice.optionName}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}
             </View>
             <Text style={styles.receiptAmount}>{money(lineTotal(line))}</Text>
@@ -151,22 +167,31 @@ export function SalesDocuments({ orders, onStatusChange }: SalesDocumentsProps) 
           <StatusBadge status={status}/>
         </View>
         <Text style={styles.sectionTitle}>商品明細</Text>
-        {selectedOrder.lines.map((line, index) => <View key={`${line.id}-${index}`} style={styles.detailLine}>
-          <View style={styles.lineInfo}><Text style={styles.productName}>{line.name} × {line.quantity}</Text>{line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.choiceText}>{choice.groupName}：{choice.optionName}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}</View>
-          <Text style={styles.lineAmount}>{money(lineTotal(line))}</Text>
-        </View>)}
+        {selectedOrder.lines.map((line, index) => {
+          const returned = returnedQuantity(selectedOrder, line.id);
+          const remaining = remainingReturnQuantity(selectedOrder, line.id);
+          return <View key={`${line.id}-${index}`} style={styles.itemDetailBlock}>
+            <View style={styles.detailLine}>
+              <View style={styles.lineInfo}><Text style={styles.productName}>{line.name} × {line.quantity}</Text>{line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.choiceText}>{choice.groupName}：{choice.optionName}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}</View>
+              <Text style={styles.lineAmount}>{money(lineTotal(line))}</Text>
+            </View>
+            {returned > 0 ? <Text style={styles.returnedText}>已退回 {returned}／{line.quantity}</Text> : null}
+            {status === "已結帳" && remaining > 0 ? <Pressable style={styles.itemReturnButton} onPress={() => askForItemReturn(line.id)}><Text style={styles.itemReturnText}>↩　退貨此品項{remaining > 1 ? `（${remaining} 件）` : ""}</Text></Pressable> : null}
+          </View>;
+        })}
         <View style={styles.totalRow}><Text style={styles.totalLabel}>訂單金額</Text><Text style={styles.totalAmount}>{money(selectedOrder.subtotal)}</Text></View>
         <Text style={styles.sectionTitle}>付款紀錄</Text>
         {selectedOrder.payments.length ? selectedOrder.payments.map((payment, index) => <View key={`${payment.method}-${index}`} style={styles.paymentRow}><Text style={styles.metaText}>{payment.method}</Text><Text style={styles.paymentAmount}>{money(payment.amount)}</Text></View>) : <Text style={styles.metaText}>無付款紀錄</Text>}
         <View style={styles.paymentRow}><Text style={styles.metaText}>實收／找零</Text><Text style={styles.paymentAmount}>{money(selectedOrder.received)} ／ {money(selectedOrder.change)}</Text></View>
         {selectedOrder.note ? <Text style={styles.noteText}>備註：{selectedOrder.note}</Text> : null}
+        {selectedOrder.itemReturns?.length ? <>
+          <Text style={styles.sectionTitle}>品項退貨紀錄</Text>
+          {selectedOrder.itemReturns.map((event, index) => <View key={`${event.lineId}-${event.returnedAt}-${index}`} style={styles.historyRow}><View style={[styles.historyDot, styles.returnHistoryDot]}/><Text style={styles.metaText}>{selectedOrder.lines.find((line) => line.id === event.lineId)?.name ?? "商品"} × {event.quantity}　{orderTime(event.returnedAt)}</Text></View>)}
+        </> : null}
         <Text style={styles.sectionTitle}>狀態歷程</Text>
         {history.map((event, index) => <View key={`${event.status}-${event.changedAt}-${index}`} style={styles.historyRow}><View style={styles.historyDot}/><Text style={styles.metaText}>{event.status}　{orderTime(event.changedAt)}</Text></View>)}
         <View style={styles.detailActions}>
-          {status === "已結帳" ? <>
-            <ActionButton label="↶　反結帳" tone="danger" onPress={() => askForStatusChange("已反結帳")}/>
-            <ActionButton label="↩　整筆退貨" tone="danger" onPress={() => askForStatusChange("已退貨")}/>
-          </> : null}
+          {status === "已結帳" ? <ActionButton label="↶　反結帳" tone="danger" onPress={() => askForStatusChange("已反結帳")}/> : null}
           <ActionButton label="▣　單據預覽" onPress={() => setView("receipt")}/>
         </View>
       </View>
@@ -187,13 +212,12 @@ export function SalesDocuments({ orders, onStatusChange }: SalesDocumentsProps) 
           <StatusBadge status={status}/>
         </View>
         <View style={styles.summaryRow}><View style={styles.modeBadge}><Text style={styles.modeText}>{order.mode}</Text></View><Text style={styles.metaText}>{quantityCount(order)} 件商品</Text></View>
-        {order.lines.map((line, index) => <View key={`${line.id}-${index}`} style={styles.itemRow}><Text style={styles.itemName}>{line.name} × {line.quantity}</Text><Text style={styles.itemAmount}>{money(lineTotal(line))}</Text></View>)}
+        {order.lines.map((line, index) => { const returned = returnedQuantity(order, line.id); return <View key={`${line.id}-${index}`} style={styles.itemRow}><Text style={styles.itemName}>{line.name} × {line.quantity}{returned ? ` · 已退 ${returned}` : ""}</Text><Text style={styles.itemAmount}>{money(lineTotal(line))}</Text></View>; })}
         <View style={styles.listTotalRow}><Text style={styles.totalLabel}>訂單金額</Text><Text style={styles.totalAmount}>{money(order.subtotal)}</Text></View>
         <View style={styles.actionRow}>
           <ActionButton label="◎　查看詳情" onPress={() => openOrder(order, "details")}/>
           {canChangeStatus ? <>
             <ActionButton label="↶　反結帳" tone="danger" onPress={() => { setSelectedOrderId(order.id); askForStatusChange("已反結帳"); }}/>
-            <ActionButton label="↩　整筆退貨" tone="danger" onPress={() => { setSelectedOrderId(order.id); askForStatusChange("已退貨"); }}/>
           </> : null}
           <ActionButton label="▣　單據預覽" onPress={() => openOrder(order, "receipt")}/>
         </View>
@@ -241,6 +265,10 @@ const styles = StyleSheet.create({
   backText: { color: "#CE4B1D", fontSize: 14, fontWeight: "900" },
   detailCard: { backgroundColor: "white", borderWidth: 1, borderColor: "#EAE6E0", borderRadius: 18, padding: 16, gap: 10 },
   sectionTitle: { color: "#29272A", fontSize: 14, fontWeight: "900", marginTop: 8 },
+  itemDetailBlock: { gap: 5 },
+  returnedText: { color: "#AD5252", fontSize: 11, fontWeight: "800" },
+  itemReturnButton: { alignSelf: "flex-start", minHeight: 34, paddingHorizontal: 12, borderRadius: 10, backgroundColor: "#FFF1F1", justifyContent: "center" },
+  itemReturnText: { color: "#AD5252", fontSize: 12, fontWeight: "900" },
   detailLine: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10, borderBottomWidth: 1, borderColor: "#F0ECE7", paddingBottom: 8 },
   lineInfo: { flex: 1, gap: 3 },
   productName: { color: "#393633", fontSize: 14, fontWeight: "700" },
@@ -252,6 +280,7 @@ const styles = StyleSheet.create({
   noteText: { color: "#77716C", fontSize: 12, marginTop: 4 },
   historyRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 3 },
   historyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#268365" },
+  returnHistoryDot: { backgroundColor: "#AD5252" },
   detailActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, borderTopWidth: 1, borderColor: "#EAE6E0", paddingTop: 12, marginTop: 6 },
   subPageHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   previewOnly: { color: "#238060", fontSize: 11, fontWeight: "800" },

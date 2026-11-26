@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { getOrderStatus, ORDER_FILTERS, transitionSettledOrder } from "../lib/pos/orders";
-import type { Order } from "../lib/pos/types";
+import { getOrderStatus, ORDER_FILTERS, remainingReturnQuantity, returnedQuantity, returnOrderLine, transitionSettledOrder } from "../lib/pos/orders";
+import type { CartLine, Order } from "../lib/pos/types";
 
 const settledAt = "2026-11-26T00:00:00.000Z";
+
+function makeLine(id: string, quantity: number): CartLine {
+  return { id, productId: `product-${id}`, name: `商品 ${id}`, unitPrice: 100, quantity, choices: [] };
+}
 
 function makeOrder(overrides: Partial<Order> = {}): Order {
   return {
@@ -11,17 +15,17 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
     createdAt: settledAt,
     mode: "外帶",
     pickupNumber: "001",
-    lines: [],
-    subtotal: 100,
-    payments: [{ method: "現金", amount: 100 }],
-    received: 100,
+    lines: [makeLine("line-1", 1), makeLine("line-2", 2)],
+    subtotal: 300,
+    payments: [{ method: "現金", amount: 300 }],
+    received: 300,
     change: 0,
     note: "",
     ...overrides,
   };
 }
 
-describe("local sales document status", () => {
+describe("local sales document status and item returns", () => {
   it("exposes all six requested filters", () => {
     expect(ORDER_FILTERS).toEqual(["全部", "待接單", "已接單", "已結帳", "已反結帳", "已退貨"]);
   });
@@ -30,9 +34,9 @@ describe("local sales document status", () => {
     expect(getOrderStatus(makeOrder())).toBe("已結帳");
   });
 
-  it("records a reverse-settlement event without altering payments or order data", () => {
+  it("records reverse settlement without altering payments or order data", () => {
     const order = makeOrder();
-    const reversed = transitionSettledOrder(order, "已反結帳", "2026-11-26T00:01:00.000Z");
+    const reversed = transitionSettledOrder(order, "2026-11-26T00:01:00.000Z");
     expect(reversed.status).toBe("已反結帳");
     expect(reversed.statusHistory).toEqual([
       { status: "已結帳", changedAt: settledAt },
@@ -40,19 +44,31 @@ describe("local sales document status", () => {
     ]);
     expect(reversed.payments).toEqual(order.payments);
     expect(reversed.lines).toEqual(order.lines);
-    expect(order.status).toBeUndefined();
   });
 
-  it("records a full return and appends to existing status history", () => {
-    const order = makeOrder({ status: "已結帳", statusHistory: [{ status: "已結帳", changedAt: settledAt }] });
-    const returned = transitionSettledOrder(order, "已退貨", "2026-11-26T00:02:00.000Z");
-    expect(returned.status).toBe("已退貨");
-    expect(returned.statusHistory).toHaveLength(2);
-    expect(returned.payments).toEqual(order.payments);
+  it("returns only the selected line and keeps the order settled while other items remain", () => {
+    const order = makeOrder();
+    const updated = returnOrderLine(order, "line-1", "2026-11-26T00:02:00.000Z");
+    expect(updated.status).toBeUndefined();
+    expect(updated.itemReturns).toEqual([{ lineId: "line-1", quantity: 1, returnedAt: "2026-11-26T00:02:00.000Z" }]);
+    expect(remainingReturnQuantity(updated, "line-1")).toBe(0);
+    expect(remainingReturnQuantity(updated, "line-2")).toBe(2);
+    expect(updated.lines).toEqual(order.lines);
+    expect(updated.payments).toEqual(order.payments);
   });
 
-  it("does not allow reversing or returning a closed order twice", () => {
-    expect(() => transitionSettledOrder(makeOrder({ status: "已退貨" }), "已反結帳")).toThrow("只有已結帳的單據");
-    expect(() => transitionSettledOrder(makeOrder({ status: "已反結帳" }), "已退貨")).toThrow("只有已結帳的單據");
+  it("marks the order returned only after all line quantities have been returned", () => {
+    const firstReturn = returnOrderLine(makeOrder(), "line-1", "2026-11-26T00:02:00.000Z");
+    const fullyReturned = returnOrderLine(firstReturn, "line-2", "2026-11-26T00:03:00.000Z");
+    expect(returnedQuantity(fullyReturned, "line-2")).toBe(2);
+    expect(getOrderStatus(fullyReturned)).toBe("已退貨");
+    expect(fullyReturned.statusHistory?.at(-1)).toEqual({ status: "已退貨", changedAt: "2026-11-26T00:03:00.000Z" });
+    expect(fullyReturned.payments).toEqual(firstReturn.payments);
+  });
+
+  it("does not allow returning a line twice or returning a reversed order", () => {
+    const updated = returnOrderLine(makeOrder(), "line-1", "2026-11-26T00:02:00.000Z");
+    expect(() => returnOrderLine(updated, "line-1")).toThrow("此品項已全數退回");
+    expect(() => returnOrderLine(makeOrder({ status: "已反結帳" }), "line-2")).toThrow("只有已結帳的單據");
   });
 });

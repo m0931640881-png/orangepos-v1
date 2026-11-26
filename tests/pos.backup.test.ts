@@ -44,6 +44,14 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.orders[0].payments[0].amount).toBe(100);
   });
 
+  it("round-trips item-level return records", () => {
+    const backup = createBackup();
+    const returnedAt = new Date().toISOString();
+    backup.state.orders.push({ id: "item-return-1", number: "T002", createdAt: returnedAt, mode: "外帶", status: "已結帳", itemReturns: [{ lineId: "line-1", quantity: 1, returnedAt }], lines: [{ id: "line-1", productId: "product-1", name: "梅花豬鍋", unitPrice: 260, quantity: 1, choices: [] }], subtotal: 260, payments: [{ method: "現金", amount: 260 }], received: 260, change: 0, note: "" });
+    const parsed = parsePosBackup(JSON.stringify(backup));
+    expect(parsed.state.orders[0].itemReturns).toEqual([{ lineId: "line-1", quantity: 1, returnedAt }]);
+  });
+
   it("continues to read v1 and v2 backups without order status fields", () => {
     for (const version of [1, 2]) {
       const backup = createBackup();
