@@ -1,0 +1,209 @@
+import { getOrderStatus } from "./orders";
+import { lineUnitTotal, type HandoverPeriod, type HandoverRecord, type Order } from "./types";
+
+export type RevenuePeriod = HandoverPeriod;
+export type RevenueEventKind = "銷售" | "反結帳" | "品項退貨";
+
+export type RevenueEvent = {
+  occurredAt: string;
+  kind: RevenueEventKind;
+  orderId: string;
+  orderNumber: string;
+  description: string;
+  quantity: number;
+  /** Sales are positive; reversal and return adjustments are negative. */
+  amount: number;
+};
+
+export type HandoverReport = {
+  period: RevenuePeriod;
+  periodLabel: string;
+  startAt: string;
+  endAt: string;
+  salesAmount: number;
+  settledOrderCount: number;
+  productQuantity: number;
+  reversalAmount: number;
+  reversalCount: number;
+  itemReturnAmount: number;
+  netRevenue: number;
+  handoverCount: number;
+  handoverRecords: HandoverRecord[];
+  events: RevenueEvent[];
+};
+
+export function getRevenuePeriodBounds(anchor: Date, period: RevenuePeriod): { start: Date; end: Date } {
+  const start = new Date(anchor);
+  if (period === "day") {
+    start.setHours(0, 0, 0, 0);
+  } else if (period === "month") {
+    start.setDate(1);
+    start.setHours(0, 0, 0, 0);
+  } else {
+    start.setMonth(0, 1);
+    start.setHours(0, 0, 0, 0);
+  }
+  const end = new Date(start);
+  if (period === "day") end.setDate(end.getDate() + 1);
+  else if (period === "month") end.setMonth(end.getMonth() + 1);
+  else end.setFullYear(end.getFullYear() + 1);
+  return { start, end };
+}
+
+export function formatRevenuePeriodLabel(anchor: Date, period: RevenuePeriod): string {
+  const year = anchor.getFullYear();
+  const month = String(anchor.getMonth() + 1).padStart(2, "0");
+  if (period === "year") return `${year} 年`;
+  if (period === "month") return `${year} 年 ${month} 月`;
+  return `${year} 年 ${month} 月 ${String(anchor.getDate()).padStart(2, "0")} 日`;
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function dateMs(value: string): number | null {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isWithin(value: string, startMs: number, endMs: number): boolean {
+  const timestamp = dateMs(value);
+  return timestamp !== null && timestamp >= startMs && timestamp < endMs;
+}
+
+function isSettled(order: Order): boolean {
+  const status = getOrderStatus(order);
+  return status === "已結帳" || status === "已反結帳" || status === "已退貨" ||
+    (order.statusHistory ?? []).some((event) => event.status === "已結帳");
+}
+
+type ReturnRecord = { occurredAt: string; quantity: number; amount: number; description: string };
+
+function orderReturnRecords(order: Order): ReturnRecord[] {
+  const returns = order.itemReturns ?? [];
+  if (returns.length) {
+    return returns.flatMap((event) => {
+      const line = order.lines.find((candidate) => candidate.id === event.lineId);
+      if (!line || !Number.isFinite(event.quantity) || event.quantity <= 0) return [];
+      return [{
+        occurredAt: event.returnedAt,
+        quantity: event.quantity,
+        amount: roundMoney(lineUnitTotal(line) * event.quantity),
+        description: `${line.name} × ${event.quantity}`,
+      }];
+    });
+  }
+  if (getOrderStatus(order) !== "已退貨") return [];
+  const returnedAt = order.statusHistory?.find((event) => event.status === "已退貨")?.changedAt ?? order.createdAt;
+  const quantity = order.lines.reduce((sum, line) => sum + line.quantity, 0);
+  return [{
+    occurredAt: returnedAt,
+    quantity,
+    amount: roundMoney(order.subtotal),
+    description: "全單退貨（舊版單據無品項退貨歷程）",
+  }];
+}
+
+function orderReversalRecords(order: Order): { occurredAt: string }[] {
+  const recorded = (order.statusHistory ?? [])
+    .filter((event) => event.status === "已反結帳")
+    .map((event) => ({ occurredAt: event.changedAt }));
+  if (recorded.length) return recorded;
+  return getOrderStatus(order) === "已反結帳" ? [{ occurredAt: order.createdAt }] : [];
+}
+
+function orderDescription(order: Order): string {
+  return order.lines.map((line) => `${line.name} × ${line.quantity}`).join("、") || "（無商品明細）";
+}
+
+export function buildHandoverReport(
+  orders: Order[],
+  period: RevenuePeriod,
+  anchor: Date,
+  handoverRecords: HandoverRecord[] = [],
+): HandoverReport {
+  const { start, end } = getRevenuePeriodBounds(anchor, period);
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  const events: RevenueEvent[] = [];
+  const periodHandovers = handoverRecords
+    .filter((record) => isWithin(record.recordedAt, startMs, endMs))
+    .sort((left, right) => (dateMs(left.recordedAt) ?? 0) - (dateMs(right.recordedAt) ?? 0));
+
+  for (const order of orders) {
+    if (isSettled(order) && isWithin(order.createdAt, startMs, endMs)) {
+      events.push({
+        occurredAt: order.createdAt,
+        kind: "銷售",
+        orderId: order.id,
+        orderNumber: order.number,
+        description: orderDescription(order),
+        quantity: order.lines.reduce((sum, line) => sum + line.quantity, 0),
+        amount: roundMoney(order.subtotal),
+      });
+    }
+
+    const returnRecords = orderReturnRecords(order);
+    for (const record of returnRecords) {
+      if (isWithin(record.occurredAt, startMs, endMs)) {
+        events.push({
+          occurredAt: record.occurredAt,
+          kind: "品項退貨",
+          orderId: order.id,
+          orderNumber: order.number,
+          description: record.description,
+          quantity: record.quantity,
+          amount: -record.amount,
+        });
+      }
+    }
+
+    for (const reversal of orderReversalRecords(order)) {
+      const reversedAtMs = dateMs(reversal.occurredAt);
+      if (reversedAtMs === null || reversedAtMs < startMs || reversedAtMs >= endMs) continue;
+      const priorReturns = returnRecords
+        .filter((record) => {
+          const returnedAtMs = dateMs(record.occurredAt);
+          return returnedAtMs !== null && returnedAtMs <= reversedAtMs;
+        })
+        .reduce((sum, record) => sum + record.amount, 0);
+      const reversalAmount = roundMoney(Math.max(0, order.subtotal - priorReturns));
+      events.push({
+        occurredAt: reversal.occurredAt,
+        kind: "反結帳",
+        orderId: order.id,
+        orderNumber: order.number,
+        description: orderDescription(order),
+        quantity: 0,
+        amount: -reversalAmount,
+      });
+    }
+  }
+
+  events.sort((left, right) => (dateMs(left.occurredAt) ?? 0) - (dateMs(right.occurredAt) ?? 0));
+  const salesAmount = events.filter((event) => event.kind === "銷售").reduce((sum, event) => sum + event.amount, 0);
+  const settledOrderCount = events.filter((event) => event.kind === "銷售").length;
+  const productQuantity = events.filter((event) => event.kind === "銷售").reduce((sum, event) => sum + event.quantity, 0);
+  const reversalEvents = events.filter((event) => event.kind === "反結帳");
+  const returnEvents = events.filter((event) => event.kind === "品項退貨");
+  const reversalAmount = -reversalEvents.reduce((sum, event) => sum + event.amount, 0);
+  const itemReturnAmount = -returnEvents.reduce((sum, event) => sum + event.amount, 0);
+
+  return {
+    period,
+    periodLabel: formatRevenuePeriodLabel(anchor, period),
+    startAt: start.toISOString(),
+    endAt: end.toISOString(),
+    salesAmount: roundMoney(salesAmount),
+    settledOrderCount,
+    productQuantity,
+    reversalAmount: roundMoney(reversalAmount),
+    reversalCount: reversalEvents.length,
+    itemReturnAmount: roundMoney(itemReturnAmount),
+    netRevenue: roundMoney(salesAmount - reversalAmount - itemReturnAmount),
+    handoverCount: periodHandovers.length,
+    handoverRecords: periodHandovers,
+    events,
+  };
+}

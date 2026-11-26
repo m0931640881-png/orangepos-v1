@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parsePosBackup, serializePosBackup } from "../lib/pos/backup";
 import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
+import { normalizeEmailGroups, type PosState } from "../lib/pos/types";
 
 function createBackup() {
   return JSON.parse(serializePosBackup(structuredClone(seedState), {})) as Record<string, any>;
@@ -13,7 +14,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(3);
+    expect(parsed.version).toBe(5);
   });
 
   it("round-trips embedded product images", () => {
@@ -52,15 +53,27 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.orders[0].itemReturns).toEqual([{ lineId: "line-1", quantity: 1, returnedAt }]);
   });
 
-  it("continues to read v1 and v2 backups without order status fields", () => {
-    for (const version of [1, 2]) {
+  it("round-trips local handover records", () => {
+    const state = structuredClone(seedState);
+    state.handoverRecords = [{ id: "handover-1", recordedAt: new Date().toISOString(), reportPeriod: "day", reportLabel: "2025 年 06 月 10 日" }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.handoverRecords).toEqual(state.handoverRecords);
+  });
+
+  it("continues to read v1-v4 backups without newer settings and handover records", () => {
+    for (const version of [1, 2, 3, 4]) {
       const backup = createBackup();
       backup.version = version;
+      delete backup.state.emailGroups;
+      delete backup.state.handoverRecords;
       backup.state.orders.push({ id: `legacy-${version}`, number: "L001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
       const parsed = parsePosBackup(JSON.stringify(backup));
       expect(parsed.version).toBe(version);
       expect(parsed.state.orders[0].status).toBeUndefined();
       expect(getOrderStatus(parsed.state.orders[0])).toBe("已結帳");
+      const normalized = normalizeEmailGroups(parsed.state as PosState);
+      expect(normalized.emailGroups).toEqual(["", ""]);
+      expect(normalized.handoverRecords).toEqual([]);
     }
   });
 
@@ -77,6 +90,12 @@ describe("POS local JSON backup", () => {
   it("rejects invalid POS fields", () => {
     const backup = createBackup();
     backup.state.products[0].price = -10;
+    expect(() => parsePosBackup(JSON.stringify(backup))).toThrow("備份欄位或圖片資料不完整");
+  });
+
+  it("rejects orders with invalid creation timestamps", () => {
+    const backup = createBackup();
+    backup.state.orders.push({ id: "invalid-date", number: "X001", createdAt: "not-a-date", mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
     expect(() => parsePosBackup(JSON.stringify(backup))).toThrow("備份欄位或圖片資料不完整");
   });
 

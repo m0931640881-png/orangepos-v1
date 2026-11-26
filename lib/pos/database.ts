@@ -1,5 +1,5 @@
 import * as SQLite from "expo-sqlite";
-import type { PosState } from "./types";
+import { normalizeEmailGroups, type PosState } from "./types";
 import { seedState } from "./seed";
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -19,7 +19,7 @@ export async function initLocalDatabase(): Promise<PosState> {
   if (stored?.value) {
     const state = JSON.parse(stored.value) as PosState;
     const orders = await db.getAllAsync<{ value: string }>("SELECT value FROM pos_orders ORDER BY created_at DESC");
-    return { ...state, orders: orders.map((row) => JSON.parse(row.value)) };
+    return normalizeEmailGroups({ ...state, orders: orders.map((row) => JSON.parse(row.value)) });
   }
   await saveLocalState(seedState);
   return seedState;

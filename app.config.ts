@@ -112,6 +112,7 @@ const config: ExpoConfig & { logoUrl: string } = {
     "expo-sqlite",
     "./plugins/withLocalOnlyIosBackup.js",
     "expo-sharing",
+    "expo-mail-composer",
     [
       "expo-audio",
       {

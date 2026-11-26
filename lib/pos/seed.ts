@@ -46,4 +46,6 @@ export const seedState: PosState = {
   ],
   tables: ["A1", "A2", "A3", "B1", "B2"],
   orders: [],
+  emailGroups: ["", ""],
+  handoverRecords: [],
 };
