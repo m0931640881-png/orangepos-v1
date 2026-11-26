@@ -17,7 +17,7 @@ type Props = {
   attendanceRecords: AttendanceRecord[];
   currentEmployeeId: string;
   emailGroups: EmailRecipientGroups;
-  onAddEmployee: (name: string, employeeNumber: string) => Promise<void>;
+  onAddEmployee: (name: string) => Promise<{ id: string; employeeNumber: string }>;
   onDeleteEmployee: (employeeId: string) => Promise<void>;
   onRestoreEmployee: (employeeId: string) => Promise<void>;
   onClockIn: (employeeId: string) => Promise<void>;
@@ -33,8 +33,7 @@ function monthStart() { const now = new Date(); return new Date(now.getFullYear(
 
 export function EmployeeAttendancePanel({ employees, attendanceRecords, currentEmployeeId, emailGroups, onAddEmployee, onDeleteEmployee, onRestoreEmployee, onClockIn, onClockOut }: Props) {
   const [name, setName] = useState("");
-  const [employeeNumber, setEmployeeNumber] = useState("");
-  const [clockEmployeeNumber, setClockEmployeeNumber] = useState("");
+
   const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
   const [notice, setNotice] = useState("");
   const [reportNotice, setReportNotice] = useState("");
@@ -45,7 +44,7 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   const [reportEndDate, setReportEndDate] = useState(todayOnly);
   const attendanceEmployeeId = selectedEmployeeId || currentEmployeeId;
   const employee = employees.find((item) => item.id === attendanceEmployeeId);
-  const identityError = validateAttendanceIdentity(employees, selectedEmployeeId, clockEmployeeNumber);
+  const identityError = validateAttendanceIdentity(employees, selectedEmployeeId);
   const openRecord = findOpenAttendanceRecord(attendanceRecords, attendanceEmployeeId);
   const today = todayOnly();
   const totals = useMemo(() => getAttendanceTotals(attendanceEmployeeId, attendanceRecords, new Date()), [attendanceEmployeeId, attendanceRecords]);
@@ -54,9 +53,9 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
 
   const addEmployee = async () => {
     setNotice("");
-    if (!name.trim() || !employeeNumber.trim()) { setNotice("請填寫員工姓名與工號。"); return; }
+    if (!name.trim()) { setNotice("請填寫員工姓名。"); return; }
     setBusy(true);
-    try { await onAddEmployee(name.trim(), employeeNumber.trim()); setName(""); setEmployeeNumber(""); setNotice("員工資料已保存於本機。"); }
+    try { const created = await onAddEmployee(name.trim()); setName(""); setNotice(`員工資料已保存於本機，系統卡號：${created.employeeNumber}。`); }
     catch (error) { setNotice(error instanceof Error ? error.message : "新增員工失敗。"); }
     finally { setBusy(false); }
   };
@@ -89,7 +88,7 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   const clockIn = async () => {
     if (identityError) { setNotice(identityError); return; }
     setBusy(true); setNotice("");
-    try { await onClockIn(attendanceEmployeeId); setClockEmployeeNumber(""); setNotice("上班打卡完成，時間已保存於本機。"); }
+    try { await onClockIn(attendanceEmployeeId); setNotice("上班打卡完成，時間已保存於本機。"); }
     catch (error) { setNotice(error instanceof Error ? error.message : "上班打卡失敗。"); }
     finally { setBusy(false); }
   };
@@ -97,7 +96,7 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   const clockOut = async () => {
     if (identityError) { setNotice(identityError); return; }
     setBusy(true); setNotice("");
-    try { await onClockOut(attendanceEmployeeId); setClockEmployeeNumber(""); setNotice("下班打卡完成，時間已保存於本機；不會自動發送 Email。"); }
+    try { await onClockOut(attendanceEmployeeId); setNotice("下班打卡完成，時間已保存於本機；不會自動發送 Email。"); }
     catch (error) { setNotice(error instanceof Error ? error.message : "下班打卡失敗。"); }
     finally { setBusy(false); }
   };
@@ -140,18 +139,17 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   if (!employee) return <Text style={styles.notice}>目前登入員工不存在，請重新輸入工號登入。</Text>;
   return <View style={styles.container}>
     <View style={styles.sessionCard}>
-      <View style={{ flex: 1 }}><Text style={styles.sectionLabel}>所選打卡員工</Text><Text style={styles.employeeName}>{employee.name}</Text><Text style={styles.employeeNo}>工號　{employee.employeeNumber}</Text></View>
+      <View style={{ flex: 1 }}><Text style={styles.sectionLabel}>所選打卡員工</Text><Text style={styles.employeeName}>{employee.name}</Text><Text style={styles.employeeNo}>卡號　{employee.employeeNumber}</Text></View>
       <View style={[styles.statusPill, openRecord ? styles.statusOn : styles.statusOff]}><Text style={[styles.statusText, openRecord ? { color: C.green } : { color: C.muted }]}>{openRecord ? "上班中" : "未打卡"}</Text></View>
     </View>
     <View style={styles.identityBox}>
       <Text style={styles.identityTitle}>打卡身分確認</Text>
-      <Text style={styles.sectionCaption}>每位員工選擇自己的姓名並輸入工號；驗證成功後可各自打卡，不影響其他員工。</Text>
+      <Text style={styles.sectionCaption}>打卡時選擇員工姓名即可，無須輸入卡號。</Text>
       <View style={styles.nameChoices}>{employees.filter((item) => item.active !== false).map((item) => {
         const selected = selectedEmployeeId === item.id;
-        return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setSelectedEmployeeId(item.id); setClockEmployeeNumber(""); setNotice(""); }} style={[styles.nameChoice, selected && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, selected && styles.nameChoiceTextActive]}>{item.name}</Text></Pressable>;
+        return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setSelectedEmployeeId(item.id); setNotice(""); }} style={[styles.nameChoice, selected && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, selected && styles.nameChoiceTextActive]}>{item.name}</Text></Pressable>;
       })}</View>
-      <TextInput value={clockEmployeeNumber} onChangeText={(value) => { setClockEmployeeNumber(value); setNotice(""); }} placeholder="輸入自己的工號" autoCapitalize="characters" autoCorrect={false} accessibilityLabel="打卡驗證工號" style={styles.identityInput}/>
-      <Text style={[styles.identityHint, identityError && styles.identityError]}>{identityError ?? "姓名與工號符合所選員工。"}</Text>
+      <Text style={[styles.identityHint, identityError && styles.identityError]}>{identityError ?? "已選擇員工姓名。"}</Text>
     </View>
     {openRecord && <Text style={styles.openShift}>上班時間：{formatLocalDateTime(openRecord.clockIn)}</Text>}
     <View style={styles.actions}>
@@ -176,8 +174,8 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
     </View>
 
     <View style={styles.history}><Text style={styles.historyTitle}>{employee.name} 最近打卡紀錄</Text>{recentRecords.length === 0 ? <Text style={styles.sectionCaption}>尚無打卡紀錄。</Text> : recentRecords.map((record) => <View key={record.id} style={styles.historyRow}><View style={{ flex: 1 }}><Text style={styles.historyDate}>{dateLabel(record.clockIn)}</Text><Text style={styles.sectionCaption}>上班 {formatLocalDateTime(record.clockIn)}</Text></View><View style={{ alignItems: "flex-end" }}><Text style={styles.historyDate}>{record.clockOut ? "已下班" : "上班中"}</Text><Text style={styles.sectionCaption}>{record.clockOut ? formatLocalDateTime(record.clockOut) : "等待下班打卡"}</Text></View></View>)}</View>
-    <View style={styles.addSection}><Text style={styles.historyTitle}>新增員工</Text><View style={styles.inputRow}><TextInput value={name} onChangeText={setName} placeholder="姓名" style={[styles.input, { flex: 1 }]} returnKeyType="next"/><TextInput value={employeeNumber} onChangeText={setEmployeeNumber} placeholder="工號" style={[styles.input, { flex: 1 }]} autoCapitalize="characters" autoCorrect={false}/></View><Pressable disabled={busy} onPress={() => void addEmployee()} style={[styles.addButton, busy && styles.disabled]}><Text style={styles.addButtonText}>＋ 新增員工</Text></Pressable><Text style={styles.sectionCaption}>工號需唯一；員工及打卡資料皆保存在本機 POS 資料庫並納入 JSON 備份。</Text></View>
-    <View style={styles.employeeList}><Text style={styles.historyTitle}>員工名冊 · {employees.filter((item) => item.active !== false).length} 人</Text>{employees.map((item) => <View key={item.id} style={styles.employeeRow}><View style={{ flex: 1 }}><Text style={styles.employeeRowName}>{item.name}{item.active === false ? "（已刪除）" : ""}</Text><Text style={styles.sectionCaption}>工號 {item.employeeNumber} · 歷史打卡紀錄保留</Text></View>{item.active === false ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => void restoreEmployee(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>還原</Text></Pressable> : <Pressable accessibilityRole="button" disabled={busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))} onPress={() => void deleteEmployee(item)} style={[styles.deleteButton, (busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))) && styles.disabled]}><Text style={styles.deleteButtonText}>{findOpenAttendanceRecord(attendanceRecords, item.id) ? "先下班" : "刪除"}</Text></Pressable>}</View>)}</View>
+    <View style={styles.addSection}><Text style={styles.historyTitle}>新增員工</Text><View style={styles.inputRow}><TextInput value={name} onChangeText={setName} placeholder="員工姓名" style={[styles.input, { flex: 1 }]} returnKeyType="done"/></View><Pressable disabled={busy} onPress={() => void addEmployee()} style={[styles.addButton, busy && styles.disabled]}><Text style={styles.addButtonText}>＋ 新增員工並自動產生卡號</Text></Pressable><Text style={styles.sectionCaption}>卡號由系統自動產生；刪除員工後，卡號可供新員工重複使用。員工及工時資料保存在本機並納入 JSON 備份。</Text></View>
+    <View style={styles.employeeList}><Text style={styles.historyTitle}>員工名冊 · {employees.filter((item) => item.active !== false).length} 人</Text>{employees.map((item) => <View key={item.id} style={styles.employeeRow}><View style={{ flex: 1 }}><Text style={styles.employeeRowName}>{item.name}{item.active === false ? "（已刪除）" : ""}</Text><Text style={styles.sectionCaption}>卡號 {item.employeeNumber} · 歷史打卡紀錄保留</Text></View>{item.active === false ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => void restoreEmployee(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>還原</Text></Pressable> : <Pressable accessibilityRole="button" disabled={busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))} onPress={() => void deleteEmployee(item)} style={[styles.deleteButton, (busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))) && styles.disabled]}><Text style={styles.deleteButtonText}>{findOpenAttendanceRecord(attendanceRecords, item.id) ? "先下班" : "刪除"}</Text></Pressable>}</View>)}</View>
   </View>;
 }
 

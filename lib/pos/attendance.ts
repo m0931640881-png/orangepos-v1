@@ -5,16 +5,22 @@ export type AttendanceTotals = { dailyMinutes: number; monthlyMinutes: number };
 export function validateAttendanceIdentity(
   employees: Employee[],
   selectedEmployeeId: string,
-  employeeNumber: string,
 ): string | null {
   if (!selectedEmployeeId) return "請先選擇員工姓名。";
   const employee = employees.find((item) => item.id === selectedEmployeeId);
   if (!employee) return "找不到所選員工，請重新選擇。";
   if (employee.active === false) return "此員工已刪除，無法進行打卡。";
-  const enteredNumber = employeeNumber.trim().toLocaleLowerCase();
-  if (!enteredNumber) return "請輸入自己的工號。";
-  if (employee.employeeNumber.trim().toLocaleLowerCase() !== enteredNumber) return "工號不正確，尚未完成打卡。";
   return null;
+}
+
+export function generateEmployeeCardNumber(employees: Employee[]): string {
+  const activeNumbers = new Set(employees
+    .filter((employee) => employee.active !== false)
+    .map((employee) => employee.employeeNumber.trim().toLocaleLowerCase()));
+  for (let number = 1; ; number += 1) {
+    const candidate = String(number).padStart(4, "0");
+    if (!activeNumbers.has(candidate.toLocaleLowerCase())) return candidate;
+  }
 }
 
 export function findOpenAttendanceRecord(records: AttendanceRecord[], employeeId?: string): AttendanceRecord | undefined {

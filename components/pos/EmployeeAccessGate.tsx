@@ -10,7 +10,7 @@ type Props = {
   attendanceRecords: AttendanceRecord[];
   notice?: string;
   onLogin: (employeeId: string) => void;
-  onCreateFirstEmployee: (name: string, employeeNumber: string) => Promise<string>;
+  onCreateFirstEmployee: (name: string) => Promise<{ id: string; employeeNumber: string }>;
 };
 
 export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", onLogin, onCreateFirstEmployee }: Props) {
@@ -39,11 +39,12 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
 
   const createFirst = async () => {
     setError("");
-    if (!name.trim() || !employeeNumber.trim()) { setError("姓名和工號皆為必填。"); return; }
+    if (!name.trim()) { setError("請輸入員工姓名。"); return; }
     setBusy(true);
     try {
-      const id = await onCreateFirstEmployee(name.trim(), employeeNumber.trim());
-      onLogin(id);
+      const created = await onCreateFirstEmployee(name.trim());
+      setEmployeeNumber(created.employeeNumber);
+      onLogin(created.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "建立員工失敗。");
     } finally { setBusy(false); }
@@ -52,14 +53,14 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
   return <View style={styles.root}><StatusBar hidden /><View style={styles.card}>
     <View style={styles.brandMark}><Text style={styles.brandMarkText}>橘</Text></View>
     <Text style={styles.title}>{initialSetup ? "建立第一位員工" : "員工工號登入"}</Text>
-    <Text style={styles.subtitle}>{initialSetup ? "先建立本機員工資料，再以工號進入收銀工作台。" : "請輸入工號以進入收銀工作台。每次重新開啟 App 都需重新登入。"}</Text>
+    <Text style={styles.subtitle}>{initialSetup ? "輸入姓名建立本機員工，系統會自動產生卡號。" : "請輸入員工卡號以進入收銀工作台。每次重新開啟 App 都需重新登入。"}</Text>
     {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-    {initialSetup && <><Text style={styles.label}>姓名</Text><TextInput value={name} onChangeText={setName} placeholder="請輸入姓名" style={styles.input} returnKeyType="next"/><Text style={styles.label}>工號</Text></>}
-    {!initialSetup && <Text style={styles.label}>工號</Text>}
-    <TextInput value={employeeNumber} onChangeText={setEmployeeNumber} placeholder="輸入員工工號" style={styles.input} autoCapitalize="characters" autoCorrect={false} onSubmitEditing={initialSetup ? undefined : login} returnKeyType="go"/>
+    {initialSetup
+      ? <><Text style={styles.label}>員工姓名</Text><TextInput value={name} onChangeText={setName} placeholder="請輸入姓名" style={styles.input} returnKeyType="done"/></>
+      : <><Text style={styles.label}>員工卡號</Text><TextInput value={employeeNumber} onChangeText={setEmployeeNumber} placeholder="輸入員工卡號" style={styles.input} autoCapitalize="characters" autoCorrect={false} onSubmitEditing={login} returnKeyType="go"/></>}
     {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
     <Pressable accessibilityRole="button" onPress={() => void (initialSetup ? createFirst() : login())} disabled={busy} style={[styles.button, busy && { opacity: 0.65 }]}><Text style={styles.buttonText}>{busy ? "保存中…" : initialSetup ? "建立並登入" : "登入"}</Text></Pressable>
-    <Text style={styles.localOnly}>員工名冊及打卡資料只保存在此裝置。工號登入不含密碼，請勿視為強身分驗證。</Text>
+    <Text style={styles.localOnly}>員工名冊及打卡資料只保存在此裝置。卡號登入不含密碼，請勿視為強身分驗證。</Text>
   </View></View>;
 }
 

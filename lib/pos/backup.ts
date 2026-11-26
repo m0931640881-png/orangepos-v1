@@ -167,9 +167,11 @@ const backupSchema = z.object({
   const employeeNumbers = new Set<string>();
   const qrRequestIds = new Set<string>();
   for (const employee of backup.state.employees ?? []) {
-    const normalizedNumber = employee.employeeNumber.trim().toLocaleLowerCase();
-    if (employeeNumbers.has(normalizedNumber)) context.addIssue({ code: "custom", message: "員工工號必須唯一", path: ["state", "employees"] });
-    employeeNumbers.add(normalizedNumber);
+    if (employee.active !== false) {
+      const normalizedNumber = employee.employeeNumber.trim().toLocaleLowerCase();
+      if (employeeNumbers.has(normalizedNumber)) context.addIssue({ code: "custom", message: "有效員工卡號必須唯一", path: ["state", "employees"] });
+      employeeNumbers.add(normalizedNumber);
+    }
     employeeIds.add(employee.id);
   }
   for (const product of backup.state.products) {

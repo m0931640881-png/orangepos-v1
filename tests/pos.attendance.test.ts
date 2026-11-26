@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findOpenAttendanceRecord, formatWorkDuration, getAttendanceTotals, validateAttendanceIdentity } from "../lib/pos/attendance";
+import { findOpenAttendanceRecord, formatWorkDuration, generateEmployeeCardNumber, getAttendanceTotals, validateAttendanceIdentity } from "../lib/pos/attendance";
 import { getAttendanceReportRows, selectAttendanceEmailGroups } from "../lib/pos/attendance-report";
 import type { AttendanceRecord, Employee } from "../lib/pos/types";
 
@@ -12,13 +12,17 @@ const employees: Employee[] = [
 ];
 
 describe("local employee attendance totals", () => {
-  it("requires the employee to select their own name and enter the matching employee number", () => {
-    expect(validateAttendanceIdentity(employees, "", "A001")).toBe("請先選擇員工姓名。");
-    expect(validateAttendanceIdentity(employees, "e1", "")).toBe("請輸入自己的工號。");
-    expect(validateAttendanceIdentity(employees, "e1", "B002")).toBe("工號不正確，尚未完成打卡。");
-    expect(validateAttendanceIdentity(employees, "e1", " a001 ")).toBeNull();
-    expect(validateAttendanceIdentity(employees, "e2", "b002")).toBeNull();
-    expect(validateAttendanceIdentity([{ ...employees[0], active: false }], "e1", "A001")).toBe("此員工已刪除，無法進行打卡。");
+  it("requires only selecting an active employee name to punch", () => {
+    expect(validateAttendanceIdentity(employees, "")).toBe("請先選擇員工姓名。");
+    expect(validateAttendanceIdentity(employees, "e1")).toBeNull();
+    expect(validateAttendanceIdentity(employees, "e2")).toBeNull();
+    expect(validateAttendanceIdentity([{ ...employees[0], active: false }], "e1")).toBe("此員工已刪除，無法進行打卡。");
+  });
+
+  it("automatically assigns an unused card number and reuses archived card numbers", () => {
+    expect(generateEmployeeCardNumber([])).toBe("0001");
+    expect(generateEmployeeCardNumber([{ ...employees[0], employeeNumber: "0001" }])).toBe("0002");
+    expect(generateEmployeeCardNumber([{ ...employees[0], employeeNumber: "0001", active: false }])).toBe("0001");
   });
 
   it("sums daily and monthly completed work periods", () => {

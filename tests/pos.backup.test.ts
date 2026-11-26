@@ -26,7 +26,10 @@ describe("POS local JSON backup", () => {
 
   it("round-trips deleted employee state while retaining historical attendance records", () => {
     const backup = createBackup();
-    backup.state.employees = [{ id: "archived-employee", employeeNumber: "OLD-1", name: "離職員工", active: false }];
+    backup.state.employees = [
+      { id: "archived-employee", employeeNumber: "0001", name: "離職員工", active: false },
+      { id: "active-employee", employeeNumber: "0001", name: "新員工", active: true },
+    ];
     backup.state.attendanceRecords = [{ id: "old-shift", employeeId: "archived-employee", clockIn: new Date("2026-01-02T01:00:00.000Z").toISOString(), clockOut: new Date("2026-01-02T09:00:00.000Z").toISOString() }];
     const parsed = parsePosBackup(JSON.stringify(backup));
     expect(parsed.state.employees?.[0].active).toBe(false);
