@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import * as XLSX from "xlsx";
+import {
+  addCalendarMonthsClamped,
+  filterSalesDocumentsByDateRange,
+  getDefaultSalesDocumentDateRange,
+  getMaximumSalesDocumentEndDate,
+} from "../lib/pos/sales-documents-query";
+import {
+  buildSalesDocumentWorkbook,
+  getSalesDocumentEmailBody,
+  getSalesDocumentEmailSubject,
+  getSalesDocumentFileName,
+} from "../lib/pos/sales-documents-workbook";
+import type { Order } from "../lib/pos/types";
+
+const localIso = (year: number, month: number, day: number, hour = 12) =>
+  new Date(year, month - 1, day, hour, 0, 0, 0).toISOString();
+
+function makeOrder(overrides: Partial<Order> & Pick<Order, "id" | "number" | "createdAt" | "subtotal">): Order {
+  const { id, number, createdAt, subtotal, ...optionalFields } = overrides;
+  return {
+    id,
+    number,
+    createdAt,
+    mode: "外帶",
+    pickupNumber: "T001",
+    lines: [{
+      id: "item-tea",
+      productId: "tea",
+      name: "冬瓜茶",
+      unitPrice: 50,
+      quantity: 2,
+      choices: [{ groupId: "sugar", groupName: "甜度", optionId: "half", optionName: "半糖", unitPrice: 0, quantity: 1 }],
+    }],
+    subtotal,
+    payments: [{ method: "現金", amount: subtotal }],
+    received: subtotal,
+    change: 0,
+    note: "外帶",
+    ...optionalFields,
+  };
+}
+
+describe("銷售單據日期範圍查詢", () => {
+  it("預設當月與前兩個月，依裝置本地日期切分起迄日", () => {
+    const range = getDefaultSalesDocumentDateRange(new Date(2025, 5, 18, 20, 15));
+    expect(range.startDate).toEqual(new Date(2025, 3, 1));
+    expect(range.endDate).toEqual(new Date(2025, 5, 18));
+  });
+
+  it("以日曆月份夾取月底，將查詢上限限制在最多三個月", () => {
+    expect(addCalendarMonthsClamped(new Date(2025, 0, 31), 1)).toEqual(new Date(2025, 1, 28));
+    expect(getMaximumSalesDocumentEndDate(new Date(2025, 0, 31))).toEqual(new Date(2025, 3, 29));
+  });
+
+  it("起迄日皆納入查詢，排除下一日及無效建立時間", () => {
+    const first = makeOrder({ id: "first", number: "A001", createdAt: localIso(2025, 6, 10, 0), subtotal: 100 });
+    const last = makeOrder({ id: "last", number: "A002", createdAt: localIso(2025, 6, 11, 23), subtotal: 200 });
+    const nextDay = makeOrder({ id: "next", number: "A003", createdAt: localIso(2025, 6, 12, 0), subtotal: 300 });
+    const invalid = makeOrder({ id: "invalid", number: "A004", createdAt: "not-a-date", subtotal: 400 });
+
+    const result = filterSalesDocumentsByDateRange([first, last, nextDay, invalid], new Date(2025, 5, 10), new Date(2025, 5, 11));
+    expect(result.map((order) => order.id)).toEqual(["first", "last"]);
+    expect(filterSalesDocumentsByDateRange([first], new Date(2025, 5, 12), new Date(2025, 5, 10))).toEqual([]);
+  });
+});
+
+describe("銷售單據 Excel 郵件匯出", () => {
+  it("建立含查詢條件、狀態、銷售單據及商品明細的可讀取 XLSX", () => {
+    const order = makeOrder({
+      id: "sale-1",
+      number: "T023",
+      createdAt: localIso(2025, 6, 10, 14),
+      subtotal: 100,
+      status: "已結帳",
+      itemReturns: [{ lineId: "item-tea", quantity: 1, returnedAt: localIso(2025, 6, 11, 9) }],
+    });
+    const start = new Date(2025, 5, 1);
+    const end = new Date(2025, 5, 30);
+    const bytes = buildSalesDocumentWorkbook([order], start, end, "已結帳");
+    const workbook = XLSX.read(bytes, { type: "array" });
+
+    expect(workbook.SheetNames).toEqual(["查詢摘要", "銷售單據", "商品明細"]);
+    const summary = XLSX.utils.sheet_to_json(workbook.Sheets["查詢摘要"], { header: 1 }) as unknown[][];
+    expect(summary).toContainEqual(["查詢起日", "2025-06-01"]);
+    expect(summary).toContainEqual(["查詢迄日（含）", "2025-06-30"]);
+    expect(summary).toContainEqual(["單據狀態篩選", "已結帳"]);
+    expect(summary).toContainEqual(["單據筆數", 1]);
+
+    const sales = XLSX.utils.sheet_to_json(workbook.Sheets["銷售單據"], { header: 1 }) as unknown[][];
+    expect(sales[1]?.[1]).toBe("T023");
+    expect(sales[1]?.[7]).toContain("冬瓜茶 × 2");
+    const details = XLSX.utils.sheet_to_json(workbook.Sheets["商品明細"], { header: 1 }) as unknown[][];
+    expect(details[1]?.[3]).toBe("冬瓜茶");
+    expect(details[1]?.[8]).toBe(1);
+    expect(getSalesDocumentFileName(start, end)).toBe("orangepos-sales-2025-06-01-2025-06-30.xlsx");
+    expect(getSalesDocumentEmailSubject(start, end)).toContain("2025-06-01 至 2025-06-30");
+    expect(getSalesDocumentEmailBody([order], start, end, "已結帳")).toContain("單據狀態篩選：已結帳");
+  });
+});

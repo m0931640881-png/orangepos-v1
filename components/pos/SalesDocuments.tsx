@@ -1,13 +1,18 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { DateRangePicker } from "@/components/pos/DateRangePicker";
 import { getOrderStatus, ORDER_FILTERS, remainingReturnQuantity, returnedQuantity } from "@/lib/pos/orders";
+import { emailSalesDocuments } from "@/lib/pos/sales-documents-email";
+import { filterSalesDocumentsByDateRange, getDefaultSalesDocumentDateRange, getMaximumSalesDocumentEndDate, localDateStart } from "@/lib/pos/sales-documents-query";
+import { buildSalesDocumentWorkbook, getSalesDocumentEmailBody, getSalesDocumentEmailSubject, getSalesDocumentFileName } from "@/lib/pos/sales-documents-workbook";
 import { lineTotal, money } from "@/lib/pos/types";
-import type { Order, OrderStatus } from "@/lib/pos/types";
+import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
 
 type Filter = (typeof ORDER_FILTERS)[number];
 type ReversalStatus = "已反結帳";
 type SalesDocumentsProps = {
   orders: Order[];
+  emailGroups: EmailRecipientGroups;
   onStatusChange: (orderId: string) => Promise<void>;
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
 };
@@ -44,8 +49,15 @@ function ActionButton({ label, onPress, tone = "normal" }: { label: string; onPr
   return <Pressable onPress={onPress} style={[styles.actionButton, tone === "danger" && styles.actionDanger]}><Text style={[styles.actionText, tone === "danger" && styles.actionDangerText]}>{label}</Text></Pressable>;
 }
 
-export function SalesDocuments({ orders, onStatusChange, onItemReturn }: SalesDocumentsProps) {
+const EMAIL_SPLITTER = /[,;，；\n\r]+/;
+const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
+
+export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemReturn }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
+  const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
+  const [emailGroup, setEmailGroup] = useState<0 | 1>(0);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportNotice, setExportNotice] = useState("");
   const [view, setView] = useState<"list" | "details" | "receipt" | "confirm">("list");
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [pendingStatus, setPendingStatus] = useState<ReversalStatus | null>(null);
@@ -53,10 +65,61 @@ export function SalesDocuments({ orders, onStatusChange, onItemReturn }: SalesDo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? null;
-  const filteredOrders = useMemo(
-    () => filter === "全部" ? orders : orders.filter((order) => getOrderStatus(order) === filter),
-    [filter, orders],
+  const today = localDateStart(new Date());
+  const maximumEndDate = getMaximumSalesDocumentEndDate(dateRange.startDate);
+  const maxEndDate = maximumEndDate < today ? maximumEndDate : today;
+  const dateFilteredOrders = useMemo(
+    () => filterSalesDocumentsByDateRange(orders, dateRange.startDate, dateRange.endDate),
+    [orders, dateRange.startDate, dateRange.endDate],
   );
+  const filteredOrders = useMemo(
+    () => filter === "全部" ? dateFilteredOrders : dateFilteredOrders.filter((order) => getOrderStatus(order) === filter),
+    [dateFilteredOrders, filter],
+  );
+
+  const changeStartDate = (value: Date) => {
+    const startDate = localDateStart(value);
+    const maximum = getMaximumSalesDocumentEndDate(startDate);
+    const endLimit = maximum < today ? maximum : today;
+    setDateRange((current) => ({
+      startDate,
+      endDate: current.endDate < startDate ? startDate : current.endDate > endLimit ? endLimit : current.endDate,
+    }));
+    setExportNotice("");
+  };
+
+  const changeEndDate = (value: Date) => {
+    setDateRange((current) => ({ ...current, endDate: localDateStart(value) }));
+    setExportNotice("");
+  };
+
+  const createWorkbookAndEmail = async () => {
+    if (exportBusy) return;
+    const recipients = [...new Set(emailGroups[emailGroup].split(EMAIL_SPLITTER).map((entry) => entry.trim()).filter(Boolean))];
+    const invalid = recipients.filter((recipient) => !EMAIL_PATTERN.test(recipient));
+    const recipientNotice = invalid.length
+      ? `收件組 ${emailGroup + 1} Email 格式不正確：${invalid.join("、")}`
+      : recipients.length ? "" : `請先到「交接班營收」設定收件組 ${emailGroup + 1} 的 Email 地址`;
+    const validRecipients = recipientNotice ? [] : recipients;
+
+    setExportBusy(true);
+    setExportNotice("");
+    try {
+      const fileName = getSalesDocumentFileName(dateRange.startDate, dateRange.endDate);
+      const result = await emailSalesDocuments({
+        fileName,
+        bytes: buildSalesDocumentWorkbook(filteredOrders, dateRange.startDate, dateRange.endDate, filter),
+        recipients: validRecipients,
+        subject: getSalesDocumentEmailSubject(dateRange.startDate, dateRange.endDate),
+        body: getSalesDocumentEmailBody(filteredOrders, dateRange.startDate, dateRange.endDate, filter),
+      });
+      setExportNotice(`${result}${recipientNotice ? ` ${recipientNotice}，未開啟郵件流程。` : ""} 本次依日期與單據狀態篩選 ${filteredOrders.length} 筆。`);
+    } catch (cause) {
+      setExportNotice(`Excel 產生、保存或郵件流程未完成：${cause instanceof Error ? cause.message : "未知錯誤"}`);
+    } finally {
+      setExportBusy(false);
+    }
+  };
 
   const openOrder = (order: Order, nextView: "details" | "receipt") => {
     setSelectedOrderId(order.id);
@@ -199,6 +262,26 @@ export function SalesDocuments({ orders, onStatusChange, onItemReturn }: SalesDo
   }
 
   return <View style={styles.listPage}>
+    <View style={styles.queryPanel}>
+      <View style={styles.queryHeading}><Text style={styles.queryTitle}>日期區間查詢</Text><Text style={styles.queryLimit}>最多三個月</Text></View>
+      <DateRangePicker
+        startDate={dateRange.startDate}
+        endDate={dateRange.endDate}
+        maxStartDate={today}
+        minEndDate={dateRange.startDate}
+        maxEndDate={maxEndDate}
+        onStartDateChange={changeStartDate}
+        onEndDateChange={changeEndDate}
+      />
+      <Text style={styles.querySummary}>日期範圍 {dateFilteredOrders.length} 筆 · 目前狀態篩選 {filteredOrders.length} 筆</Text>
+    </View>
+    <View style={styles.exportPanel}>
+      <Text style={styles.exportTitle}>匯出目前篩選結果</Text>
+      <View style={styles.recipientChoices}>{([0, 1] as const).map((index) => <Pressable key={index} accessibilityRole="button" accessibilityState={{ selected: emailGroup === index }} onPress={() => { setEmailGroup(index); setExportNotice(""); }} style={[styles.recipientChip, emailGroup === index && styles.recipientChipActive]}><Text style={[styles.recipientChipText, emailGroup === index && styles.recipientChipTextActive]}>收件組 {index + 1}</Text></Pressable>)}</View>
+      <Pressable accessibilityRole="button" disabled={exportBusy} onPress={() => void createWorkbookAndEmail()} style={[styles.exportButton, exportBusy && styles.disabled]}><Text style={styles.exportButtonText}>{exportBusy ? "正在產生並保存 Excel…" : "產生 Excel、保存本機並寄送 Email"}</Text></Pressable>
+      {!!exportNotice && <Text accessibilityLiveRegion="polite" style={styles.exportNotice}>{exportNotice}</Text>}
+      <Text style={styles.exportHint}>原生檔案保存於 App 文件區；Web 會下載到裝置。郵件由郵件 App／系統分享開啟；系統分享需手動填入收件人，Web 郵件草稿需手動附加檔案，請核對後自行寄出。</Text>
+    </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroller} contentContainerStyle={styles.filterRow}>
       {ORDER_FILTERS.map((item) => <Pressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, filter === item && styles.filterChipActive]}><Text style={[styles.filterText, filter === item && styles.filterTextActive]}>{item}</Text></Pressable>)}
     </ScrollView>
@@ -228,6 +311,22 @@ export function SalesDocuments({ orders, onStatusChange, onItemReturn }: SalesDo
 
 const styles = StyleSheet.create({
   listPage: { paddingVertical: 12, gap: 10 },
+  queryPanel: { padding: 12, gap: 8, borderRadius: 14, borderWidth: 1, borderColor: "#EAE6E0", backgroundColor: "#FFFEFC" },
+  queryHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  queryTitle: { color: "#29272A", fontSize: 15, fontWeight: "900" },
+  queryLimit: { overflow: "hidden", color: "#CE4B1D", backgroundColor: "#FFF0E9", borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: "900" },
+  querySummary: { color: "#77716C", fontSize: 11, fontWeight: "700" },
+  exportPanel: { padding: 12, gap: 8, borderRadius: 14, borderWidth: 1, borderColor: "#F2C1A7", backgroundColor: "#FFF8F3" },
+  exportTitle: { color: "#29272A", fontSize: 13, fontWeight: "900" },
+  recipientChoices: { flexDirection: "row", gap: 8 },
+  recipientChip: { minHeight: 34, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: "#E9E5DF", backgroundColor: "white", alignItems: "center", justifyContent: "center" },
+  recipientChipActive: { borderColor: "#CE4B1D", backgroundColor: "#FFF0E9" },
+  recipientChipText: { color: "#77716C", fontSize: 11, fontWeight: "800" },
+  recipientChipTextActive: { color: "#CE4B1D" },
+  exportButton: { minHeight: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: "#CE4B1D", alignItems: "center", justifyContent: "center" },
+  exportButtonText: { color: "white", fontSize: 12, fontWeight: "900", textAlign: "center" },
+  exportNotice: { color: "#8D401D", fontSize: 11, lineHeight: 16, fontWeight: "700" },
+  exportHint: { color: "#77716C", fontSize: 10, lineHeight: 15 },
   filterScroller: { flexGrow: 0 },
   filterRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingBottom: 4 },
   filterChip: { minHeight: 42, paddingHorizontal: 16, borderRadius: 22, backgroundColor: "white", borderWidth: 1, borderColor: "#E9E5DF", alignItems: "center", justifyContent: "center" },
