@@ -1,17 +1,20 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type {
   Category,
   KitchenPrinterRoute,
   LabelSize,
   PrinterConnectionType,
   PrinterDevice,
+  PrinterProtocol,
   PrinterFontSize,
   PrinterLayout,
   PrinterSettings,
   PrintAlignment,
   Product,
 } from "@/lib/pos/types";
+import { DEFAULT_NETWORK_PRINTER_PORT, isValidIpv4Address, isValidPrinterPort, PRINTER_MODEL_PRESETS, validateNetworkPrinterAddress } from "@/lib/pos/printer-catalog";
+import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A9472A" };
 const makeId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -31,7 +34,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
     ...settings,
     devices: settings.devices.map((device) => device.id === deviceId ? { ...device, ...patch } : device),
   });
-  const createDevice = (name: string): PrinterDevice => ({ id: makeId("printer"), name, brand: "", model: "", connection: "unset", address: "", port: null });
+  const createDevice = (name: string): PrinterDevice => ({ id: makeId("printer"), name, brand: "", model: "", connection: "unset", protocol: "unknown", address: "", port: null });
   const updateReceiptDevice = (deviceId: string | null) => onChange({ ...settings, receipt: { ...settings.receipt, deviceId } });
   const updateLabelDevice = (deviceId: string | null) => onChange({ ...settings, label: { ...settings.label, deviceId } });
   const updateKitchenRoutes = (routes: KitchenPrinterRoute[]) => onChange({ ...settings, kitchen: { ...settings.kitchen, routes } });
@@ -52,8 +55,8 @@ export function PrinterManagement({ settings, categories, products, onChange, on
 
   return <View style={s.root}>
     <View style={s.warning}>
-      <Text style={s.warningTitle}>實體列印狀態：尚未完成原生驅動連線</Text>
-      <Text style={s.warningText}>以下內容會保存列印設定，但不代表印表機已連線。尚未核對完整型號／連線與原生 SDK 前，不會提供假預覽或回報「已列印」。</Text>
+      <Text style={s.warningTitle}>印表機管理已重做；實體列印尚未驗證</Text>
+      <Text style={s.warningText}>設定會保存於本機，但不代表設備已連線或已出紙。ESC/POS 需按完整機型確認；藍牙搜尋需含原生模組的 Android 自訂建置。</Text>
     </View>
     <View style={s.tabs}>{([
       ["receipt", "小票／電子發票"], ["kitchen", "廚房分區"], ["label", "標籤打印"],
@@ -67,7 +70,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         { value: "receipt", label: "打印收據" }, { value: "invoice", label: "打印電子發票" }, { value: "both", label: "兩者都打印" },
       ]} onChange={(outputMode) => onChange({ ...settings, receipt: { ...settings.receipt, outputMode } })} />
       <DeviceSelector devices={settings.devices} value={settings.receipt.deviceId} onChange={updateReceiptDevice} onAdd={() => addDeviceForModule("receipt")} label="收據／發票印表機" />
-      {selectedReceiptDevice && <DeviceEditor device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} />}
+      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <InvoiceSetup settings={settings} onChange={onChange} />}
     </View>}
@@ -79,7 +82,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         return <View key={route.id} style={s.routeCard}>
           <View style={s.rowBetween}><Text style={s.cardTitle}>廚房機 {index + 1}</Text><Pressable onPress={() => updateKitchenRoutes(settings.kitchen.routes.filter((item) => item.id !== route.id))} style={s.removeButton}><Text style={s.removeText}>移除此路由</Text></Pressable></View>
           <DeviceSelector devices={settings.devices} value={route.deviceId} onChange={(deviceId) => updateRoute(route.id, { deviceId: deviceId ?? "" })} onAdd={addKitchenPrinter} label="指定印表機" />
-          {device && <DeviceEditor device={device} onChange={(patch) => updateDevice(device.id, patch)} />}
+          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} />}
           <Text style={s.fieldLabel}>依分類分流（選取分類後，該分類商品會送到此機）</Text>
           <View style={s.chips}>{categories.map((category) => <ToggleChip key={category.id} label={category.name} selected={route.categoryIds.includes(category.id)} onPress={() => updateRoute(route.id, { categoryIds: toggleId(route.categoryIds, category.id) })} />)}</View>
           <Text style={s.fieldLabel}>額外指定商品</Text>
@@ -97,7 +100,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         { value: "35x25", label: "35 × 25 mm" }, { value: "40x30", label: "40 × 30 mm" },
       ]} onChange={(size) => onChange({ ...settings, label: { ...settings.label, size: size as LabelSize } })} />
       <DeviceSelector devices={settings.devices} value={settings.label.deviceId} onChange={updateLabelDevice} onAdd={() => addDeviceForModule("label")} label="標籤印表機" />
-      {selectedLabelDevice && <DeviceEditor device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} />}
+      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} />}
       <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} />
       <View style={s.productListHeader}><Text style={s.cardTitle}>商品是否打印標籤</Text><Text style={s.helpText}>逐項開啟；預設不打印。</Text></View>
       {products.map((product) => <Pressable key={product.id} accessibilityRole="checkbox" accessibilityState={{ checked: Boolean(product.printLabel) }} onPress={() => onProductLabelChange(product.id, !product.printLabel)} style={s.productToggle}>
@@ -127,18 +130,89 @@ function DeviceSelector({ devices, value, onChange, onAdd, label }: { devices: P
 }
 
 function DeviceEditor({ device, onChange }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void }) {
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanNotice, setScanNotice] = useState("");
+  const [foundDevices, setFoundDevices] = useState<DiscoveredBluetoothDevice[]>([]);
+  const networkError = validateNetworkPrinterAddress(device.address, device.port ?? DEFAULT_NETWORK_PRINTER_PORT);
+
+  const searchBluetooth = async () => {
+    setScanning(true);
+    setScanNotice("");
+    setFoundDevices([]);
+    try {
+      const devices = await discoverBluetoothPrinters();
+      setFoundDevices(devices);
+      setScanNotice(devices.length ? `搜尋完成：找到 ${devices.length} 個附近藍牙裝置。` : "搜尋完成，沒有找到附近裝置。請確認印表機已開機並處於可搜尋狀態。");
+    } catch (error) {
+      setScanNotice(error instanceof Error ? error.message.trim() : "藍牙搜尋失敗，請確認權限及裝置狀態。");
+    } finally {
+      setScanning(false);
+    }
+  };
+
   return <View style={s.deviceCard}>
-    <Text style={s.cardTitle}>{device.name || device.model || "印表機設備"} · 設備資料</Text>
-    <TextInput value={device.name} onChangeText={(name) => onChange({ name })} placeholder="設備名稱" style={s.input} />
-    <View style={s.twoFields}><TextInput value={device.brand} onChangeText={(brand) => onChange({ brand })} placeholder="品牌" style={[s.input, { flex: 1 }]} /><TextInput value={device.model} onChangeText={(model) => onChange({ model })} placeholder="完整型號" style={[s.input, { flex: 1 }]} /></View>
-    <Text style={s.fieldLabel}>連線方式</Text>
-    <View style={s.chips}>{([
-      ["unset", "未確認"], ["network", "網路／Wi‑Fi"], ["bluetooth", "藍牙"], ["usb", "USB"],
-    ] as const).map(([connection, label]) => <ToggleChip key={connection} label={label} selected={device.connection === connection} onPress={() => onChange({ connection: connection as PrinterConnectionType })} />)}</View>
-    {device.connection === "network" && <View style={s.twoFields}><TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="印表機 IP／主機名稱" autoCapitalize="none" style={[s.input, { flex: 2 }]} /><TextInput value={device.port?.toString() ?? ""} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder="通訊埠" keyboardType="numeric" style={[s.input, { flex: 1 }]} /></View>}
-    {device.connection === "bluetooth" && <TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="藍牙 MAC／設備識別碼" autoCapitalize="none" style={s.input} />}
-    {device.connection === "usb" && <Text style={s.helpText}>USB 欄位可先保存；實際列印需 Android USB Host 權限及該型號原生驅動。</Text>}
-    <Text style={s.deviceStatus}>設定已保存；尚未實際連線驗證。</Text>
+    <View style={s.deviceHeading}><View style={{ flex: 1 }}><Text style={s.cardTitle}>{device.name || device.model || "印表機設備"}</Text><Text style={s.helpText}>設定僅存本機；目前未驗證連線或出紙。</Text></View><Text style={s.deviceBadge}>{device.connection === "unset" ? "未設定" : "設定中"}</Text></View>
+    <TextInput value={device.name} onChangeText={(name) => onChange({ name })} placeholder="設備名稱，例如：收據機" style={s.input} />
+
+    <View style={s.controlBlock}>
+      <Text style={s.fieldLabel}>印表機品牌與機型</Text>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: modelsOpen }} onPress={() => setModelsOpen((open) => !open)} style={s.modelPickerButton}>
+        <Text style={[s.modelPickerText, !device.model && s.modelPickerPlaceholder]}>{device.brand || device.model ? `${device.brand} ${device.model}`.trim() : "選擇機型（可向下滑動）"}</Text>
+        <Text style={s.modelPickerArrow}>{modelsOpen ? "⌃" : "⌄"}</Text>
+      </Pressable>
+      {modelsOpen && <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={s.modelList}>
+        {PRINTER_MODEL_PRESETS.map((preset) => <Pressable key={preset.id} accessibilityRole="button" onPress={() => { onChange({ brand: preset.brand, model: preset.model, protocol: preset.protocol }); setModelsOpen(false); }} style={s.modelOption}>
+          <Text style={s.modelOptionTitle}>{preset.label}</Text>
+          <Text style={s.helpText}>{preset.protocol === "escpos" ? "選取後標記為 ESC/POS；仍需實機核對" : "需填寫／核對完整型號及命令集"}</Text>
+        </Pressable>)}
+      </ScrollView>}
+      <View style={s.twoFields}><TextInput value={device.brand} onChangeText={(brand) => onChange({ brand })} placeholder="品牌（可手動輸入）" style={[s.input, { flex: 1 }]} /><TextInput value={device.model} onChangeText={(model) => onChange({ model })} placeholder="完整型號（可手動輸入）" style={[s.input, { flex: 1 }]} /></View>
+      <Text style={s.helpText}>清單只是快速填寫；完整型號、介面及功能支援仍須依原廠資料確認。</Text>
+    </View>
+
+    <View style={s.controlBlock}>
+      <Text style={s.fieldLabel}>連線介面</Text>
+      <View style={s.connectionOptions}>{([
+        ["usb", "USB", "有線連接"], ["bluetooth", "藍牙", "Classic／SPP"], ["network", "網口", "Wi‑Fi／LAN"],
+      ] as const).map(([connection, label, detail]) => <Pressable key={connection} accessibilityRole="button" accessibilityState={{ selected: device.connection === connection }} onPress={() => { setFoundDevices([]); setScanNotice(""); onChange({ connection: connection as PrinterConnectionType, ...(connection === "network" ? { port: device.port ?? DEFAULT_NETWORK_PRINTER_PORT } : {}) }); }} style={[s.connectionOption, device.connection === connection && s.connectionOptionSelected]}>
+        <Text style={[s.connectionOptionTitle, device.connection === connection && s.connectionOptionTextSelected]}>{label}</Text><Text style={[s.connectionOptionDetail, device.connection === connection && s.connectionOptionTextSelected]}>{detail}</Text>
+      </Pressable>)}</View>
+    </View>
+
+    {device.connection === "network" && <View style={s.connectionPanel}>
+      <Text style={s.fieldLabel}>網口 IP 位址與 TCP 埠</Text>
+      <View style={s.twoFields}><TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="例如 192.168.1.50" autoCapitalize="none" keyboardType="decimal-pad" style={[s.input, { flex: 2 }]} /><TextInput value={String(device.port ?? DEFAULT_NETWORK_PRINTER_PORT)} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder="9100" keyboardType="numeric" style={[s.input, { flex: 1 }]} /></View>
+      {(!isValidIpv4Address(device.address) || !isValidPrinterPort(device.port ?? DEFAULT_NETWORK_PRINTER_PORT)) && <Text accessibilityRole="alert" style={s.validationError}>{networkError}</Text>}
+      <Text style={s.helpText}>只檢查格式，不會測試網路可達性或送出列印資料。常見 RAW 埠為 9100，請以設備設定為準。</Text>
+    </View>}
+
+    {device.connection === "bluetooth" && <View style={s.connectionPanel}>
+      <Text style={s.fieldLabel}>藍牙設備</Text>
+      <TextInput value={device.address} onChangeText={(address) => onChange({ address })} placeholder="搜尋選取或輸入 MAC／設備位址" autoCapitalize="none" style={s.input} />
+      <Pressable accessibilityRole="button" disabled={scanning || Platform.OS !== "android"} onPress={() => void searchBluetooth()} style={[s.scanButton, (scanning || Platform.OS !== "android") && s.scanButtonDisabled]}>
+        {scanning ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.scanButtonText}>搜尋附近藍牙出單機</Text>}
+      </Pressable>
+      {Platform.OS !== "android" && <Text style={s.validationError}>{Platform.OS === "web" ? "Web Preview 無法掃描；請以含藍牙原生模組的 Android 自訂建置使用。" : "目前藍牙 Classic 搜尋僅支援 Android；iOS 不提供此搜尋功能。"}</Text>}
+      {!!scanNotice && <Text accessibilityLiveRegion="polite" style={s.helpText}>{scanNotice}</Text>}
+      {foundDevices.map((found) => <Pressable key={found.address} onPress={() => { onChange({ connection: "bluetooth", address: found.address, name: found.name === "未命名藍牙裝置" ? device.name : found.name }); setScanNotice(`已選取 ${found.name}；位址已填入，尚未連線驗證。`); }} style={s.foundDevice}>
+        <View style={{ flex: 1 }}><Text style={s.foundDeviceName}>{found.name}</Text><Text style={s.helpText}>{found.address}</Text></View><Text style={s.foundDeviceAction}>選取</Text>
+      </Pressable>)}
+      <Text style={s.helpText}>清單只列本次 Bluetooth Classic 搜尋發現的裝置，需人工確認是否為出單機；BLE-only 機型不會由此搜尋器列出。</Text>
+    </View>}
+
+    {device.connection === "usb" && <View style={s.connectionPanel}>
+      <Text style={s.fieldLabel}>USB 設定</Text>
+      <Text style={s.helpText}>目前只保存 USB 介面設定。實際列印需 Android USB Host 授權及符合完整機型的原生驅動；尚未啟用 USB 傳輸。</Text>
+    </View>}
+
+    <View style={s.protocolPanel}>
+      <ChoiceRow label="列印指令集" value={device.protocol} options={[
+        { value: "unknown", label: "未確認" }, { value: "escpos", label: "ESC/POS" }, { value: "vendor", label: "廠商專屬" },
+      ]} onChange={(protocol) => onChange({ protocol: protocol as PrinterProtocol })} />
+      <Text style={s.helpText}>{device.protocol === "escpos" ? "ESC/POS 只適用於已確認相容的機型；各命令、編碼與切紙功能仍可能不同。" : "未確認命令集前，不會假設此機型支援 ESC/POS 或通用列印。"}</Text>
+    </View>
+    <Text style={s.deviceStatus}>設定已保存；尚未實際連線或列印驗證。</Text>
   </View>;
 }
 
@@ -209,6 +283,30 @@ const s = StyleSheet.create({
   chipTextSelected: { color: C.orangeDark },
   addSmallButton: { borderRadius: 8, backgroundColor: "#F1EFEA", paddingHorizontal: 9, paddingVertical: 6 },
   addSmallText: { color: C.ink, fontSize: 11, fontWeight: "800" },
+  deviceHeading: { flexDirection: "row", alignItems: "center", gap: 10 },
+  deviceBadge: { borderRadius: 12, backgroundColor: C.pale, color: C.orangeDark, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: "900" },
+  modelPickerButton: { minHeight: 40, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: C.paper, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  modelPickerText: { color: C.ink, fontSize: 12, fontWeight: "800" },
+  modelPickerPlaceholder: { color: C.muted },
+  modelPickerArrow: { color: C.orangeDark, fontSize: 16, fontWeight: "900" },
+  modelList: { maxHeight: 190, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: C.paper },
+  modelOption: { paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, gap: 2 },
+  modelOptionTitle: { color: C.ink, fontSize: 12, fontWeight: "800" },
+  connectionOptions: { flexDirection: "row", gap: 7 },
+  connectionOption: { flex: 1, minHeight: 54, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 8, paddingVertical: 7, alignItems: "center", justifyContent: "center" },
+  connectionOptionSelected: { borderColor: C.orange, backgroundColor: C.pale },
+  connectionOptionTitle: { color: C.ink, fontSize: 12, fontWeight: "900" },
+  connectionOptionDetail: { color: C.muted, fontSize: 9, marginTop: 2 },
+  connectionOptionTextSelected: { color: C.orangeDark },
+  connectionPanel: { borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", padding: 10, gap: 7 },
+  validationError: { color: C.red, fontSize: 11, lineHeight: 16, fontWeight: "700" },
+  scanButton: { minHeight: 40, borderRadius: 9, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  scanButtonDisabled: { opacity: 0.48 },
+  scanButtonText: { color: C.paper, fontSize: 12, fontWeight: "900" },
+  foundDevice: { flexDirection: "row", alignItems: "center", gap: 10, padding: 9, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper },
+  foundDeviceName: { color: C.ink, fontSize: 12, fontWeight: "800" },
+  foundDeviceAction: { color: C.orangeDark, fontSize: 11, fontWeight: "900" },
+  protocolPanel: { borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: C.cream, padding: 10, gap: 6 },
   deviceCard: { borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", padding: 11, gap: 8 },
   cardTitle: { color: C.ink, fontSize: 13, fontWeight: "900" },
   input: { minHeight: 38, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 10, paddingVertical: 7, color: C.ink, fontSize: 12 },
