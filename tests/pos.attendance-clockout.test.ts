@@ -12,7 +12,7 @@ function handlerBody(name: string): string {
 describe("employee attendance panel Email boundaries", () => {
   it("keeps clock-out limited to saving a clock-out and a local completion notice", () => {
     const clockOut = handlerBody("clockOut");
-    expect(clockOut).toContain("onClockOut()");
+    expect(clockOut).toContain("onClockOut(attendanceEmployeeId)");
     expect(clockOut).not.toMatch(/sendEmployeeAttendanceEmail|buildEmployeeAttendanceWorkbook|getAttendanceEmail/);
   });
 
@@ -20,5 +20,13 @@ describe("employee attendance panel Email boundaries", () => {
     const createReport = handlerBody("createReportAndEmail");
     expect(createReport).toContain("buildEmployeeAttendanceWorkbook");
     expect(createReport).toContain("sendEmployeeAttendanceEmail");
+  });
+
+  it("always renders both clock actions and enables them per the selected employee's open shift", () => {
+    const actions = panelSource.match(/<View style=\{styles\.actions\}>([\s\S]*?)<\/View>/)?.[1] ?? "";
+    expect(actions).toContain("上班打卡");
+    expect(actions).toContain("下班打卡");
+    expect(actions).toContain("Boolean(openRecord)");
+    expect(actions).toContain("!openRecord");
   });
 });

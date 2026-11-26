@@ -187,19 +187,20 @@ export default function HomeScreen() {
     commitData(updated);
     return employee.id;
   };
-  const clockInEmployee = async () => {
-    if (!data || !loggedInEmployeeId) throw new Error("請先以員工工號登入。");
+  const clockInEmployee = async (employeeId: string) => {
+    if (!data) throw new Error("本機資料庫尚未就緒。");
+    if (!(data.employees ?? []).some((employee) => employee.id === employeeId)) throw new Error("找不到所選員工，請重新選擇。");
     const records = data.attendanceRecords ?? [];
-    if (findOpenAttendanceRecord(records)) throw new Error("目前已有未完成的上班打卡，請先下班打卡或完成交接班。");
-    const record: AttendanceRecord = { id: uid(), employeeId: loggedInEmployeeId, clockIn: new Date().toISOString() };
+    if (findOpenAttendanceRecord(records, employeeId)) throw new Error("此員工已有未完成的上班打卡，請先下班打卡。");
+    const record: AttendanceRecord = { id: uid(), employeeId, clockIn: new Date().toISOString() };
     const updated: PosState = { ...data, attendanceRecords: [...records, record] };
     await saveLocalState(updated);
     commitData(updated);
   };
-  const clockOutEmployee = async (): Promise<{ record: AttendanceRecord; records: AttendanceRecord[] }> => {
-    if (!data || !loggedInEmployeeId) throw new Error("請先以員工工號登入。");
+  const clockOutEmployee = async (employeeId: string): Promise<{ record: AttendanceRecord; records: AttendanceRecord[] }> => {
+    if (!data) throw new Error("本機資料庫尚未就緒。");
     const records = data.attendanceRecords ?? [];
-    const open = findOpenAttendanceRecord(records, loggedInEmployeeId);
+    const open = findOpenAttendanceRecord(records, employeeId);
     if (!open) throw new Error("找不到目前員工的上班打卡紀錄。");
     const closed: AttendanceRecord = { ...open, clockOut: new Date().toISOString() };
     const updatedRecords = records.map((record) => record.id === open.id ? closed : record);

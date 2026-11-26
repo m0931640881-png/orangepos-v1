@@ -13,11 +13,11 @@ const employees: Employee[] = [
 
 describe("local employee attendance totals", () => {
   it("requires the employee to select their own name and enter the matching employee number", () => {
-    expect(validateAttendanceIdentity(employees, "", "A001", "e1")).toBe("請先選擇自己的姓名。");
-    expect(validateAttendanceIdentity(employees, "e1", "", "e1")).toBe("請輸入自己的工號。");
-    expect(validateAttendanceIdentity(employees, "e2", "B002", "e1")).toContain("目前登入員工不符");
-    expect(validateAttendanceIdentity(employees, "e1", "B002", "e1")).toBe("工號不正確，尚未完成打卡。");
-    expect(validateAttendanceIdentity(employees, "e1", " a001 ", "e1")).toBeNull();
+    expect(validateAttendanceIdentity(employees, "", "A001")).toBe("請先選擇員工姓名。");
+    expect(validateAttendanceIdentity(employees, "e1", "")).toBe("請輸入自己的工號。");
+    expect(validateAttendanceIdentity(employees, "e1", "B002")).toBe("工號不正確，尚未完成打卡。");
+    expect(validateAttendanceIdentity(employees, "e1", " a001 ")).toBeNull();
+    expect(validateAttendanceIdentity(employees, "e2", "b002")).toBeNull();
   });
 
   it("sums daily and monthly completed work periods", () => {
@@ -69,6 +69,9 @@ describe("local employee attendance totals", () => {
     const records = [shift("done", "e1", localTime(11, 26, 9), localTime(11, 26, 10)), shift("open", "e1", localTime(11, 26, 11))];
     expect(findOpenAttendanceRecord(records, "e1")?.id).toBe("open");
     expect(findOpenAttendanceRecord(records, "e2")).toBeUndefined();
+    const simultaneous = [...records, shift("e2-open", "e2", localTime(11, 26, 12))];
+    expect(findOpenAttendanceRecord(simultaneous, "e1")?.id).toBe("open");
+    expect(findOpenAttendanceRecord(simultaneous, "e2")?.id).toBe("e2-open");
     expect(formatWorkDuration(0)).toBe("0 分");
     expect(formatWorkDuration(485)).toBe("8 小時 5 分");
   });
