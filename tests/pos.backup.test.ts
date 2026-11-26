@@ -21,7 +21,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(17);
+    expect(parsed.version).toBe(18);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -33,9 +33,30 @@ describe("POS local JSON backup", () => {
     const jsonBackup = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
     const parsed = parsePosBackupWorkbook(buildPosBackupWorkbook(jsonBackup));
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(17);
+    expect(parsed.version).toBe(18);
     expect(parsed.state).toEqual(jsonBackup.state);
     expect(parsed.images).toEqual(jsonBackup.images);
+  });
+
+  it("保存收據自動列印開關與錢箱操作紀錄，並為 v17 舊備份沿用開啟預設", () => {
+    const state = structuredClone(seedState);
+    state.printerSettings!.receipt.autoPrintEnabled = false;
+    state.cashDrawerCommandCount = 1;
+    state.cashDrawerOperations = [{ id: "drawer-op-1", recordedAt: new Date().toISOString(), trigger: "after_receipt", orderId: "order-1", deviceId: "printer-1", result: "sent", message: "傳輸層已接受開箱指令。" }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.printerSettings?.receipt.autoPrintEnabled).toBe(false);
+    expect(parsed.state.cashDrawerCommandCount).toBe(1);
+    expect(parsed.state.cashDrawerOperations).toEqual(state.cashDrawerOperations);
+
+    const legacy = createBackup();
+    legacy.version = 17;
+    delete legacy.state.printerSettings.receipt.autoPrintEnabled;
+    delete legacy.state.cashDrawerCommandCount;
+    delete legacy.state.cashDrawerOperations;
+    const restored = parsePosBackup(JSON.stringify(legacy));
+    expect(restored.state.printerSettings?.receipt.autoPrintEnabled).toBe(true);
+    expect(restored.state.cashDrawerCommandCount).toBe(0);
+    expect(restored.state.cashDrawerOperations).toEqual([]);
   });
 
   it("round-trips deleted employee state while retaining historical attendance records", () => {
@@ -205,7 +226,7 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(17);
+    expect(parsed.version).toBe(18);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);

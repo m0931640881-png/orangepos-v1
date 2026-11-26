@@ -85,12 +85,21 @@ export type PrinterLayout = {
 export type KitchenPrinterRoute = { id: string; deviceId: string; categoryIds: string[]; productIds: string[] };
 export type PrinterSettings = {
   devices: PrinterDevice[];
-  receipt: { deviceId: string | null; outputMode: "receipt" | "invoice" | "both"; layout: PrinterLayout };
+  receipt: { deviceId: string | null; outputMode: "receipt" | "invoice" | "both"; autoPrintEnabled: boolean; layout: PrinterLayout };
   kitchen: { routes: KitchenPrinterRoute[]; layout: PrinterLayout };
   label: { deviceId: string | null; size: LabelSize; layout: PrinterLayout };
   invoice: { integrationMode: "none" | "turnkey" | "service-center"; providerName: string; environment: "test" | "production" };
 };
 export type PrinterJobResult = { label: string; success: boolean; message: string };
+export type CashDrawerOperation = {
+  id: string;
+  recordedAt: string;
+  trigger: "manual" | "after_receipt";
+  orderId?: string;
+  deviceId?: string;
+  result: "sent" | "failed" | "unsupported";
+  message: string;
+};
 
 export type PosState = {
   categories: Category[];
@@ -113,6 +122,10 @@ export type PosState = {
   productDisplay?: ProductDisplayPreferences;
   /** Optional in persisted legacy state and backups before v8; normalized to unverified local printer settings. */
   printerSettings?: PrinterSettings;
+  /** Number of drawer commands accepted by the printer transport; this is not a physical-open sensor count. */
+  cashDrawerCommandCount?: number;
+  /** Recent locally stored manual and post-receipt drawer command attempts. */
+  cashDrawerOperations?: CashDrawerOperation[];
 };
 
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
@@ -144,7 +157,7 @@ export const createDefaultPrinterSettings = (): PrinterSettings => ({
   devices: [
     { ...defaultDevice("printer-tm-m30", "EPSON TM-m30", "EPSON", "TM-m30"), protocol: "epos" },
   ],
-  receipt: { deviceId: "printer-tm-m30", outputMode: "receipt", layout: createDefaultPrinterLayout() },
+  receipt: { deviceId: "printer-tm-m30", outputMode: "receipt", autoPrintEnabled: true, layout: createDefaultPrinterLayout() },
   kitchen: {
     routes: [{ id: "kitchen-route-tm-m30", deviceId: "printer-tm-m30", categoryIds: [], productIds: [] }],
     layout: createDefaultPrinterLayout(),
@@ -246,6 +259,7 @@ export function normalizePrinterSettings(value: unknown): PrinterSettings {
     receipt: {
       deviceId: receiptSource.deviceId === null ? null : receiptId ?? (deviceIds.has(defaults.receipt.deviceId ?? "") ? defaults.receipt.deviceId : null),
       outputMode: receiptSource.outputMode === "invoice" || receiptSource.outputMode === "both" ? receiptSource.outputMode : "receipt",
+      autoPrintEnabled: typeof receiptSource.autoPrintEnabled === "boolean" ? receiptSource.autoPrintEnabled : true,
       layout: normalizePrinterLayout(receiptSource.layout),
     },
     kitchen: {
@@ -271,6 +285,12 @@ export function normalizePosState(state: PosState): PosState {
   const display = state.productDisplay;
   const activeQrOrder = state.orders.find((order) => order.id === state.activeQrOrderId && order.source === "qr" && order.status === "已接單")
     ?? state.orders.find((order) => order.source === "qr" && order.status === "已接單");
+  const cashDrawerOperations = Array.isArray(state.cashDrawerOperations)
+    ? state.cashDrawerOperations.filter((operation) => operation && typeof operation.id === "string" && typeof operation.recordedAt === "string"
+      && (operation.trigger === "manual" || operation.trigger === "after_receipt")
+      && (operation.result === "sent" || operation.result === "failed" || operation.result === "unsupported")
+      && typeof operation.message === "string").slice(0, 1000)
+    : [];
   return {
     ...state,
     products: state.products.map((product) => ({ ...product, printLabel: typeof product.printLabel === "boolean" ? product.printLabel : false })),
@@ -281,6 +301,10 @@ export function normalizePosState(state: PosState): PosState {
     employees: Array.isArray(state.employees) ? state.employees.filter((employee) => employee && typeof employee.id === "string" && typeof employee.employeeNumber === "string" && typeof employee.name === "string") : [],
     attendanceRecords: Array.isArray(state.attendanceRecords) ? state.attendanceRecords.filter((record) => record && typeof record.id === "string" && typeof record.employeeId === "string" && typeof record.clockIn === "string" && (record.clockOut === undefined || typeof record.clockOut === "string")) : [],
     activeQrOrderId: activeQrOrder?.id,
+    cashDrawerCommandCount: Number.isSafeInteger(state.cashDrawerCommandCount) && (state.cashDrawerCommandCount ?? -1) >= 0
+      ? state.cashDrawerCommandCount
+      : cashDrawerOperations.filter((operation) => operation.result === "sent").length,
+    cashDrawerOperations,
     merchantProfile: {
       businessName: String(profile?.businessName ?? ""),
       contactName: String(profile?.contactName ?? ""),
@@ -310,6 +334,8 @@ export const emptyPosState: PosState = {
   merchantProfile: createDefaultMerchantProfile(),
   productDisplay: createDefaultProductDisplayPreferences(),
   printerSettings: createDefaultPrinterSettings(),
+  cashDrawerCommandCount: 0,
+  cashDrawerOperations: [],
 };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
 export const lineTotal = (line: CartLine) => lineUnitTotal(line) * line.quantity;

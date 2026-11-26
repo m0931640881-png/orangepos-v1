@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 17;
+export const POS_BACKUP_VERSION = 18;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -28,6 +28,15 @@ const lineSchema = z.object({
   choices: z.array(choiceSchema).max(100),
 }).strict();
 const orderStatusSchema = z.enum(["待接單", "已接單", "已結帳", "已反結帳", "已退貨"]);
+const cashDrawerOperationSchema = z.object({
+  id,
+  recordedAt: z.string().datetime(),
+  trigger: z.enum(["manual", "after_receipt"]),
+  orderId: id.optional(),
+  deviceId: id.optional(),
+  result: z.enum(["sent", "failed", "unsupported"]),
+  message: z.string().max(1000),
+}).strict();
 const fontSizeSchema = z.enum(["small", "medium", "large"]);
 const printerLayoutSchema = z.object({
   fontSize: fontSizeSchema,
@@ -62,7 +71,7 @@ const printerDeviceSchema = z.object({
 }).strict();
 const printerSettingsSchema = z.object({
   devices: z.array(printerDeviceSchema).max(50),
-  receipt: z.object({ deviceId: id.nullable(), outputMode: z.enum(["receipt", "invoice", "both"]), layout: printerLayoutSchema }).strict(),
+  receipt: z.object({ deviceId: id.nullable(), outputMode: z.enum(["receipt", "invoice", "both"]), autoPrintEnabled: z.boolean().optional(), layout: printerLayoutSchema }).strict(),
   kitchen: z.object({
     routes: z.array(z.object({ id, deviceId: id, categoryIds: z.array(id).max(1000), productIds: z.array(id).max(10000) }).strict()).max(50),
     layout: printerLayoutSchema,
@@ -121,6 +130,8 @@ const stateSchema = z.object({
   }).strict().optional(),
   productDisplay: z.object({ showImages: z.boolean(), fontSize: z.enum(["small", "medium", "large"]) }).strict().optional(),
   printerSettings: printerSettingsSchema.optional(),
+  cashDrawerCommandCount: z.number().int().nonnegative().optional(),
+  cashDrawerOperations: z.array(cashDrawerOperationSchema).max(1000).optional(),
   orders: z.array(z.object({
     id,
     number: z.string(),
@@ -160,7 +171,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),
@@ -250,5 +261,6 @@ export function parsePosBackup(json: string): PosBackup {
       : "備份欄位或圖片資料不完整。";
     throw new Error(`${reason}尚未變更本機資料。`);
   }
-  return parsed.data;
+  const normalized = JSON.parse(JSON.stringify({ ...parsed.data, state: normalizePosState(parsed.data.state as unknown as PosState) })) as unknown;
+  return backupSchema.parse(normalized);
 }

@@ -1,11 +1,27 @@
 import type { Category, Order, PrinterDevice, PrinterJobResult, PrinterSettings, Product } from "./types";
-import { buildEposKitchenXml, buildEposReceiptXml, buildEposTestPrintXml } from "./printer-epos";
+import { buildEposCashDrawerPulseXml, buildEposKitchenXml, buildEposReceiptXml, buildEposTestPrintXml } from "./printer-epos";
 import { buildEscposKitchenBytes, buildEscposReceiptBytes, buildEscposTestPrint } from "./printer-escpos";
 import { buildTsplLabelJob, buildTsplTestLabel } from "./printer-label";
 import { sendEpsonEposXml, sendRawPrinterBytes } from "./printer-transport";
+import { buildEscposCashDrawerPulse, getCashDrawerProtocol, shouldOpenCashDrawerAfterReceipt } from "./cash-drawer";
 
 function isEpsonEposNetwork(device: PrinterDevice): boolean {
   return device.connection === "network" && device.protocol === "epos" && /epson/i.test(`${device.brand} ${device.model}`);
+}
+
+export async function sendCashDrawerPulse(device?: PrinterDevice): Promise<{ result: "sent" | "failed" | "unsupported"; message: string }> {
+  const protocol = getCashDrawerProtocol(device);
+  if (!device || protocol === "unsupported") return { result: "unsupported", message: "未設定支援的錢箱印表機／傳輸方式，未送出開箱指令。" };
+  try {
+    if (protocol === "epos") {
+      const response = await sendEpsonEposXml(device, buildEposCashDrawerPulseXml());
+      return { result: "sent", message: `已傳送 Epson ePOS 錢箱 pulse；${response}。不代表已確認錢箱實際開啟。` };
+    }
+    const bytes = await sendRawPrinterBytes(device, buildEscposCashDrawerPulse());
+    return { result: "sent", message: `傳輸層已接受 ${bytes} bytes 的 ESC/POS 開箱指令；未確認錢箱實際開啟。` };
+  } catch (error) {
+    return { result: "failed", message: error instanceof Error ? error.message : "錢箱指令傳輸失敗。" };
+  }
 }
 
 async function sendTest(device: PrinterDevice): Promise<string> {
@@ -31,6 +47,7 @@ export async function printConfiguredOrder(
   products: Product[],
   categories: Category[],
   businessName: string,
+  onCashDrawerResult?: (device: PrinterDevice | undefined, result: { result: "sent" | "failed" | "unsupported"; message: string }) => void | Promise<void>,
 ): Promise<PrinterJobResult[]> {
   const results: PrinterJobResult[] = [];
   const byId = new Map(settings.devices.map((device) => [device.id, device]));
@@ -56,14 +73,23 @@ export async function printConfiguredOrder(
     }
   };
 
-  if (settings.receipt.outputMode === "receipt" || settings.receipt.outputMode === "both") {
+  if ((settings.receipt.outputMode === "receipt" || settings.receipt.outputMode === "both") && settings.receipt.autoPrintEnabled !== false) {
     const device = byId.get(settings.receipt.deviceId ?? "");
+    const receiptResultIndex = results.length;
     await sendReceiptOrKitchen(
       "收據",
       device,
       buildEposReceiptXml(order, businessName, settings.receipt.layout, device?.paperWidth),
       device ? buildEscposReceiptBytes(order, businessName, settings.receipt.layout, device.paperWidth) : new Uint8Array(),
     );
+    const receiptResult = results[receiptResultIndex];
+    if (shouldOpenCashDrawerAfterReceipt(settings.receipt.autoPrintEnabled, receiptResult?.success === true)) {
+      const drawer = await sendCashDrawerPulse(device);
+      results.push({ label: `錢箱開箱指令（${device?.name ?? "收據印表機"}）`, success: drawer.result === "sent", message: drawer.message });
+      await onCashDrawerResult?.(device, drawer);
+    }
+  } else if (settings.receipt.autoPrintEnabled === false && (settings.receipt.outputMode === "receipt" || settings.receipt.outputMode === "both")) {
+    results.push({ label: "收據", success: true, message: "收據自動列印已關閉；未送出收據或自動開箱指令。" });
   }
   if (settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") {
     results.push({ label: "電子發票", success: false, message: "尚未串接發票服務商，未開立電子發票。" });

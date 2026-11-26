@@ -3,6 +3,10 @@ import type { CartLine, Order, PrinterLayout, PrinterPaperWidth } from "./types"
 const EPOS_NAMESPACE = "http://www.epson-pos.com/schemas/2011/03/epos-print";
 type EposFont = "font_a" | "font_b";
 
+export function buildEposCashDrawerPulseXml(): string {
+  return `<epos-print xmlns="${EPOS_NAMESPACE}"><pulse drawer="drawer_1" time="pulse_100"/></epos-print>`;
+}
+
 function escapeXml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
