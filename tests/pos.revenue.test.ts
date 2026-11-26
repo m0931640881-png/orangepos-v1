@@ -153,14 +153,16 @@ describe("本機交接班營收彙總", () => {
     const dayHistory = buildHandoverReport(orders, "day", new Date(2025, 5, 10));
     expect(currentShift.netRevenue).toBe(200);
     expect(currentShift.settledOrderCount).toBe(1);
+    expect(currentShift.productQuantity).toBe(3);
     expect(justClosedShift.netRevenue).toBe(0);
+    expect(justClosedShift.productQuantity).toBe(0);
     expect(dayHistory.netRevenue).toBe(300);
     expect(dayHistory.settledOrderCount).toBe(2);
     expect(orders).toHaveLength(2);
   });
 
   it("輸出可重新讀取的 XLSX 活頁簿，含摘要、交易明細與交接班記錄", () => {
-    const handoverRecords = [{ id: "handover-1", recordedAt: saleAt, reportPeriod: "month" as const, reportLabel: "2025 年 06 月", qrSalesAmount: 75, posSalesAmount: 200, totalSalesAmount: 275 }];
+    const handoverRecords = [{ id: "handover-1", recordedAt: saleAt, reportPeriod: "month" as const, reportLabel: "2025 年 06 月", qrSalesAmount: 75, posSalesAmount: 200, totalSalesAmount: 275, productQuantity: 3 }];
     const qrOrder = makeOrder({ id: "qr-sale", number: "Q001", createdAt: saleAt, subtotal: 125, source: "qr", status: "已結帳" });
     const report = buildHandoverReport([reversedOrder, qrOrder], "month", new Date(2025, 5, 20), handoverRecords);
     const bytes = buildHandoverWorkbook(report);
@@ -182,7 +184,7 @@ describe("本機交接班營收彙總", () => {
     expect(details[2]?.[6]).toBe("掃碼訂單");
     const handovers = XLSX.utils.sheet_to_json(workbook.Sheets["交接班記錄"], { header: 1 }) as unknown[][];
     expect(handovers[1]?.[1]).toContain("2025");
-    expect(handovers[1]?.slice(3)).toEqual([75, 200, 275]);
+    expect(handovers[1]?.slice(3)).toEqual([75, 200, 275, 3]);
   });
 
   it("將交班當下的本班淨營收封存在 Excel 摘要與郵件內容", () => {
@@ -192,6 +194,7 @@ describe("本機交接班營收彙總", () => {
       shiftPosSalesAmount: 200,
       shiftSalesAmount: 300,
       shiftNetRevenue: 275,
+      shiftProductQuantity: 3,
     };
     const workbook = XLSX.read(buildHandoverWorkbook(report), { type: "array" });
     const summary = XLSX.utils.sheet_to_json(workbook.Sheets["交接班摘要"], { header: 1 }) as unknown[][];
@@ -199,6 +202,8 @@ describe("本機交接班營收彙總", () => {
     expect(summary).toContainEqual(["本班前台訂單金額（NT$）", 200]);
     expect(summary).toContainEqual(["本班總銷售金額（NT$）", 300]);
     expect(summary).toContainEqual(["本班淨營收（NT$）", 275]);
+    expect(summary).toContainEqual(["本班商品銷售數量", 3]);
     expect(getHandoverEmailBody(report)).toContain("本班總銷售金額：NT$ 300");
+    expect(getHandoverEmailBody(report)).toContain("本班商品銷售數量：3 件");
   });
 });

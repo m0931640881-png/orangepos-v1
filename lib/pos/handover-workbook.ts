@@ -37,6 +37,7 @@ export function getHandoverEmailBody(report: HandoverReport): string {
       `本班總銷售金額：NT$ ${report.shiftSalesAmount.toLocaleString("zh-TW")}`,
     ]),
     ...(report.shiftNetRevenue === undefined ? [] : [`本班淨營收：NT$ ${report.shiftNetRevenue.toLocaleString("zh-TW")}`]),
+    ...(report.shiftProductQuantity === undefined ? [] : [`本班商品銷售數量：${report.shiftProductQuantity.toLocaleString("zh-TW")} 件`]),
     `反結帳金額：NT$ ${report.reversalAmount.toLocaleString("zh-TW")}`,
     `品項退貨金額：NT$ ${report.itemReturnAmount.toLocaleString("zh-TW")}`,
     `淨營收：NT$ ${report.netRevenue.toLocaleString("zh-TW")}`,
@@ -68,6 +69,7 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
     ...(report.shiftPosSalesAmount === undefined ? [] : [["本班前台訂單金額（NT$）", report.shiftPosSalesAmount] as (string | number)[]]),
     ...(report.shiftSalesAmount === undefined ? [] : [["本班總銷售金額（NT$）", report.shiftSalesAmount] as (string | number)[]]),
     ...(report.shiftNetRevenue === undefined ? [] : [["本班淨營收（NT$）", report.shiftNetRevenue] as (string | number)[]]),
+    ...(report.shiftProductQuantity === undefined ? [] : [["本班商品銷售數量", report.shiftProductQuantity] as (string | number)[]]),
     [],
     ["已結帳訂單數", report.settledOrderCount],
     ["商品銷售數量", report.productQuantity],
@@ -110,7 +112,7 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
   XLSX.utils.book_append_sheet(workbook, detailSheet, "交易明細");
 
   const handoverRows: (string | number)[][] = [
-    ["序號", "記錄時間（本機）", "當次所選報表區間", "掃碼訂單金額（NT$）", "前台訂單金額（NT$）", "總銷售金額（NT$）"],
+    ["序號", "記錄時間（本機）", "當次所選報表區間", "掃碼訂單金額（NT$）", "前台訂單金額（NT$）", "總銷售金額（NT$）", "商品銷售數量（件）"],
     ...report.handoverRecords.map((record, index) => [
       index + 1,
       formatLocalDateTime(record.recordedAt),
@@ -118,12 +120,13 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
       record.qrSalesAmount ?? "",
       record.posSalesAmount ?? "",
       record.totalSalesAmount ?? "",
+      record.productQuantity ?? "",
     ]),
   ];
-  if (report.handoverRecords.length === 0) handoverRows.push(["", "本期間尚無交接班記錄", "", "", "", ""]);
+  if (report.handoverRecords.length === 0) handoverRows.push(["", "本期間尚無交接班記錄", "", "", "", "", ""]);
   const handoverSheet = XLSX.utils.aoa_to_sheet(handoverRows);
-  handoverSheet["!cols"] = [{ wch: 10 }, { wch: 26 }, { wch: 24 }, { wch: 22 }, { wch: 22 }, { wch: 22 }];
-  handoverSheet["!autofilter"] = { ref: `A1:F${handoverRows.length}` };
+  handoverSheet["!cols"] = [{ wch: 10 }, { wch: 26 }, { wch: 24 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 24 }];
+  handoverSheet["!autofilter"] = { ref: `A1:G${handoverRows.length}` };
   for (let rowNumber = 2; rowNumber <= handoverRows.length; rowNumber += 1) {
     for (const column of ["D", "E", "F"]) {
       const amountCell = handoverSheet[`${column}${rowNumber}`];

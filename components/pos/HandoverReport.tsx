@@ -44,9 +44,15 @@ function localTimestamp(value: string): string {
 function handoverSalesSummary(record: HandoverRecord): string {
   const amounts = [record.qrSalesAmount, record.posSalesAmount, record.totalSalesAmount];
   const presentCount = amounts.filter((amount) => amount !== undefined).length;
-  if (presentCount === 0) return "舊記錄無來源金額快照";
-  if (presentCount !== amounts.length) return "交班分項快照不完整";
-  return `掃碼 ${money(record.qrSalesAmount!)} · 前台 ${money(record.posSalesAmount!)} · 合計 ${money(record.totalSalesAmount!)}`;
+  const amountSummary = presentCount === 0
+    ? "舊記錄無來源金額快照"
+    : presentCount !== amounts.length
+      ? "交班分項快照不完整"
+      : `掃碼 ${money(record.qrSalesAmount!)} · 前台 ${money(record.posSalesAmount!)} · 合計 ${money(record.totalSalesAmount!)}`;
+  const quantitySummary = record.productQuantity === undefined
+    ? "商品件數未留存"
+    : `商品 ${record.productQuantity.toLocaleString("zh-TW")} 件`;
+  return `${amountSummary} · ${quantitySummary}`;
 }
 
 function movePeriod(date: Date, period: RevenuePeriod, delta: number): Date {
@@ -161,16 +167,18 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         qrSalesAmount: closingShiftReport.qrSalesAmount,
         posSalesAmount: closingShiftReport.posSalesAmount,
         totalSalesAmount: closingShiftReport.salesAmount,
+        productQuantity: closingShiftReport.productQuantity,
       };
       const emailReport = buildHandoverReport(orders, period, anchor, [...handoverRecords, record]);
       emailReport.shiftQrSalesAmount = closingShiftReport.qrSalesAmount;
       emailReport.shiftPosSalesAmount = closingShiftReport.posSalesAmount;
       emailReport.shiftSalesAmount = closingShiftReport.salesAmount;
       emailReport.shiftNetRevenue = closingShiftReport.netRevenue;
+      emailReport.shiftProductQuantity = closingShiftReport.productQuantity;
       await onRecordHandover(record);
       handoverSaved = true;
       const result = await sendHandoverEmail(emailReport, recipients);
-      setNotice(`交班完成，新班營收已從 NT$ 0 重新起算。${result}`);
+      setNotice(`交班完成，本班商品銷售數量 ${closingShiftReport.productQuantity.toLocaleString("zh-TW")} 件；新班營收已從 NT$ 0 重新起算。${result}`);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "未知錯誤";
       setNotice(handoverSaved
@@ -258,6 +266,7 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
           <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {money(shiftReport.salesAmount)}</Text>
         </View>
         <Text style={styles.shiftNetLine}>本班淨營收：{money(shiftReport.netRevenue)}</Text>
+        <Text style={styles.shiftNetLine}>本班商品銷售數量：{shiftReport.productQuantity.toLocaleString("zh-TW")} 件</Text>
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
       </View>
       {report.handoverRecords.length > 0 && <View style={styles.historyBox}>

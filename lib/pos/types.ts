@@ -40,6 +40,7 @@ export type HandoverRecord = {
   qrSalesAmount?: number;
   posSalesAmount?: number;
   totalSalesAmount?: number;
+  productQuantity?: number;
 };
 export type Employee = { id: string; employeeNumber: string; name: string };
 export type AttendanceRecord = { id: string; employeeId: string; clockIn: string; clockOut?: string };

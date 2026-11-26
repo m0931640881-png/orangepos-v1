@@ -37,6 +37,7 @@ export type HandoverReport = {
   shiftPosSalesAmount?: number;
   shiftSalesAmount?: number;
   shiftNetRevenue?: number;
+  shiftProductQuantity?: number;
 };
 
 export function getRevenuePeriodBounds(anchor: Date, period: RevenuePeriod): { start: Date; end: Date } {
