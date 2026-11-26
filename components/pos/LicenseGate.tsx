@@ -44,6 +44,7 @@ export function LicenseGate({ children }: Props) {
       <View style={s.brandMark}><Text style={s.brandDot}>橘</Text></View>
       <Text style={s.title}>橘點 POS 授權啟用</Text>
       <Text style={s.subtitle}>首次使用此裝置，請輸入今日授權碼後啟用。</Text>
+      <Text style={s.hint}>需要授權碼請聯絡工作人員。</Text>
       <View style={s.dateCard}>
         <Text style={s.dateLabel}>本機日期</Text>
         <Text style={s.dateValue}>{getAuthorizationDateLabel(today)}</Text>
