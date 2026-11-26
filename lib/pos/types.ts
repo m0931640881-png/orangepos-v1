@@ -29,6 +29,8 @@ export type Order = {
 export type EmailRecipientGroups = [string, string];
 export type HandoverPeriod = "day" | "month" | "year";
 export type HandoverRecord = { id: string; recordedAt: string; reportPeriod: HandoverPeriod; reportLabel: string };
+export type Employee = { id: string; employeeNumber: string; name: string };
+export type AttendanceRecord = { id: string; employeeId: string; clockIn: string; clockOut?: string };
 export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };
 export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
@@ -73,6 +75,9 @@ export type PosState = {
   emailGroups?: EmailRecipientGroups;
   /** Optional in persisted legacy state and backups before v5; normalized to an empty list. */
   handoverRecords?: HandoverRecord[];
+  /** Optional in legacy state and backups before v9; normalized to empty employee and time-clock lists. */
+  employees?: Employee[];
+  attendanceRecords?: AttendanceRecord[];
   /** Optional in persisted legacy state and backups before v6; normalized to blank local fields. */
   merchantProfile?: MerchantProfile;
   /** Optional in persisted legacy state and backups before v7; normalized to visible images and medium text. */
@@ -218,6 +223,8 @@ export function normalizePosState(state: PosState): PosState {
       ? [String(groups[0] ?? ""), String(groups[1] ?? "")]
       : createDefaultEmailGroups(),
     handoverRecords: Array.isArray(state.handoverRecords) ? state.handoverRecords : [],
+    employees: Array.isArray(state.employees) ? state.employees.filter((employee) => employee && typeof employee.id === "string" && typeof employee.employeeNumber === "string" && typeof employee.name === "string") : [],
+    attendanceRecords: Array.isArray(state.attendanceRecords) ? state.attendanceRecords.filter((record) => record && typeof record.id === "string" && typeof record.employeeId === "string" && typeof record.clockIn === "string" && (record.clockOut === undefined || typeof record.clockOut === "string")) : [],
     merchantProfile: {
       businessName: String(profile?.businessName ?? ""),
       contactName: String(profile?.contactName ?? ""),
@@ -242,6 +249,8 @@ export const emptyPosState: PosState = {
   orders: [],
   emailGroups: createDefaultEmailGroups(),
   handoverRecords: [],
+  employees: [],
+  attendanceRecords: [],
   merchantProfile: createDefaultMerchantProfile(),
   productDisplay: createDefaultProductDisplayPreferences(),
   printerSettings: createDefaultPrinterSettings(),

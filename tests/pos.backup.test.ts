@@ -14,7 +14,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(8);
+    expect(parsed.version).toBe(9);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -84,8 +84,19 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.products[0].printLabel).toBe(true);
   });
 
-  it("continues to read v1-v7 backups without newer settings and merchant profile", () => {
-    for (const version of [1, 2, 3, 4, 5, 6, 7]) {
+  it("round-trips local employee and attendance records in v9 backup", () => {
+    const state = structuredClone(seedState);
+    state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
+    state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.version).toBe(9);
+    expect(parsed.state.employees).toEqual(state.employees);
+    expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
+    expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);
+  });
+
+  it("continues to read v1-v8 backups without employee or attendance data", () => {
+    for (const version of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const backup = createBackup();
       backup.version = version;
       delete backup.state.emailGroups;
@@ -93,6 +104,8 @@ describe("POS local JSON backup", () => {
       delete backup.state.merchantProfile;
       delete backup.state.productDisplay;
       delete backup.state.printerSettings;
+      delete backup.state.employees;
+      delete backup.state.attendanceRecords;
       for (const product of backup.state.products) delete product.printLabel;
       backup.state.orders.push({ id: `legacy-${version}`, number: "L001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
       const parsed = parsePosBackup(JSON.stringify(backup));
@@ -104,6 +117,8 @@ describe("POS local JSON backup", () => {
       expect(normalized.handoverRecords).toEqual([]);
       expect(normalized.merchantProfile?.businessName).toBe("");
       expect(normalized.productDisplay).toEqual({ showImages: true, fontSize: "medium" });
+      expect(normalized.employees).toEqual([]);
+      expect(normalized.attendanceRecords).toEqual([]);
     }
   });
 

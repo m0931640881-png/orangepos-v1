@@ -29,6 +29,7 @@ type Props = {
   emailGroups: EmailRecipientGroups;
   onRecordHandover: (record: HandoverRecord) => Promise<void>;
   onEmailGroupsChange: (groups: EmailRecipientGroups) => void;
+  onHandoverComplete?: () => void;
 };
 
 function dateLabel(date: Date, period: RevenuePeriod): string {
@@ -72,7 +73,7 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordHandover, onEmailGroupsChange }: Props) {
+export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordHandover, onEmailGroupsChange, onHandoverComplete }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -162,6 +163,7 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
     } finally {
       setBusy(false);
       recordGuard.current = false;
+      if (handoverSaved) onHandoverComplete?.();
     }
   };
 

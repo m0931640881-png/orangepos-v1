@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 8;
+export const POS_BACKUP_VERSION = 9;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 const id = z.string().min(1).max(200);
@@ -80,6 +80,8 @@ const stateSchema = z.object({
     reportPeriod: z.enum(["day", "month", "year"]),
     reportLabel: z.string().max(100),
   }).strict()).max(100000).optional(),
+  employees: z.array(z.object({ id, employeeNumber: z.string().min(1).max(100), name: z.string().min(1).max(200) }).strict()).max(1000).optional(),
+  attendanceRecords: z.array(z.object({ id, employeeId: id, clockIn: z.string().datetime(), clockOut: z.string().datetime().optional() }).strict()).max(1000000).optional(),
   merchantProfile: z.object({
     businessName: z.string().max(200),
     contactName: z.string().max(200),
@@ -126,13 +128,21 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),
 }).strict().superRefine((backup, context) => {
   const categoryIds = new Set(backup.state.categories.map((category) => category.id));
   const groupIds = new Set(backup.state.groups.map((group) => group.id));
+  const employeeIds = new Set<string>();
+  const employeeNumbers = new Set<string>();
+  for (const employee of backup.state.employees ?? []) {
+    const normalizedNumber = employee.employeeNumber.trim().toLocaleLowerCase();
+    if (employeeNumbers.has(normalizedNumber)) context.addIssue({ code: "custom", message: "員工工號必須唯一", path: ["state", "employees"] });
+    employeeNumbers.add(normalizedNumber);
+    employeeIds.add(employee.id);
+  }
   for (const product of backup.state.products) {
     if (product.categoryId && !categoryIds.has(product.categoryId)) {
       context.addIssue({ code: "custom", message: "商品分類參照不存在", path: ["state", "products", product.id, "categoryId"] });
@@ -143,6 +153,10 @@ const backupSchema = z.object({
     if (product.imageUri && !backup.images[product.imageUri]) {
       context.addIssue({ code: "custom", message: "商品圖片資料未包含於備份", path: ["images", product.imageUri] });
     }
+  }
+  for (const attendance of backup.state.attendanceRecords ?? []) {
+    if (!employeeIds.has(attendance.employeeId)) context.addIssue({ code: "custom", message: "打卡紀錄參照的員工不存在", path: ["state", "attendanceRecords", attendance.id, "employeeId"] });
+    if (attendance.clockOut && Date.parse(attendance.clockOut) < Date.parse(attendance.clockIn)) context.addIssue({ code: "custom", message: "下班時間不可早於上班時間", path: ["state", "attendanceRecords", attendance.id, "clockOut"] });
   }
   for (const [imageUri, image] of Object.entries(backup.images)) {
     if (!hasImageSignature(image)) context.addIssue({ code: "custom", message: "商品圖片內容無效", path: ["images", imageUri] });

@@ -48,6 +48,8 @@ export const seedState: PosState = normalizePosState({
   orders: [],
   emailGroups: ["", ""],
   handoverRecords: [],
+  employees: [],
+  attendanceRecords: [],
   merchantProfile: { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" },
   productDisplay: { showImages: true, fontSize: "medium" },
   printerSettings: createDefaultPrinterSettings(),
