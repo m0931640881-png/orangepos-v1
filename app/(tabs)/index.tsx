@@ -3,7 +3,7 @@ import { Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressabl
 import * as ImagePicker from "expo-image-picker";
 import { File, Paths } from "expo-file-system";
 import { mergeProductSpreadsheet } from "@/lib/pos/product-catalog-spreadsheet";
-import { syncModifierGroupProducts } from "@/lib/pos/modifier-products";
+import { filterModifierProductsByCategory, syncModifierGroupProducts, toggleModifierCategorySelection, UNASSIGNED_PRODUCT_CATEGORY_ID } from "@/lib/pos/modifier-products";
 import { exportProductWorkbook, selectProductWorkbook } from "@/lib/pos/product-catalog-files";
 import { cartTotal, lineTotal, money } from "@/lib/pos/types";
 import type { CartLine, Category, Choice, DiningMode, MerchantProfile, ModifierGroup, Order, PosState, Product } from "@/lib/pos/types";
@@ -45,6 +45,7 @@ export default function HomeScreen() {
   const [formCategory, setFormCategory] = useState("");
   const [formGroupIds, setFormGroupIds] = useState<string[]>([]);
   const [formProductIds, setFormProductIds] = useState<string[]>([]);
+  const [formProductCategoryId, setFormProductCategoryId] = useState("");
   const [formRequired, setFormRequired] = useState(true);
   const [formMulti, setFormMulti] = useState(false);
   const [formOptionText, setFormOptionText] = useState("");
@@ -65,6 +66,21 @@ export default function HomeScreen() {
   const serialText = String((data?.orders.filter(order => order.mode === mode).length ?? 0) + 1).padStart(3, "0");
   const orderNumber = `${mode === "內用" ? "D" : mode === "外帶" ? "T" : "P"}${serialText}`;
   const visibleProducts = useMemo(() => (data?.products ?? []).filter(p => p.active && (categoryId === "all" || p.categoryId === categoryId)), [data, categoryId]);
+  const modifierCategoryIds = useMemo(() => data?.categories.map(category => category.id) ?? [], [data?.categories]);
+  const modifierAssignmentCategories = useMemo(() => {
+    if (!data) return [];
+    const knownCategoryIds = new Set(data.categories.map(category => category.id));
+    const hasUncategorizedProducts = data.products.some(product => !knownCategoryIds.has(product.categoryId));
+    return hasUncategorizedProducts
+      ? [...data.categories, { id: UNASSIGNED_PRODUCT_CATEGORY_ID, name: "未分類", color: C.gray, sort: data.categories.length }]
+      : data.categories;
+  }, [data]);
+  const modifierAssignmentProducts = useMemo(
+    () => filterModifierProductsByCategory(data?.products ?? [], formProductCategoryId, modifierCategoryIds),
+    [data?.products, formProductCategoryId, modifierCategoryIds],
+  );
+  const modifierAssignmentAllSelected = modifierAssignmentProducts.length > 0
+    && modifierAssignmentProducts.every(product => formProductIds.includes(product.id));
   const patchData = useCallback((fn: (s: PosState) => PosState) => setData(s => s ? fn(s) : s), []);
   const show = (p: Panel) => setPanel(p);
   const groupById = (id: string) => data?.groups.find(g => g.id === id);
@@ -151,7 +167,33 @@ export default function HomeScreen() {
   };
 
   const openForm = (kind: Panel, item?: any) => {
-    setFormId(item?.id ?? null); setFormImageUri(item?.imageUri); setFormName(item?.name ?? ""); setFormPrice(item?.price != null ? String(item.price) : ""); setFormSubtitle(item?.subtitle ?? ""); setFormCategory(item?.categoryId ?? data?.categories[0]?.id ?? ""); setFormGroupIds(item?.groupIds ?? []); setFormProductIds(kind === "group-form" && item?.id ? (data?.products ?? []).filter((product) => product.groupIds.includes(item.id)).map((product) => product.id) : []); setFormRequired(item?.required ?? true); setFormMulti(item?.multi ?? false); setFormOptionText(item?.options?.map((o:any)=>`${o.name}:${o.price}`).join("\n")??"");show(kind);
+    const categories = data?.categories ?? [];
+    const products = data?.products ?? [];
+    const selectedProductIds = kind === "group-form" && item?.id
+      ? products.filter(product => product.groupIds.includes(item.id)).map(product => product.id)
+      : [];
+    const firstSelectedProduct = products.find(product => selectedProductIds.includes(product.id));
+    const firstCategoryWithProducts = categories.find(category => products.some(product => product.categoryId === category.id))?.id;
+    const hasUncategorizedProducts = products.some(product => !categories.some(category => category.id === product.categoryId));
+    const defaultAssignmentCategoryId = firstSelectedProduct
+      ? categories.some(category => category.id === firstSelectedProduct.categoryId)
+        ? firstSelectedProduct.categoryId
+        : UNASSIGNED_PRODUCT_CATEGORY_ID
+      : firstCategoryWithProducts ?? categories[0]?.id ?? (hasUncategorizedProducts ? UNASSIGNED_PRODUCT_CATEGORY_ID : "");
+
+    setFormId(item?.id ?? null);
+    setFormImageUri(item?.imageUri);
+    setFormName(item?.name ?? "");
+    setFormPrice(item?.price != null ? String(item.price) : "");
+    setFormSubtitle(item?.subtitle ?? "");
+    setFormCategory(item?.categoryId ?? categories[0]?.id ?? "");
+    setFormGroupIds(item?.groupIds ?? []);
+    setFormProductIds(selectedProductIds);
+    setFormProductCategoryId(kind === "group-form" ? defaultAssignmentCategoryId : "");
+    setFormRequired(item?.required ?? true);
+    setFormMulti(item?.multi ?? false);
+    setFormOptionText(item?.options?.map((option: any) => `${option.name}:${option.price}`).join("\n") ?? "");
+    show(kind);
   };
   const pickImage = async () => {
     const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:["images"],allowsEditing:true,aspect:[1,1],quality:0.85});
@@ -279,17 +321,31 @@ export default function HomeScreen() {
               <Pressable onPress={()=>setFormMulti(v=>!v)} style={[s.tableChip,formMulti&&s.tableSelected]}><Text style={[s.tableText,formMulti&&s.tableTextSelected]}>{formMulti?"多選":"單選"}</Text></Pressable>
             </View>
             <Text style={s.fieldLabel}>套用商品</Text>
-            <Text style={s.sectionCaption}>選取要使用「{formName || "此客製群組"}」的商品；取消勾選則不套用。</Text>
+            <Text style={s.sectionCaption}>選取要使用「{formName || "此客製群組"}」的商品；請先選分類，再勾選商品。</Text>
             <Text style={[s.sectionCaption,{color:C.orangeDark,fontWeight:"800",marginBottom:5}]}>{formProductIds.length} 項已選擇</Text>
-            {data.products.length===0?<Text style={s.sectionCaption}>尚未建立商品，請先新增商品後再套用。</Text>:data.products.map(product=>{
-              const selected=formProductIds.includes(product.id);
-              const categoryName=data.categories.find(category=>category.id===product.categoryId)?.name??"未分類";
-              return <Pressable key={product.id} accessibilityRole="checkbox" accessibilityLabel={`套用客製化至 ${product.name}`} accessibilityState={{checked:selected}} onPress={()=>setFormProductIds(ids=>ids.includes(product.id)?ids.filter(id=>id!==product.id):[...ids,product.id])} style={[s.manageRow,{paddingHorizontal:8,borderRadius:9},selected&&{backgroundColor:C.pale,borderColor:C.orange}]}>
-                <View style={{width:20,height:20,borderRadius:6,borderWidth:1,borderColor:selected?C.orange:C.line,backgroundColor:selected?C.orange:"white",alignItems:"center",justifyContent:"center"}}><Text style={{color:"white",fontSize:13,fontWeight:"900"}}>{selected?"✓":""}</Text></View>
-                <View style={{flex:1}}><Text style={[s.manageName,selected&&{color:C.orangeDark}]}>{product.name}</Text><Text style={s.sectionCaption}>{categoryName}</Text></View>
-                <Text style={{fontSize:11,fontWeight:"800",color:selected?C.orangeDark:C.muted}}>{selected?"已套用":"選取"}</Text>
+            <View style={s.formChips}>{modifierAssignmentCategories.map(category=>{
+              const categoryProductCount=filterModifierProductsByCategory(data.products,category.id,modifierCategoryIds).length;
+              const active=formProductCategoryId===category.id;
+              return <Pressable key={category.id} accessibilityRole="button" accessibilityState={{selected:active}} onPress={()=>setFormProductCategoryId(category.id)} style={[s.tableChip,active&&s.tableSelected]}>
+                <Text style={[s.tableText,active&&s.tableTextSelected]}>{category.name} · {categoryProductCount}</Text>
               </Pressable>;
-            })}
+            })}</View>
+            {modifierAssignmentCategories.length===0?<Text style={s.sectionCaption}>尚未建立商品，請先新增商品後再套用。</Text>:!formProductCategoryId?<Text style={s.sectionCaption}>請先選擇分類以載入商品。</Text>:<>
+              <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
+                <Text style={s.sectionCaption}>{modifierAssignmentCategories.find(category=>category.id===formProductCategoryId)?.name}商品</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={modifierAssignmentAllSelected?"取消全選目前分類商品":"全選目前分類商品"} disabled={!modifierAssignmentProducts.length} onPress={()=>setFormProductIds(ids=>toggleModifierCategorySelection(ids,modifierAssignmentProducts))} style={[s.secondaryBtn,{paddingVertical:6,paddingHorizontal:12},!modifierAssignmentProducts.length&&{opacity:0.5}]}>
+                  <Text style={s.secondaryText}>{modifierAssignmentAllSelected?"取消全選":"全選"}</Text>
+                </Pressable>
+              </View>
+              {modifierAssignmentProducts.length===0?<Text style={s.sectionCaption}>{data.products.length===0?"尚未建立商品，請先新增商品後再套用。":"此分類尚無商品。"}</Text>:modifierAssignmentProducts.map(product=>{
+                const selected=formProductIds.includes(product.id);
+                return <Pressable key={product.id} accessibilityRole="checkbox" accessibilityLabel={`套用客製化至 ${product.name}`} accessibilityState={{checked:selected}} onPress={()=>setFormProductIds(ids=>ids.includes(product.id)?ids.filter(id=>id!==product.id):[...ids,product.id])} style={[s.manageRow,{paddingHorizontal:8,borderRadius:9},selected&&{backgroundColor:C.pale,borderColor:C.orange}]}>
+                  <View style={{width:20,height:20,borderRadius:6,borderWidth:1,borderColor:selected?C.orange:C.line,backgroundColor:selected?C.orange:"white",alignItems:"center",justifyContent:"center"}}><Text style={{color:"white",fontSize:13,fontWeight:"900"}}>{selected?"✓":""}</Text></View>
+                  <View style={{flex:1}}><Text style={[s.manageName,selected&&{color:C.orangeDark}]}>{product.name}</Text><Text style={s.sectionCaption}>{fmt(product.price)}</Text></View>
+                  <Text style={{fontSize:11,fontWeight:"800",color:selected?C.orangeDark:C.muted}}>{selected?"已套用":"選取"}</Text>
+                </Pressable>;
+              })}
+            </>}
           </>}
         </ScrollView>
         <View style={s.formFooter}><Pressable onPress={()=>show(panel==="product-form"?"products":panel==="category-form"?"categories":panel==="group-form"?"modifiers":"tables")} style={s.secondaryBtn}><Text style={s.secondaryText}>取消</Text></Pressable><Pressable onPress={saveForm} style={s.primaryBtn}><Text style={s.primaryText}>儲存</Text></Pressable></View>

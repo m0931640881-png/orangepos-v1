@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { syncModifierGroupProducts } from "../lib/pos/modifier-products";
+import {
+  filterModifierProductsByCategory,
+  syncModifierGroupProducts,
+  toggleModifierCategorySelection,
+  UNASSIGNED_PRODUCT_CATEGORY_ID,
+} from "../lib/pos/modifier-products";
 import type { Product } from "../lib/pos/types";
 
 const products: Product[] = [
@@ -9,6 +14,31 @@ const products: Product[] = [
 ];
 
 describe("客製群組套用商品", () => {
+  it("依分類只回傳該分類商品，未選分類時不顯示全部商品", () => {
+    expect(filterModifierProductsByCategory(products, "drink", ["drink", "food"]).map((product) => product.id))
+      .toEqual(["no-group"]);
+    expect(filterModifierProductsByCategory(products, "", ["drink", "food"])).toEqual([]);
+  });
+
+  it("未分類篩選包含分類已不存在或尚未指定的商品", () => {
+    const unassigned = { ...products[0]!, id: "unassigned", categoryId: "" };
+
+    expect(filterModifierProductsByCategory(
+      [...products, unassigned],
+      UNASSIGNED_PRODUCT_CATEGORY_ID,
+      ["drink", "food"],
+    ).map((product) => product.id)).toEqual(["unassigned"]);
+  });
+
+  it("全選及取消全選只影響目前分類並保留其他分類勾選", () => {
+    const drinkProducts = filterModifierProductsByCategory(products, "drink", ["drink", "food"]);
+    const selected = toggleModifierCategorySelection(["other-category-product"], drinkProducts);
+    const cleared = toggleModifierCategorySelection(selected, drinkProducts);
+
+    expect(selected).toEqual(["other-category-product", "no-group"]);
+    expect(cleared).toEqual(["other-category-product"]);
+  });
+
   it("新增勾選商品的關聯，移除取消勾選商品的關聯，並保留其他群組", () => {
     const result = syncModifierGroupProducts(products, "spicy", ["no-group", "other-group"]);
 
