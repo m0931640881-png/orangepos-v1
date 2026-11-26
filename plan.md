@@ -6,7 +6,7 @@
 
 ## 實作方式
 
-沿用既有 Expo Router、React Native、TypeScript 與 NativeWind，不替換固定 Mobile 範本、不新增登入流程或線上訂單 API。以 `expo-sqlite` 建立 App 裝置端資料庫，於 SQLite 保存商品、分類、客製群組與選項、桌號、訂單、付款明細及點餐偏好；啟動時建立本機資料表並載入範例資料（僅在空資料庫首次執行）。商品圖片由相簿選取，複製到 App 私有文件目錄後，SQLite 只保存本機檔案 URI。新增 Expo Image Picker 與 Expo File System 所需相容套件。所有讀寫都由本機資料存取層執行，不送往 API、Managed Database 或其他雲端服務，也不提供雲端同步。
+沿用既有 Expo Router、React Native、TypeScript 與 NativeWind，不替換固定 Mobile 範本、不新增登入流程或雲端訂單 API。以 `expo-sqlite` 建立 App 裝置端資料庫，於 SQLite 保存商品、分類、客製群組與選項、桌號、訂單、付款明細及點餐偏好；啟動時建立本機資料表並載入範例資料（僅在空資料庫首次執行）。商品圖片由相簿選取，複製到 App 私有文件目錄後，SQLite 只保存本機檔案 URI。新增 Expo Image Picker 與 Expo File System 所需相容套件。所有 POS 業務資料寫入本機資料存取層，不送往雲端 API、Managed Database 或其他雲端服務，也不提供雲端同步。另由 Android 收銀平板在 POS 前景運作時提供同 Wi‑Fi 顧客下單的本機 LAN HTTP 服務。
 
 Mobile 固定範本會啟用受管控的伺服器與資料庫資源；這是平台初始化設定。本 POS 不將其作為業務資料儲存，不連線執行 POS 資料寫入，且不得將本機資料同步到該資源。所有商品、圖片、客製設定及訂單紀錄均留在使用者裝置。
 
@@ -98,7 +98,7 @@ Mobile 固定範本會啟用受管控的伺服器與資料庫資源；這是平�
 
 ## 約束與交付
 
-保留 Expo Mobile 固定 8081 Metro 與 3000 API 埠及平台啟動方式；POS 功能只用 SQLite 和裝置私有檔案，不將任何業務資料寫入雲端資料庫或 API，也不做雲端同步。固定範本的平台後端／資料庫資源不作為 POS 資料來源。此範圍提供可操作的付款登記，不包含外部刷卡／電子支付閘道。先完成工作台、客製、管理、桌號與付款的核心流程，再執行 TypeScript 檢查及相關建置檢查；依 WebDev 專案規範保存版本。
+保留 Expo Mobile 固定 8081 Metro 與 3000 API 埠及平台啟動方式；POS 業務資料只用本機 SQLite 和裝置私有檔案，不將任何業務資料寫入雲端資料庫或 API，也不做雲端同步。平板上的本機 LAN 點餐 API 只提供菜單並把顧客訂單送入同一台裝置的待接單佇列，不是雲端中介；固定範本的平台後端／資料庫資源不作為 POS 資料來源。此範圍提供可操作的人工付款登記，不包含外部刷卡／電子支付閘道。完成後執行 TypeScript 檢查、相關單元測試及建置檢查，再依 WebDev 專案規範保存版本。
 
 
 ## 本機 JSON 備份與還原
@@ -109,6 +109,16 @@ Mobile 固定範本會啟用受管控的伺服器與資料庫資源；這是平�
 ## 儲存平台界線
 
 原生 iOS／Android App 使用 `expo-sqlite` 建立裝置端 SQLite 資料庫，商品圖片複製至 App 私有文件目錄；Android `allowBackup` 關閉，iOS App 文件目錄於啟動時標記為排除 iCloud 備份。收件人設定也跟隨現有本機狀態 JSON 保存。Excel 活頁簿在裝置／瀏覽器本機產生；使用者選擇寄送後才交由自己的郵件程式處理，不由 POS 後端代寄。POS 畫面不呼叫 Starter 的雲端資料庫或 API。由於 Expo Preview 在瀏覽器端不提供相同的原生 SQLite 原生模組，Web Preview 以瀏覽器 `localStorage` 作為僅在該瀏覽器設定檔中有效的本機預覽儲存；此 Web 預覽資料不會同步至裝置 SQLite 或雲端服務。原生版裝置照片寫入行為需在具備相簿權限的真機 Expo Go／原生建置上使用。
+
+## 同 Wi‑Fi 自助掃碼點餐（2026-11-26）
+
+- **服務範圍**：Android 收銀平板是唯一店內主機；顧客手機必須連到能互通的同一 Wi‑Fi。使用 `react-native-tcp-socket` 在裝置上監聽 `0.0.0.0:8765`，提供手機版顧客頁、`GET /api/menu` 與 `POST /api/orders`。不呼叫雲端 API／資料庫，不開遠端下單，不做 LINE 通知，也不提供管理 API。
+- **啟停與網路**：員工登入後須從工作台手動啟動／停止本機服務。此 TCP listener 運作於 React Native 前景 runtime；App 切到背景或離開即停止，不能宣稱螢幕關閉、重啟或白牌廠商省電清理後仍能常駐。Android 原生端以 Expo Network 取得並限制為 RFC1918 私有 IPv4；Web Preview 與 iOS 均使用明確不支援的 stub，不查詢第三方公網 IP。工作台顯示當前區網位址並可重新讀取；為避免 DHCP 改址使 QR 失效，須提醒使用者在路由器保留平板 IP。
+- **QR 與顧客流程**：為已建立桌號顯示內用 QR，另提供外帶 QR；連結只帶模式及必要桌號，不放管理密鑰或顧客個資。顧客頁讀取本機菜單、選商品／客製與數量、送出後提示「下單後請至櫃檯結帳」。不向顧客頁輸出商品本機圖片 URI，停用商品不可下單。
+- **資料驗證**：顧客只傳商品與客製識別碼、數量、桌號／模式及備註；收銀 App 依 SQLite 菜單重新驗證商品、商品－客製群組關聯、必選／單選／多選規則與數量限制，並重新計算價格，不信任客戶端價格。使用 client idempotency key 阻止瀏覽器重送建立重複訂單。
+- **待接單與收銀**：下單後以「待接單」銷售單及狀態歷程寫入本機 SQLite，並納入 JSON 備份 v12；仍相容匯入 v1–v11。POS 顯示待接單與品項明細；按「接單」後將同一單更新為「已接單」，把品項與客製內容放入新的購物車。若現有購物車非空，先要求收銀完成或清空，不可覆蓋；App 重啟後可從已接單單據恢復。接單不表示付款；只有人工收款成功才更新同一單為「已結帳」並記錄付款，不另建一筆銷售單或提前計入營收。
+- **專案結構**：`lib/pos/lan-order-server.android.ts` 管理 Android TCP listener，`.ios.ts` 與一般 `.ts` 分別明確回報 iOS／Web 不支援；`lib/pos/customer-order-page.ts` 提供同源本機顧客 HTML；`lib/pos/qr-order.ts` 驗證送單、重算金額、去重、接單與原單人工結帳；`lib/pos/lan-order-server.types.ts` 保存跨平台服務契約與私有 IPv4 驗證；`components/pos/QrOrderingPanel.tsx` 管理啟停、IP、QR 與限制提示；`components/pos/SalesDocuments.tsx` 提供待接單操作；`lib/pos/types.ts`、`database.ts`、`backup.ts` 擴充訂單來源、持久化及 v12 備份；`app/(tabs)/index.tsx` 串接前景服務生命週期、購物車隔離與既有人工收銀。
+- **建置與驗證邊界**：TCP 原生模組不屬 Expo Go 能力，須由 Dashboard 產生含原生模組的 Android 自訂建置；Sandbox 不執行 Android release build。平板品牌／完整型號未知，Android 7 安裝、ABI、同 Wi‑Fi 可達性、路由器 client isolation、背景／鎖屏及長時間多筆接單，均須在實際白牌平板與店內路由器端到端測試後才能確認。
 
 
 ## 打印機管理重做、連線設定與 ESC/POS 相容性

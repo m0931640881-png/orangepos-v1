@@ -8,6 +8,7 @@ export type DiningMode = "內用" | "外帶" | "電話";
 export type OrderStatus = "待接單" | "已接單" | "已結帳" | "已反結帳" | "已退貨";
 export type OrderStatusEvent = { status: OrderStatus; changedAt: string };
 export type OrderItemReturnEvent = { lineId: string; quantity: number; returnedAt: string };
+export type OrderSource = "pos" | "qr";
 export type Order = {
   id: string;
   number: string;
@@ -19,6 +20,9 @@ export type Order = {
   status?: OrderStatus;
   statusHistory?: OrderStatusEvent[];
   itemReturns?: OrderItemReturnEvent[];
+  source?: OrderSource;
+  clientRequestId?: string;
+  acceptedAt?: string;
   lines: CartLine[];
   subtotal: number;
   payments: { method: string; amount: number }[];
@@ -82,6 +86,8 @@ export type PosState = {
   /** Optional in legacy state and backups before v9; normalized to empty employee and time-clock lists. */
   employees?: Employee[];
   attendanceRecords?: AttendanceRecord[];
+  /** ID of the accepted unpaid QR order currently loaded in the cashier cart. */
+  activeQrOrderId?: string;
   /** Optional in persisted legacy state and backups before v6; normalized to blank local fields. */
   merchantProfile?: MerchantProfile;
   /** Optional in persisted legacy state and backups before v7; normalized to visible images and medium text. */
@@ -225,6 +231,8 @@ export function normalizePosState(state: PosState): PosState {
   const groups = state.emailGroups;
   const profile = state.merchantProfile;
   const display = state.productDisplay;
+  const activeQrOrder = state.orders.find((order) => order.id === state.activeQrOrderId && order.source === "qr" && order.status === "已接單")
+    ?? state.orders.find((order) => order.source === "qr" && order.status === "已接單");
   return {
     ...state,
     products: state.products.map((product) => ({ ...product, printLabel: typeof product.printLabel === "boolean" ? product.printLabel : false })),
@@ -234,6 +242,7 @@ export function normalizePosState(state: PosState): PosState {
     handoverRecords: Array.isArray(state.handoverRecords) ? state.handoverRecords : [],
     employees: Array.isArray(state.employees) ? state.employees.filter((employee) => employee && typeof employee.id === "string" && typeof employee.employeeNumber === "string" && typeof employee.name === "string") : [],
     attendanceRecords: Array.isArray(state.attendanceRecords) ? state.attendanceRecords.filter((record) => record && typeof record.id === "string" && typeof record.employeeId === "string" && typeof record.clockIn === "string" && (record.clockOut === undefined || typeof record.clockOut === "string")) : [],
+    activeQrOrderId: activeQrOrder?.id,
     merchantProfile: {
       businessName: String(profile?.businessName ?? ""),
       contactName: String(profile?.contactName ?? ""),

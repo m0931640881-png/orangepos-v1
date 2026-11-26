@@ -15,6 +15,7 @@ type SalesDocumentsProps = {
   emailGroups: EmailRecipientGroups;
   onStatusChange: (orderId: string) => Promise<void>;
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
+  onAcceptQrOrder: (orderId: string) => Promise<void>;
 };
 
 const statusColors: Record<OrderStatus, { background: string; text: string }> = {
@@ -52,7 +53,7 @@ function ActionButton({ label, onPress, tone = "normal" }: { label: string; onPr
 const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
 
-export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemReturn }: SalesDocumentsProps) {
+export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemReturn, onAcceptQrOrder }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
   const [emailGroup, setEmailGroup] = useState<0 | 1>(0);
@@ -63,6 +64,8 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
   const [pendingStatus, setPendingStatus] = useState<ReversalStatus | null>(null);
   const [pendingItemReturnId, setPendingItemReturnId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [acceptBusyOrderId, setAcceptBusyOrderId] = useState<string | null>(null);
+  const [acceptError, setAcceptError] = useState("");
   const [error, setError] = useState("");
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? null;
   const today = localDateStart(new Date());
@@ -139,6 +142,19 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
     setPendingItemReturnId(lineId);
     setError("");
     setView("confirm");
+  };
+
+  const loadQrOrder = async (orderId: string) => {
+    if (acceptBusyOrderId) return;
+    setAcceptBusyOrderId(orderId);
+    setAcceptError("");
+    try {
+      await onAcceptQrOrder(orderId);
+    } catch (cause) {
+      setAcceptError(cause instanceof Error ? cause.message : "掃碼訂單未載入；原購物車未變更。");
+    } finally {
+      setAcceptBusyOrderId(null);
+    }
   };
 
   const confirmStatusChange = async () => {
@@ -254,9 +270,11 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
         <Text style={styles.sectionTitle}>狀態歷程</Text>
         {history.map((event, index) => <View key={`${event.status}-${event.changedAt}-${index}`} style={styles.historyRow}><View style={styles.historyDot}/><Text style={styles.metaText}>{event.status}　{orderTime(event.changedAt)}</Text></View>)}
         <View style={styles.detailActions}>
+          {selectedOrder.source === "qr" && (status === "待接單" || status === "已接單") ? <ActionButton label={acceptBusyOrderId === selectedOrder.id ? "處理中…" : status === "待接單" ? "✓　接單並載入收銀" : "↻　恢復收銀車"} onPress={() => void loadQrOrder(selectedOrder.id)}/> : null}
           {status === "已結帳" ? <ActionButton label="↶　反結帳" tone="danger" onPress={() => askForStatusChange("已反結帳")}/> : null}
           <ActionButton label="▣　單據預覽" onPress={() => setView("receipt")}/>
         </View>
+        {!!acceptError && <Text accessibilityLiveRegion="polite" style={styles.errorText}>{acceptError}</Text>}
       </View>
     </View>;
   }
@@ -299,11 +317,13 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
         <View style={styles.listTotalRow}><Text style={styles.totalLabel}>訂單金額</Text><Text style={styles.totalAmount}>{money(order.subtotal)}</Text></View>
         <View style={styles.actionRow}>
           <ActionButton label="◎　查看詳情" onPress={() => openOrder(order, "details")}/>
+          {order.source === "qr" && (status === "待接單" || status === "已接單") ? <ActionButton label={acceptBusyOrderId === order.id ? "處理中…" : status === "待接單" ? "✓　接單並載入收銀" : "↻　恢復收銀車"} onPress={() => void loadQrOrder(order.id)}/> : null}
           {canChangeStatus ? <>
             <ActionButton label="↶　反結帳" tone="danger" onPress={() => { setSelectedOrderId(order.id); askForStatusChange("已反結帳"); }}/>
           </> : null}
           <ActionButton label="▣　單據預覽" onPress={() => openOrder(order, "receipt")}/>
         </View>
+        {!!acceptError && <Text accessibilityLiveRegion="polite" style={styles.errorText}>{acceptError}</Text>}
       </View>;
     }) : <View style={styles.emptyState}><Text style={styles.emptyTitle}>此狀態沒有本機單據</Text><Text style={styles.emptyCopy}>{filter === "全部" ? "完成付款後，銷售單據會顯示在這裡。" : `目前沒有「${filter}」的銷售單據。`}</Text></View>}
   </View>;
