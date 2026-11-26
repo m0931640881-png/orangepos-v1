@@ -35,8 +35,6 @@ export function PrinterManagement({ settings, categories, products, onChange, on
     devices: settings.devices.map((device) => device.id === deviceId ? { ...device, ...patch } : device),
   });
   const createDevice = (name: string): PrinterDevice => ({ id: makeId("printer"), name, brand: "", model: "", connection: "unset", protocol: "unknown", address: "", port: null });
-  const updateReceiptDevice = (deviceId: string | null) => onChange({ ...settings, receipt: { ...settings.receipt, deviceId } });
-  const updateLabelDevice = (deviceId: string | null) => onChange({ ...settings, label: { ...settings.label, deviceId } });
   const updateKitchenRoutes = (routes: KitchenPrinterRoute[]) => onChange({ ...settings, kitchen: { ...settings.kitchen, routes } });
   const updateReceiptLayout = (patch: Partial<PrinterLayout>) => onChange({ ...settings, receipt: { ...settings.receipt, layout: { ...settings.receipt.layout, ...patch } } });
   const updateKitchenLayout = (patch: Partial<PrinterLayout>) => onChange({ ...settings, kitchen: { ...settings.kitchen, layout: { ...settings.kitchen.layout, ...patch } } });
@@ -69,7 +67,13 @@ export function PrinterManagement({ settings, categories, products, onChange, on
       <ChoiceRow label="輸出內容" value={settings.receipt.outputMode} options={[
         { value: "receipt", label: "打印收據" }, { value: "invoice", label: "打印電子發票" }, { value: "both", label: "兩者都打印" },
       ]} onChange={(outputMode) => onChange({ ...settings, receipt: { ...settings.receipt, outputMode } })} />
-      <DeviceSelector devices={settings.devices} value={settings.receipt.deviceId} onChange={updateReceiptDevice} onAdd={() => addDeviceForModule("receipt")} label="收據／發票印表機" />
+      <View style={s.controlBlock}>
+        <Text style={s.fieldLabel}>收據／發票印表機</Text>
+        <Pressable accessibilityRole="button" style={s.addSmallButton} onPress={() => addDeviceForModule("receipt")}>
+          <Text style={s.addSmallText}>＋ 新增打印機</Text>
+        </Pressable>
+        <Text style={s.helpText}>新增後會直接設為收據／發票印表機。</Text>
+      </View>
       {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <InvoiceSetup settings={settings} onChange={onChange} />}
@@ -81,7 +85,6 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         const device = settings.devices.find((candidate) => candidate.id === route.deviceId);
         return <View key={route.id} style={s.routeCard}>
           <View style={s.rowBetween}><Text style={s.cardTitle}>廚房機 {index + 1}</Text><Pressable onPress={() => updateKitchenRoutes(settings.kitchen.routes.filter((item) => item.id !== route.id))} style={s.removeButton}><Text style={s.removeText}>移除此路由</Text></Pressable></View>
-          <DeviceSelector devices={settings.devices} value={route.deviceId} onChange={(deviceId) => updateRoute(route.id, { deviceId: deviceId ?? "" })} onAdd={addKitchenPrinter} label="指定印表機" />
           {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} />}
           <Text style={s.fieldLabel}>依分類分流（選取分類後，該分類商品會送到此機）</Text>
           <View style={s.chips}>{categories.map((category) => <ToggleChip key={category.id} label={category.name} selected={route.categoryIds.includes(category.id)} onPress={() => updateRoute(route.id, { categoryIds: toggleId(route.categoryIds, category.id) })} />)}</View>
@@ -99,7 +102,13 @@ export function PrinterManagement({ settings, categories, products, onChange, on
       <ChoiceRow label="貼紙尺寸" value={settings.label.size} options={[
         { value: "35x25", label: "35 × 25 mm" }, { value: "40x30", label: "40 × 30 mm" },
       ]} onChange={(size) => onChange({ ...settings, label: { ...settings.label, size: size as LabelSize } })} />
-      <DeviceSelector devices={settings.devices} value={settings.label.deviceId} onChange={updateLabelDevice} onAdd={() => addDeviceForModule("label")} label="標籤印表機" />
+      <View style={s.controlBlock}>
+        <Text style={s.fieldLabel}>標籤印表機</Text>
+        <Pressable accessibilityRole="button" style={s.addSmallButton} onPress={() => addDeviceForModule("label")}>
+          <Text style={s.addSmallText}>＋ 新增打印機</Text>
+        </Pressable>
+        <Text style={s.helpText}>新增後會直接設為標籤機。</Text>
+      </View>
       {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} />}
       <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} />
       <View style={s.productListHeader}><Text style={s.cardTitle}>商品是否打印標籤</Text><Text style={s.helpText}>逐項開啟；預設不打印。</Text></View>
@@ -119,14 +128,6 @@ function SectionTitle({ title, description }: { title: string; description: stri
 
 function ChoiceRow<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
   return <View style={s.controlBlock}><Text style={s.fieldLabel}>{label}</Text><View style={s.choiceRow}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[s.choice, value === option.value && s.choiceSelected]}><Text style={[s.choiceText, value === option.value && s.choiceTextSelected]}>{option.label}</Text></Pressable>)}</View></View>;
-}
-
-function DeviceSelector({ devices, value, onChange, onAdd, label }: { devices: PrinterDevice[]; value: string | null; onChange: (id: string | null) => void; onAdd: () => void; label: string }) {
-  return <View style={s.controlBlock}><Text style={s.fieldLabel}>{label}</Text><View style={s.chips}>
-    {devices.map((device) => <ToggleChip key={device.id} label={device.name || device.model || "未命名印表機"} selected={value === device.id} onPress={() => onChange(device.id)} />)}
-    {value !== null && <ToggleChip label="不指定" selected={false} onPress={() => onChange(null)} />}
-    <Pressable style={s.addSmallButton} onPress={onAdd}><Text style={s.addSmallText}>＋ 新增設備</Text></Pressable>
-  </View></View>;
 }
 
 function DeviceEditor({ device, onChange }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void }) {
