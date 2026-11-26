@@ -17,9 +17,12 @@ import { SalesDocuments } from "@/components/pos/SalesDocuments";
 import { HandoverReport } from "@/components/pos/HandoverReport";
 import { AccountManagement } from "@/components/pos/AccountManagement";
 import { PrinterManagement } from "@/components/pos/PrinterManagement";
+import { FeatureAuthorizationModal } from "@/components/pos/FeatureAuthorizationModal";
 import { EInvoiceSettings } from "@/components/pos/EInvoiceSettings";
 import { EmployeeAccessGate } from "@/components/pos/EmployeeAccessGate";
 import { EmployeeAttendancePanel } from "@/components/pos/EmployeeAttendancePanel";
+import { getFeatureAuthorizationForPanel, type FeatureAuthorizationId } from "@/lib/pos/feature-authorization";
+import { hasLocalFeatureActivation } from "@/lib/pos/feature-license";
 import { QrOrders } from "@/components/pos/QrOrders";
 import { getOpenQrOrders, getOrderStatus, returnOrderLine, transitionSettledOrder } from "@/lib/pos/orders";
 import { acceptQrOrderInState, prepareQrOrder, QrOrderValidationError, settleQrOrderInState, type PreparedQrOrder } from "@/lib/pos/qr-order";
@@ -48,6 +51,9 @@ export default function HomeScreen() {
   const [note, setNote] = useState("");
   const [adminOpen, setAdminOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+  const [featureAuthorization, setFeatureAuthorization] = useState<FeatureAuthorizationId | null>(null);
+  const pendingFeaturePanelRef = useRef<Panel>(null);
+  const panelRequestIdRef = useRef(0);
   const [productTarget, setProductTarget] = useState<Product | null>(null);
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [draftChoices, setDraftChoices] = useState<Choice[]>([]);
@@ -183,7 +189,47 @@ export default function HomeScreen() {
     return { record: closed, records: updatedRecords };
   };
   const updateProductDisplay = (patch: Partial<NonNullable<PosState["productDisplay"]>>) => patchData(current => ({ ...current, productDisplay: { ...createDefaultProductDisplayPreferences(), ...current.productDisplay, ...patch } }));
-  const show = (p: Panel) => setPanel(p);
+  const show = (p: Panel) => {
+    const requestId = ++panelRequestIdRef.current;
+    if (p === null) {
+      pendingFeaturePanelRef.current = null;
+      setFeatureAuthorization(null);
+      setPanel(null);
+      return;
+    }
+    const feature = getFeatureAuthorizationForPanel(p);
+    if (!feature) {
+      pendingFeaturePanelRef.current = null;
+      setFeatureAuthorization(null);
+      setPanel(p);
+      return;
+    }
+    pendingFeaturePanelRef.current = p;
+    void hasLocalFeatureActivation(feature).then((activated) => {
+      if (requestId !== panelRequestIdRef.current) return;
+      if (activated) {
+        pendingFeaturePanelRef.current = null;
+        setFeatureAuthorization(null);
+        setPanel(p);
+      } else {
+        setFeatureAuthorization(feature);
+      }
+    }).catch(() => {
+      if (requestId === panelRequestIdRef.current) setFeatureAuthorization(feature);
+    });
+  };
+  const cancelFeatureAuthorization = () => {
+    panelRequestIdRef.current += 1;
+    pendingFeaturePanelRef.current = null;
+    setFeatureAuthorization(null);
+  };
+  const handleFeatureAuthorized = (feature: FeatureAuthorizationId) => {
+    if (feature !== featureAuthorization) return;
+    const target = pendingFeaturePanelRef.current;
+    pendingFeaturePanelRef.current = null;
+    setFeatureAuthorization(null);
+    if (target) setPanel(target);
+  };
   const submitQrOrder = useCallback((payload: unknown): Promise<Order> => {
     const persistOrder = async () => {
       const current = dataRef.current;
@@ -560,7 +606,7 @@ export default function HomeScreen() {
       setCatalogNotice(`商品 Excel 匯入失敗，本機商品未套用：${error instanceof Error ? error.message : "未知錯誤"}`);
     } finally { setCatalogBusy(false); }
   };
-  return <View style={s.root}><StatusBar hidden/>{Header()}
+  return <View style={s.root}><StatusBar hidden/>{Header()}<FeatureAuthorizationModal feature={featureAuthorization} onCancel={cancelFeatureAuthorization} onAuthorized={handleFeatureAuthorized}/>
     <View style={s.body}>{adminOpen&&<ScrollView style={s.adminSide} showsVerticalScrollIndicator><Text style={s.adminTitle}>工作台</Text>{[["商品管理","products"],["分類管理","categories"],["客製管理","modifiers"],["桌號管理","tables"],["掃碼訂單","qr-orders"],["銷售單據","orders"],["同 Wi‑Fi 掃碼點餐","qr"],["員工打卡","staff"],["交接班營收","handover"],["打印機管理","printers"],["電子發票","einvoice"],["帳號管理","account"]].map(([label,key])=><Pressable key={key} onPress={()=>show(key as Panel)} style={s.adminItem}><Text style={s.adminLabel}>{key==="qr-orders"&&openQrOrders.length>0?`掃碼訂單 · ${openQrOrders.length}`:label}</Text><Text style={s.adminArrow}>›</Text></Pressable>)}<Text style={s.localOnly}>● 資料僅存本機</Text></ScrollView>}<View style={[s.cartPanel,{width:compact?(adminOpen?"27%":"31%"):(adminOpen?"23%":"26%")}]}><View style={s.cartHead}><View><Text style={s.cartTitle}>目前點餐</Text><Text style={s.sectionCaption}>{cart.reduce((n,l)=>n+l.quantity,0)} 項商品{loadedQrOrderId?" · 掃碼待結帳":""}</Text></View><View style={s.modeSwitch}>{(["內用","外帶","電話"] as DiningMode[]).map(m=><Pressable key={m} onPress={()=>{setMode(m);if(m!=="內用")setTable("");if(m!=="電話")setPhoneNumber("")}} style={[s.modeBtn,mode===m&&s.modeSelected]}><Text style={[s.modeText,mode===m&&s.modeTextSelected]}>{m}</Text></Pressable>)}</View></View>
       {mode==="內用"&&<View style={s.tableBar}><Text style={s.tableLabel}>桌號</Text><ScrollView horizontal showsHorizontalScrollIndicator={false}>{data.tables.map(t=><Pressable key={t} onPress={()=>setTable(table===t?"":t)} style={[s.tableChip,table===t&&s.tableSelected]}><Text style={[s.tableText,table===t&&s.tableTextSelected]}>{t}</Text></Pressable>)}<Pressable onPress={()=>setTable("")} style={[s.tableChip,!table&&s.tableSelected]}><Text style={[s.tableText,!table&&s.tableTextSelected]}>不指定</Text></Pressable></ScrollView></View>}
       <View style={s.cartList}>{cart.length?cart.map(line=><View key={line.id}>{CartRow({line})}</View>):<View style={s.empty}><Text style={s.emptyTitle}>購物車是空的</Text><Text style={s.sectionCaption}>從右側選擇商品開始點餐</Text></View>}</View>

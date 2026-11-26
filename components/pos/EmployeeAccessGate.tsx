@@ -18,6 +18,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // First-employee setup runs before the protected workspace attendance panel.
   const initialSetup = employees.length === 0;
 
   const login = () => {
