@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parsePosBackup, serializePosBackup } from "../lib/pos/backup";
 import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
-import { normalizeEmailGroups, type PosState } from "../lib/pos/types";
+import { normalizePosState, type PosState } from "../lib/pos/types";
 
 function createBackup() {
   return JSON.parse(serializePosBackup(structuredClone(seedState), {})) as Record<string, any>;
@@ -14,7 +14,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(6);
+    expect(parsed.version).toBe(7);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -66,25 +66,34 @@ describe("POS local JSON backup", () => {
     state.merchantProfile = { businessName: "橘點小館", contactName: "王小明", phone: "02-12345678", email: "shop@example.com", address: "台北市中正區", taxId: "12345678" };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state.merchantProfile).toEqual(state.merchantProfile);
-    expect(normalizeEmailGroups(parsed.state).merchantProfile).toEqual(state.merchantProfile);
+    expect(normalizePosState(parsed.state).merchantProfile).toEqual(state.merchantProfile);
   });
 
-  it("continues to read v1-v5 backups without newer settings and merchant profile", () => {
-    for (const version of [1, 2, 3, 4, 5]) {
+  it("round-trips local product display preferences in v7 backup", () => {
+    const state = structuredClone(seedState);
+    state.productDisplay = { showImages: false, fontSize: "large" };
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.productDisplay).toEqual(state.productDisplay);
+  });
+
+  it("continues to read v1-v6 backups without newer settings and merchant profile", () => {
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       const backup = createBackup();
       backup.version = version;
       delete backup.state.emailGroups;
       delete backup.state.handoverRecords;
       delete backup.state.merchantProfile;
+      delete backup.state.productDisplay;
       backup.state.orders.push({ id: `legacy-${version}`, number: "L001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" });
       const parsed = parsePosBackup(JSON.stringify(backup));
       expect(parsed.version).toBe(version);
       expect(parsed.state.orders[0].status).toBeUndefined();
       expect(getOrderStatus(parsed.state.orders[0])).toBe("已結帳");
-      const normalized = normalizeEmailGroups(parsed.state as PosState);
+      const normalized = normalizePosState(parsed.state as PosState);
       expect(normalized.emailGroups).toEqual(["", ""]);
       expect(normalized.handoverRecords).toEqual([]);
       expect(normalized.merchantProfile?.businessName).toBe("");
+      expect(normalized.productDisplay).toEqual({ showImages: true, fontSize: "medium" });
     }
   });
 

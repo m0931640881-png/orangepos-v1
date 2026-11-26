@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { cartTotal, lineTotal } from "../lib/pos/types";
+import { cartTotal, lineTotal, normalizePosState } from "../lib/pos/types";
 import type { CartLine } from "../lib/pos/types";
+import { seedState } from "../lib/pos/seed";
 
 const line: CartLine = {
   id: "line-1",
@@ -25,5 +26,23 @@ describe("POS 本機訂單金額計算", () => {
 
   it("空購物車的應收為零", () => {
     expect(cartTotal([])).toBe(0);
+  });
+});
+
+describe("POS 點餐顯示偏好", () => {
+  it("舊本機資料缺少偏好時預設顯示圖片及中字級", () => {
+    const legacyState = structuredClone(seedState);
+    delete legacyState.productDisplay;
+    expect(normalizePosState(legacyState).productDisplay).toEqual({ showImages: true, fontSize: "medium" });
+  });
+
+  it("保留隱藏圖片與大字級設定", () => {
+    const state = { ...structuredClone(seedState), productDisplay: { showImages: false, fontSize: "large" as const } };
+    expect(normalizePosState(state).productDisplay).toEqual({ showImages: false, fontSize: "large" });
+  });
+
+  it("無效字級會回復中字級預設", () => {
+    const state = { ...structuredClone(seedState), productDisplay: { showImages: false, fontSize: "huge" as "medium" } };
+    expect(normalizePosState(state).productDisplay).toEqual({ showImages: false, fontSize: "medium" });
   });
 });

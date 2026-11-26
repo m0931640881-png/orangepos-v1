@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { createDefaultMerchantProfile, type PosState } from "./types";
+import { createDefaultMerchantProfile, createDefaultProductDisplayPreferences, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 6;
+export const POS_BACKUP_VERSION = 7;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 const id = z.string().min(1).max(200);
@@ -59,6 +59,7 @@ const stateSchema = z.object({
     address: z.string().max(500),
     taxId: z.string().max(50),
   }).strict().optional(),
+  productDisplay: z.object({ showImages: z.boolean(), fontSize: z.enum(["small", "medium", "large"]) }).strict().optional(),
   orders: z.array(z.object({
     id,
     number: z.string(),
@@ -95,7 +96,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),
@@ -125,7 +126,7 @@ export function serializePosBackup(state: PosState, images: Record<string, strin
     format: POS_BACKUP_FORMAT,
     version: POS_BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
-    state: { ...state, emailGroups: state.emailGroups ?? ["", ""], handoverRecords: state.handoverRecords ?? [], merchantProfile: state.merchantProfile ?? createDefaultMerchantProfile() },
+    state: { ...state, emailGroups: state.emailGroups ?? ["", ""], handoverRecords: state.handoverRecords ?? [], merchantProfile: state.merchantProfile ?? createDefaultMerchantProfile(), productDisplay: state.productDisplay ?? createDefaultProductDisplayPreferences() },
     images,
   };
   const checked = backupSchema.safeParse(backup);

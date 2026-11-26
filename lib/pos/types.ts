@@ -30,6 +30,8 @@ export type EmailRecipientGroups = [string, string];
 export type HandoverPeriod = "day" | "month" | "year";
 export type HandoverRecord = { id: string; recordedAt: string; reportPeriod: HandoverPeriod; reportLabel: string };
 export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };
+export type ProductDisplayFontSize = "small" | "medium" | "large";
+export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
 export type PosState = {
   categories: Category[];
   products: Product[];
@@ -42,12 +44,16 @@ export type PosState = {
   handoverRecords?: HandoverRecord[];
   /** Optional in persisted legacy state and backups before v6; normalized to blank local fields. */
   merchantProfile?: MerchantProfile;
+  /** Optional in persisted legacy state and backups before v7; normalized to visible images and medium text. */
+  productDisplay?: ProductDisplayPreferences;
 };
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
 export const createDefaultMerchantProfile = (): MerchantProfile => ({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
-export function normalizeEmailGroups(state: PosState): PosState {
+export const createDefaultProductDisplayPreferences = (): ProductDisplayPreferences => ({ showImages: true, fontSize: "medium" });
+export function normalizePosState(state: PosState): PosState {
   const groups = state.emailGroups;
   const profile = state.merchantProfile;
+  const display = state.productDisplay;
   return {
     ...state,
     emailGroups: Array.isArray(groups) && groups.length === 2
@@ -62,6 +68,10 @@ export function normalizeEmailGroups(state: PosState): PosState {
       address: String(profile?.address ?? ""),
       taxId: String(profile?.taxId ?? ""),
     },
+    productDisplay: {
+      showImages: typeof display?.showImages === "boolean" ? display.showImages : true,
+      fontSize: display?.fontSize === "small" || display?.fontSize === "large" ? display.fontSize : "medium",
+    },
   };
 }
 export const emptyPosState: PosState = {
@@ -73,6 +83,7 @@ export const emptyPosState: PosState = {
   emailGroups: createDefaultEmailGroups(),
   handoverRecords: [],
   merchantProfile: createDefaultMerchantProfile(),
+  productDisplay: createDefaultProductDisplayPreferences(),
 };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
 export const lineTotal = (line: CartLine) => lineUnitTotal(line) * line.quantity;

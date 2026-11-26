@@ -2,7 +2,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
-import { normalizeEmailGroups, type PosState } from "./types";
+import { normalizePosState, type PosState } from "./types";
 import { parsePosBackup, serializePosBackup, type PosBackup } from "./backup";
 
 const fileName = () => `orangepos-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
@@ -89,7 +89,7 @@ function decodeDataUri(dataUri: string): { mime: string; base64: string } {
 
 export function restorePosBackup(backup: PosBackup): PosState {
   if (Platform.OS === "web") {
-    return normalizeEmailGroups({
+    return normalizePosState({
       ...backup.state,
       products: backup.state.products.map((product) => product.imageUri
         ? { ...product, imageUri: backup.images[product.imageUri] }
@@ -104,5 +104,5 @@ export function restorePosBackup(backup: PosBackup): PosState {
     target.write(base64, { encoding: "base64" });
     return { ...product, imageUri: target.uri };
   });
-  return normalizeEmailGroups({ ...backup.state, products } as PosState);
+  return normalizePosState({ ...backup.state, products } as PosState);
 }
