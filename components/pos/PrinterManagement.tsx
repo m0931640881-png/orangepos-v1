@@ -13,9 +13,11 @@ import type {
   PrintAlignment,
   Product,
 } from "@/lib/pos/types";
+import { createEmptySerialPrinterSettings } from "@/lib/pos/types";
 import { DEFAULT_NETWORK_PRINTER_PORT, isValidIpv4Address, isValidPrinterPort, PRINTER_MODEL_PRESETS, validateNetworkPrinterAddress } from "@/lib/pos/printer-catalog";
 import { removePrinterDevice } from "@/lib/pos/printer-settings";
 import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
+import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A9472A" };
 const makeId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -27,9 +29,10 @@ type Props = {
   products: Product[];
   onChange: (settings: PrinterSettings) => void;
   onProductLabelChange: (productId: string, enabled: boolean) => void;
+  onOpenElectronicInvoice: () => void;
 };
 
-export function PrinterManagement({ settings, categories, products, onChange, onProductLabelChange }: Props) {
+export function PrinterManagement({ settings, categories, products, onChange, onProductLabelChange, onOpenElectronicInvoice }: Props) {
   const [tab, setTab] = useState<Tab>("receipt");
   const updateDevice = (deviceId: string, patch: Partial<PrinterDevice>) => onChange({
     ...settings,
@@ -78,7 +81,11 @@ export function PrinterManagement({ settings, categories, products, onChange, on
       </View>
       {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} showPaperWidth />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
-      {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <InvoiceSetup settings={settings} onChange={onChange} />}
+      {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <View style={s.invoiceCard}>
+        <Text style={s.cardTitle}>電子發票尚未啟用</Text>
+        <Text style={s.helpText}>目前未串接服務商 API 或原生列印傳輸；此輸出選項僅記錄偏好，不會開立或傳送電子發票。服務商、商家開票資料、測試／正式環境及串口參數請至工作台「電子發票」區管理。</Text>
+        <Pressable accessibilityRole="button" onPress={onOpenElectronicInvoice} style={s.addSmallButton}><Text style={s.addSmallText}>前往電子發票設定</Text></Pressable>
+      </View>}
     </View>}
 
     {tab === "kitchen" && <View style={s.section}>
@@ -191,8 +198,8 @@ function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { 
     </View>
 
     <InlineSelect label="介面" value={device.connection} options={[
-      { value: "unset", label: "請選擇" }, { value: "network", label: "乙太網路" }, { value: "bluetooth", label: "藍牙" }, { value: "usb", label: "USB" },
-    ]} onChange={(connection) => { setFoundDevices([]); setScanNotice(""); onChange({ connection, ...(connection === "network" ? { port: device.port ?? DEFAULT_NETWORK_PRINTER_PORT } : {}) }); }} />
+      { value: "unset", label: "請選擇" }, { value: "network", label: "乙太網路" }, { value: "bluetooth", label: "藍牙" }, { value: "usb", label: "USB" }, { value: "serial", label: "RS-232 串口" },
+    ]} onChange={(connection) => { setFoundDevices([]); setScanNotice(""); onChange({ connection, ...(connection === "network" ? { port: device.port ?? DEFAULT_NETWORK_PRINTER_PORT } : {}), ...(connection === "serial" ? { serialSettings: device.serialSettings ?? createEmptySerialPrinterSettings() } : {}) }); }} />
 
     {device.connection === "network" && <View style={s.connectionPanel}>
       <View style={s.referenceField}>
@@ -227,6 +234,11 @@ function DeviceEditor({ device, onChange, onDelete, showPaperWidth = false }: { 
       <Text style={s.helpText}>目前尚未加入 Android USB Host 裝置搜尋及列印傳輸；此欄不代表已檢查 USB 裝置，請勿視為已連線。</Text>
     </View>}
 
+    {device.connection === "serial" && <View style={s.connectionPanel}>
+      <SerialPrinterSettingsEditor value={device.serialSettings ?? createEmptySerialPrinterSettings()} onChange={(serialSettings) => onChange({ serialSettings })} />
+      <Text style={s.helpText}>目前只保存串口參數；尚未加入 Android 串口驅動或硬體傳輸，不能據此判定連線成功。</Text>
+    </View>}
+
     {showPaperWidth && <InlineSelect label="紙張寬度" value={device.paperWidth} options={[
       { value: "58", label: "58 毫米" }, { value: "80", label: "80 毫米" },
     ]} onChange={(paperWidth) => onChange({ paperWidth: paperWidth as PrinterPaperWidth })} />}
@@ -250,18 +262,6 @@ function LayoutControls({ value, onChange }: { value: PrinterLayout; onChange: (
     <ChoiceRow label="文字對齊位置" value={value.alignment} options={alignmentOptions} onChange={(alignment) => onChange({ alignment: alignment as PrintAlignment })} />
     <View style={s.offsetRow}><Text style={s.fieldLabel}>水平偏移 {value.horizontalOffsetMm} mm</Text><View style={s.offsetButtons}><StepButton label="−" onPress={() => onChange({ horizontalOffsetMm: Math.max(-50, value.horizontalOffsetMm - 1) })} /><StepButton label="＋" onPress={() => onChange({ horizontalOffsetMm: Math.min(50, value.horizontalOffsetMm + 1) })} /></View></View>
     <View style={s.offsetRow}><Text style={s.fieldLabel}>垂直偏移 {value.verticalOffsetMm} mm</Text><View style={s.offsetButtons}><StepButton label="−" onPress={() => onChange({ verticalOffsetMm: Math.max(-50, value.verticalOffsetMm - 1) })} /><StepButton label="＋" onPress={() => onChange({ verticalOffsetMm: Math.min(50, value.verticalOffsetMm + 1) })} /></View></View>
-  </View>;
-}
-
-function InvoiceSetup({ settings, onChange }: { settings: PrinterSettings; onChange: (settings: PrinterSettings) => void }) {
-  return <View style={s.invoiceCard}>
-    <Text style={s.cardTitle}>電子發票服務串接</Text>
-    <Text style={s.helpText}>印表機只負責輸出紙本。真正開立電子發票需使用加值服務中心或自行 Turnkey 串接；未完成串接時不會產生假發票。</Text>
-    <ChoiceRow label="串接方式" value={settings.invoice.integrationMode} options={[
-      { value: "none", label: "未設定" }, { value: "service-center", label: "加值服務中心" }, { value: "turnkey", label: "自行 Turnkey" },
-    ]} onChange={(integrationMode) => onChange({ ...settings, invoice: { ...settings.invoice, integrationMode } })} />
-    <TextInput value={settings.invoice.providerName} onChangeText={(providerName) => onChange({ ...settings, invoice: { ...settings.invoice, providerName } })} placeholder="服務商名稱（尚未選擇可留空）" style={s.input} />
-    <Text style={s.deviceStatus}>電子發票尚未開立：未設定服務商及串接憑證。</Text>
   </View>;
 }
 

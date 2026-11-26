@@ -53,6 +53,24 @@ describe("網口印表機 IPv4 與 TCP 埠驗證", () => {
   });
 });
 
+describe("RS-232 串口印表機設定", () => {
+  it("選擇串口時保留空白參數，不替未知設備猜測鮑率或 8N1", () => {
+    const settings = createDefaultPrinterSettings();
+    settings.devices[0].connection = "serial";
+    const normalized = normalizePrinterSettings(settings);
+    expect(normalized.devices[0].serialSettings).toEqual({ portName: "", baudRate: "", dataBits: "", parity: "", stopBits: "", flowControl: "" });
+  });
+
+  it("保存已輸入的串口欄位", () => {
+    const settings = createDefaultPrinterSettings();
+    settings.devices[0].connection = "serial";
+    settings.devices[0].serialSettings = { portName: "COM3", baudRate: "19200", dataBits: "8", parity: "even", stopBits: "1", flowControl: "RTS/CTS" };
+    const normalized = normalizePrinterSettings(settings);
+    expect(normalized.devices[0].connection).toBe("serial");
+    expect(normalized.devices[0].serialSettings).toEqual(settings.devices[0].serialSettings);
+  });
+});
+
 describe("刪除本機打印機", () => {
   it("解除小票與標籤指派、移除該機廚房路由，不改派其他設備", () => {
     const settings = createDefaultPrinterSettings();

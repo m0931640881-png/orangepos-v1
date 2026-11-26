@@ -14,7 +14,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(13);
+    expect(parsed.version).toBe(14);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -95,10 +95,27 @@ describe("POS local JSON backup", () => {
     const state = structuredClone(seedState);
     state.products[0].printLabel = true;
     state.printerSettings!.devices[0].paperWidth = "58";
+    state.printerSettings!.devices[0].connection = "serial";
+    state.printerSettings!.devices[0].serialSettings = { portName: "/dev/ttyUSB0", baudRate: "19200", dataBits: "8", parity: "even", stopBits: "1", flowControl: "none" };
+    state.printerSettings!.invoice.environment = "production";
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state.printerSettings).toEqual(state.printerSettings);
     expect(parsed.state.printerSettings?.devices[0].paperWidth).toBe("58");
+    expect(parsed.state.printerSettings?.devices[0].serialSettings?.baudRate).toBe("19200");
+    expect(parsed.state.printerSettings?.invoice.environment).toBe("production");
     expect(parsed.state.products[0].printLabel).toBe(true);
+  });
+
+  it("continues reading v13 printer settings without environment or serial fields", () => {
+    const backup = createBackup();
+    backup.version = 13;
+    delete backup.state.printerSettings.invoice.environment;
+    for (const device of backup.state.printerSettings.devices) delete device.serialSettings;
+    const parsed = parsePosBackup(JSON.stringify(backup));
+    const normalized = normalizePosState(parsed.state as unknown as PosState);
+    expect(parsed.version).toBe(13);
+    expect(normalized.printerSettings?.invoice.environment).toBe("test");
+    expect(normalized.printerSettings?.devices[0].connection).toBe("unset");
   });
 
   it("round-trips an intentionally empty printer inventory without restoring defaults", () => {
@@ -119,7 +136,7 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(13);
+    expect(parsed.version).toBe(14);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);

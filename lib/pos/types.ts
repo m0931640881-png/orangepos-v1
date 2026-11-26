@@ -47,9 +47,10 @@ export type MerchantProfile = { businessName: string; contactName: string; phone
 export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
 
-export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "usb";
+export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "usb" | "serial";
 export type PrinterProtocol = "unknown" | "escpos" | "vendor";
 export type PrinterPaperWidth = "58" | "80";
+export type SerialPrinterSettings = { portName: string; baudRate: string; dataBits: string; parity: string; stopBits: string; flowControl: string };
 export type PrintAlignment = "left" | "center" | "right";
 export type PrinterFontSize = "small" | "medium" | "large";
 export type LabelSize = "35x25" | "40x30";
@@ -63,6 +64,7 @@ export type PrinterDevice = {
   protocol: PrinterProtocol;
   address: string;
   port: number | null;
+  serialSettings?: SerialPrinterSettings;
 };
 export type PrinterLayout = {
   fontSize: PrinterFontSize;
@@ -78,7 +80,7 @@ export type PrinterSettings = {
   receipt: { deviceId: string | null; outputMode: "receipt" | "invoice" | "both"; layout: PrinterLayout };
   kitchen: { routes: KitchenPrinterRoute[]; layout: PrinterLayout };
   label: { deviceId: string | null; size: LabelSize; layout: PrinterLayout };
-  invoice: { integrationMode: "none" | "turnkey" | "service-center"; providerName: string };
+  invoice: { integrationMode: "none" | "turnkey" | "service-center"; providerName: string; environment: "test" | "production" };
 };
 
 export type PosState = {
@@ -107,6 +109,7 @@ export type PosState = {
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
 export const createDefaultMerchantProfile = (): MerchantProfile => ({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
 export const createDefaultProductDisplayPreferences = (): ProductDisplayPreferences => ({ showImages: true, fontSize: "medium" });
+export const createEmptySerialPrinterSettings = (): SerialPrinterSettings => ({ portName: "", baudRate: "", dataBits: "", parity: "", stopBits: "", flowControl: "" });
 export const createDefaultPrinterLayout = (): PrinterLayout => ({
   fontSize: "medium",
   productFontSize: "medium",
@@ -139,7 +142,7 @@ export const createDefaultPrinterSettings = (): PrinterSettings => ({
     layout: createDefaultPrinterLayout(),
   },
   label: { deviceId: null, size: "35x25", layout: createDefaultPrinterLayout() },
-  invoice: { integrationMode: "none", providerName: "" },
+  invoice: { integrationMode: "none", providerName: "", environment: "test" },
 });
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -168,13 +171,23 @@ function normalizePrinterLayout(value: unknown): PrinterLayout {
 function normalizePrinterDevice(value: unknown): PrinterDevice | null {
   const source = asRecord(value);
   if (typeof source.id !== "string" || !source.id.trim()) return null;
-  const connection: PrinterConnectionType = source.connection === "network" || source.connection === "bluetooth" || source.connection === "usb"
+  const connection: PrinterConnectionType = source.connection === "network" || source.connection === "bluetooth" || source.connection === "usb" || source.connection === "serial"
     ? source.connection
     : "unset";
   const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
     ? source.port
     : null;
   const protocol = source.protocol === "escpos" || source.protocol === "vendor" ? source.protocol : "unknown";
+  const serialSource = asRecord(source.serialSettings);
+  const hasSerialSettings = source.serialSettings !== null && typeof source.serialSettings === "object" && !Array.isArray(source.serialSettings);
+  const serialSettings = connection === "serial" || hasSerialSettings ? {
+    portName: safeText(serialSource.portName, "", 200),
+    baudRate: safeText(serialSource.baudRate, "", 32),
+    dataBits: safeText(serialSource.dataBits, "", 16),
+    parity: safeText(serialSource.parity, "", 32),
+    stopBits: safeText(serialSource.stopBits, "", 16),
+    flowControl: safeText(serialSource.flowControl, "", 32),
+  } : undefined;
   return {
     id: source.id.slice(0, 200),
     name: safeText(source.name, "印表機"),
@@ -185,6 +198,7 @@ function normalizePrinterDevice(value: unknown): PrinterDevice | null {
     protocol,
     address: safeText(source.address, "", 300),
     port,
+    ...(serialSettings ? { serialSettings } : {}),
   };
 }
 
@@ -231,6 +245,7 @@ export function normalizePrinterSettings(value: unknown): PrinterSettings {
     invoice: {
       integrationMode: invoiceSource.integrationMode === "turnkey" || invoiceSource.integrationMode === "service-center" ? invoiceSource.integrationMode : "none",
       providerName: safeText(invoiceSource.providerName, "", 200),
+      environment: invoiceSource.environment === "production" ? "production" : "test",
     },
   };
 }

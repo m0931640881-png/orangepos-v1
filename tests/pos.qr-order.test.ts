@@ -180,11 +180,11 @@ describe("Wi-Fi QR customer order validation", () => {
 });
 
 describe("QR orders in local JSON backups", () => {
-  it("round-trips a v13 accepted QR order and restores its active cashier cart reference", () => {
+  it("round-trips a v14 accepted QR order and restores its active cashier cart reference", () => {
     const { state, order } = createPendingOrder();
     const accepted = acceptQrOrderInState(state, order.id, [], null, changed);
     const parsed = parsePosBackup(serializePosBackup(accepted.state, {}));
-    expect(parsed.version).toBe(13);
+    expect(parsed.version).toBe(14);
     expect(parsed.state.orders[0].source).toBe("qr");
     expect(parsed.state.orders[0].clientRequestId).toBe("qr-request-0001");
     expect(parsed.state.activeQrOrderId).toBe(order.id);
