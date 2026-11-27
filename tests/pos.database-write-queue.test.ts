@@ -52,6 +52,25 @@ describe("本機資料庫序列化寫入", () => {
     expect(starts).toBe(2);
   });
 
+  it("single-flight 藍牙流程不依賴舊 Android runtime 可能缺少的 Promise.finally", async () => {
+    const single = createSingleFlight<string>();
+    const keyed = createKeyedSingleFlight<string, string>();
+    const originalFinally = Object.getOwnPropertyDescriptor(Promise.prototype, "finally");
+    let singleResult!: Promise<string>;
+    let keyedResult!: Promise<string>;
+    try {
+      Object.defineProperty(Promise.prototype, "finally", { configurable: true, writable: true, value: undefined });
+      singleResult = single(async () => "scan-ok");
+      keyedResult = keyed("printer-A", async () => "connect-ok");
+    } finally {
+      if (originalFinally) Object.defineProperty(Promise.prototype, "finally", originalFinally);
+      else Reflect.deleteProperty(Promise.prototype, "finally");
+    }
+
+    await expect(singleResult).resolves.toBe("scan-ok");
+    await expect(keyedResult).resolves.toBe("connect-ok");
+  });
+
   it("同一台網路印表機的併發探測合併，不同設備可獨立進行", async () => {
     const run = createKeyedSingleFlight<string, string>();
     let starts = 0;

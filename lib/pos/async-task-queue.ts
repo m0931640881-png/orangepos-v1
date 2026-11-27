@@ -13,11 +13,12 @@ export function createSingleFlight<T>() {
 
   return function run(task: () => Promise<T>): Promise<T> {
     if (pending) return pending;
-    let current: Promise<T>;
-    current = Promise.resolve().then(task).finally(() => {
-      if (pending === current) pending = null;
-    });
+    const current = Promise.resolve().then(task);
     pending = current;
+    const clearPending = () => {
+      if (pending === current) pending = null;
+    };
+    void current.then(clearPending, clearPending);
     return current;
   };
 }
@@ -28,11 +29,12 @@ export function createKeyedSingleFlight<K, T>() {
   return function run(key: K, task: () => Promise<T>): Promise<T> {
     const current = pending.get(key);
     if (current) return current;
-    let next: Promise<T>;
-    next = Promise.resolve().then(task).finally(() => {
-      if (pending.get(key) === next) pending.delete(key);
-    });
+    const next = Promise.resolve().then(task);
     pending.set(key, next);
+    const clearPending = () => {
+      if (pending.get(key) === next) pending.delete(key);
+    };
+    void next.then(clearPending, clearPending);
     return next;
   };
 }
