@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { Buffer } from "buffer";
 import type { PrinterDevice } from "./types";
+import { requireUsbNativeMethod } from "./usb-native-module-method";
 
 export type UsbBulkOutEndpoint = { interfaceId: number; endpointAddress: number; maxPacketSize: number };
 export type DiscoveredUsbDevice = {
@@ -28,11 +29,13 @@ function getModule(): UsbPrinterModule {
 }
 
 export async function discoverUsbPrinters(): Promise<DiscoveredUsbDevice[]> {
-  return getModule().getDevices();
+  const module = getModule();
+  return requireUsbNativeMethod<UsbPrinterModule["getDevices"]>(module, "getDevices")();
 }
 
 export async function requestUsbPrinterPermission(deviceName: string): Promise<boolean> {
-  return getModule().requestPermission(deviceName);
+  const module = getModule();
+  return requireUsbNativeMethod<UsbPrinterModule["requestPermission"]>(module, "requestPermission")(deviceName);
 }
 
 function matchUsbDevice(device: PrinterDevice, candidates: DiscoveredUsbDevice[]): DiscoveredUsbDevice {
@@ -54,14 +57,17 @@ function matchUsbDevice(device: PrinterDevice, candidates: DiscoveredUsbDevice[]
 
 export async function sendUsbPrinterBytes(device: PrinterDevice, bytes: Uint8Array): Promise<number> {
   const module = getModule();
-  const candidates = await module.getDevices();
+  const getDevices = requireUsbNativeMethod<UsbPrinterModule["getDevices"]>(module, "getDevices");
+  const requestPermission = requireUsbNativeMethod<UsbPrinterModule["requestPermission"]>(module, "requestPermission");
+  const writeRaw = requireUsbNativeMethod<UsbPrinterModule["writeRaw"]>(module, "writeRaw");
+  const candidates = await getDevices();
   const candidate = matchUsbDevice(device, candidates);
   if (!candidate.bulkOutEndpoints.length) throw new Error("USB 裝置沒有可用的 Bulk OUT 傳輸端點；尚未送出列印資料。");
-  const permitted = await module.requestPermission(candidate.deviceName);
+  const permitted = await requestPermission(candidate.deviceName);
   if (!permitted) throw new Error("未獲 Android USB 裝置授權，尚未送出列印資料。");
   const endpoint = candidate.bulkOutEndpoints[0];
   const encoded = Buffer.from(bytes).toString("base64");
-  const written = await module.writeRaw(candidate.deviceName, endpoint.interfaceId, endpoint.endpointAddress, encoded);
+  const written = await writeRaw(candidate.deviceName, endpoint.interfaceId, endpoint.endpointAddress, encoded);
   if (written !== bytes.byteLength) throw new Error(`USB 只寫入 ${written}/${bytes.byteLength} bytes；列印資料未完整傳送。`);
   return written;
 }
