@@ -22,6 +22,7 @@ import { testPrinterNetworkConnection } from "@/lib/pos/printer-connectivity";
 import { testPrinterDevice, type PrinterTestKind } from "@/lib/pos/printer-jobs";
 import { getPrinterErrorMessage, showPrinterErrorAlert } from "@/lib/pos/printer-error-alert";
 import { buildEscposSimulationPreview } from "@/lib/pos/printer-escpos";
+import { isXprinterOfficialSdkBrand } from "@/lib/pos/printer-xprinter-sdk-routing";
 import { discoverUsbPrinters, requestUsbPrinterPermission, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
 import { hasUsbPrinterSelectionChanged } from "@/lib/pos/usb-printer-selection";
 import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
@@ -82,7 +83,7 @@ export function PrinterManagement({ settings, businessName = "橘點 POS", categ
   return <View style={s.root}>
     <View style={s.warning}>
       <Text style={s.warningTitle}>列印傳輸與實際出紙請分開確認</Text>
-      <Text style={s.warningText}>已接入 Epson ePOS 網路、ESC/POS Raw、BLE GATT 與 TSPL 標籤資料路徑；BLE／USB 需要 Android 原生自訂建置。成功連接 TCP 埠或寫入 bytes 不代表印表機已正確解讀或實際出紙，請以設備驗收確認。</Text>
+      <Text style={s.warningText}>已接入 Epson ePOS、ESC/POS／TSPL 原始資料及芯烨／Xprinter 官方 Android SDK 傳輸；SDK 連接埠支援 USB、網路、Bluetooth Classic 與串口，BLE 仍走既有 GATT。BLE／USB 需要 Android 原生自訂建置。連線或傳送成功不代表印表機已正確解讀或實際出紙，請以設備驗收確認。</Text>
     </View>
     <View style={s.tabs}>{([
       ["receipt", "小票／電子發票"], ["kitchen", "廚房分區"], ["label", "標籤打印"],
@@ -531,7 +532,7 @@ function DeviceEditor({ device, businessName, printerLayout, testKind, labelSize
 
     {device.connection === "serial" && <View style={s.connectionPanel}>
       <SerialPrinterSettingsEditor value={device.serialSettings ?? createEmptySerialPrinterSettings()} onChange={(serialSettings) => onChange({ serialSettings })} />
-      <Text style={s.helpText}>目前只保存串口參數；尚未加入 Android 串口驅動或硬體傳輸，不能據此判定連線成功。</Text>
+      <Text style={s.helpText}>{isXprinterOfficialSdkBrand(device) ? "Android 芯烨／Xprinter 已接入官方 SDK 串口傳輸，只使用串口名稱與波特率；資料位元、同位元、停止位元及流量控制欄位不會由 SDK 設定。仍須依實機手冊確認參數並測試。" : "目前只保存串口參數；尚未加入此品牌的串口驅動或硬體傳輸，不能據此判定連線成功。"}</Text>
     </View>}
 
     {showPaperWidth && <InlineSelect label="紙張寬度" value={device.paperWidth} options={[
@@ -560,7 +561,7 @@ function DeviceEditor({ device, businessName, printerLayout, testKind, labelSize
           <Text selectable style={s.simulationText}>{simulationPreview}</Text>
         </View>}
       </>}
-      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入網路傳輸；需確認完整 TM-m30 型號、網路及 IP。" : device.protocol === "escpos" ? "ESC/POS Raw 已接入 USB／Android Bluetooth Classic SPP／私有網路 TCP；連線成功及寫入 bytes 不代表印表機正確解讀或實際出紙。" : device.protocol === "tspl" ? "TSPL 標籤已接入 USB／Bluetooth Classic／私有網路 TCP；GP-2120TU 規格列 TSPL，仍須實機校正。" : "未確認命令集前不猜測相容性；XP-200B 預設保持未確認。"}</Text>
+      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入網路傳輸；需確認完整 TM-m30 型號、網路及 IP。" : device.protocol === "escpos" ? `${Platform.OS === "android" && isXprinterOfficialSdkBrand(device) ? "Android 芯烨／Xprinter 會經官方 SDK 傳送原始 bytes；USB、網路、Bluetooth Classic 與串口可用，BLE 仍走 GATT。" : "ESC/POS Raw 已接入 USB／Android Bluetooth Classic SPP／私有網路 TCP。"}連線及資料傳送成功不代表印表機正確解讀或實際出紙。` : device.protocol === "tspl" ? `${Platform.OS === "android" && isXprinterOfficialSdkBrand(device) ? "Android 芯烨／Xprinter 會經官方 SDK 傳送 TSPL 原始 bytes。" : "TSPL 標籤已接入 USB／Bluetooth Classic／私有網路 TCP。"}指令集與實機仍須確認並校正。` : "未確認命令集前不猜測相容性；XP-200B 預設保持未確認。"}</Text>
     </View>
     <Pressable accessibilityRole="button" disabled={savingSettings} onPress={() => void onConfirmSave()} style={[s.saveSettingsButton, savingSettings && s.disabled]}><Text style={s.saveSettingsText}>{savingSettings ? "保存中…" : "確認並保存設定"}</Text></Pressable>
     {!!saveNotice && <Text accessibilityLiveRegion="polite" style={s.saveNotice}>{saveNotice}</Text>}

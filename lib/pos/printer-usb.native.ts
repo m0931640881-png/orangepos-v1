@@ -55,6 +55,13 @@ function matchUsbDevice(device: PrinterDevice, candidates: DiscoveredUsbDevice[]
   throw new Error("找不到已設定的 USB 印表機。請確認 OTG 線已接妥、印表機已開機，再重新搜尋並選取設備。");
 }
 
+export async function prepareUsbPrinterForSdk(device: PrinterDevice): Promise<string> {
+  const candidate = matchUsbDevice(device, await discoverUsbPrinters());
+  const permitted = await requestUsbPrinterPermission(candidate.deviceName);
+  if (!permitted) throw new Error("未獲 Android USB 裝置授權，芯烨 SDK 尚未送出列印資料。");
+  return candidate.deviceName;
+}
+
 export async function sendUsbPrinterBytes(device: PrinterDevice, bytes: Uint8Array): Promise<number> {
   const module = getModule();
   const getDevices = requireUsbNativeMethod<UsbPrinterModule["getDevices"]>(module, "getDevices");

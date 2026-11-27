@@ -1,6 +1,9 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["com.orangepos.usbprinter.OrangePosUsbPrinterModule"]
+    "modules": [
+      "com.orangepos.usbprinter.OrangePosUsbPrinterModule",
+      "com.orangepos.usbprinter.OrangePosXprinterSdkModule"
+    ]
   }
 }

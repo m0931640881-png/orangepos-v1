@@ -1,10 +1,13 @@
 import { Buffer } from "buffer";
 import TcpSocket from "react-native-tcp-socket";
 import RNBluetoothClassic from "react-native-bluetooth-classic";
+import { Platform } from "react-native";
 import type { PrinterDevice } from "./types";
 import { createKeyedAsyncTaskQueue } from "./async-task-queue";
 import { sendPrinterTcpRawBytes } from "./printer-tcp-raw";
 import { sendUsbPrinterBytes } from "./printer-usb.native";
+import { sendXprinterSdkBytes } from "./printer-xprinter-sdk.native";
+import { getXprinterSdkConnection, shouldUseXprinterOfficialSdk } from "./printer-xprinter-sdk-routing";
 import { writeBlePrinterBytes } from "./printer-ble";
 
 const RAW_TIMEOUT_MS = 10000;
@@ -51,6 +54,11 @@ export function sendRawPrinterBytes(device: PrinterDevice, bytes: Uint8Array): P
   }
   const key = getPhysicalPrinterKey(device);
   return enqueuePrinterSend(key, async () => {
+    if (shouldUseXprinterOfficialSdk(device, Platform.OS)) {
+      const connection = getXprinterSdkConnection(device);
+      if (!connection) throw new Error("芯烨官方 SDK 不處理 Bluetooth LE；請確認 BLE GATT 服務設定。未送出列印資料。");
+      return sendXprinterSdkBytes(device, connection, bytes);
+    }
     if (device.connection === "usb") return sendUsbPrinterBytes(device, bytes);
     if (device.connection === "network") return sendTcpBytes(device, bytes);
     if (device.connection === "bluetooth") return sendBluetoothBytes(device.address, bytes);
