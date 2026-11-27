@@ -313,7 +313,15 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
       <ChoiceRow label="列印指令集" value={device.protocol} options={[
         { value: "unknown", label: "未確認" }, { value: "epos", label: "Epson ePOS-Print（網路）" }, { value: "escpos", label: "ESC/POS" }, { value: "tspl", label: "TSPL 標籤" }, { value: "vendor", label: "廠商專屬" },
       ]} onChange={(protocol) => onChange({ protocol: protocol as PrinterProtocol, ...(protocol === "epos" && device.connection === "network" && (!device.port || device.port === DEFAULT_NETWORK_PRINTER_PORT) ? { port: 80 } : {}) })} />
-      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入網路傳輸；需確認完整 TM-m30 型號、網路及 IP。" : device.protocol === "escpos" ? "ESC/POS Raw 已接入 USB／Bluetooth Classic／私有網路 TCP；傳輸寫入成功不代表實際出紙。" : device.protocol === "tspl" ? "TSPL 標籤已接入 USB／Bluetooth Classic／私有網路 TCP；GP-2120TU 規格列 TSPL，仍須實機校正。" : "未確認命令集前不猜測相容性；XP-200B 預設保持未確認。"}</Text>
+      {device.protocol === "escpos" && <View style={s.controlBlock}>
+        <Text style={s.fieldLabel}>ESC t n 單位元字元表索引（選填）</Text>
+        <TextInput value={device.escposCodePage === undefined ? "" : String(device.escposCodePage)} onChangeText={(value) => {
+          if (!value.trim()) { onChange({ escposCodePage: undefined }); return; }
+          if (/^\d{1,3}$/.test(value) && Number(value) <= 255) onChange({ escposCodePage: Number(value) });
+        }} keyboardType="numeric" maxLength={3} placeholder="依印表機手冊，例如 0–255" style={s.referenceInput} />
+        <Text style={s.helpText}>繁體文字以 Big5 bytes 傳送。ESC t n 用於選擇單位元字元表，不是通用 Big5 多位元模式開關；索引與支援範圍依廠牌／機型而異。只填設備手冊指定的索引；留空時不送此命令。另須確認印表機韌體／設定支援 Big5，僅轉碼不保證所有機型都能正確解讀。</Text>
+      </View>}
+      <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入網路傳輸；需確認完整 TM-m30 型號、網路及 IP。" : device.protocol === "escpos" ? "ESC/POS Raw 已接入 USB／Android Bluetooth Classic SPP／私有網路 TCP；連線成功及寫入 bytes 不代表印表機正確解讀或實際出紙。" : device.protocol === "tspl" ? "TSPL 標籤已接入 USB／Bluetooth Classic／私有網路 TCP；GP-2120TU 規格列 TSPL，仍須實機校正。" : "未確認命令集前不猜測相容性；XP-200B 預設保持未確認。"}</Text>
     </View>
     <Pressable accessibilityRole="button" disabled={savingSettings} onPress={() => void onConfirmSave()} style={[s.saveSettingsButton, savingSettings && s.disabled]}><Text style={s.saveSettingsText}>{savingSettings ? "保存中…" : "確認並保存設定"}</Text></Pressable>
     {!!saveNotice && <Text accessibilityLiveRegion="polite" style={s.saveNotice}>{saveNotice}</Text>}

@@ -45,6 +45,14 @@ describe("印表機型號選項", () => {
     expect(settings.devices[0].connection).toBe("unset");
     expect(settings.devices[0].address).toBe("");
   });
+
+  it("保存有效的 ESC/POS 字元表索引，忽略超出 byte 範圍的索引", () => {
+    const settings = createDefaultPrinterSettings();
+    settings.devices[0].escposCodePage = 42;
+    expect(normalizePrinterSettings(settings).devices[0].escposCodePage).toBe(42);
+    settings.devices[0].escposCodePage = 256;
+    expect(normalizePrinterSettings(settings).devices[0].escposCodePage).toBeUndefined();
+  });
 });
 
 describe("網口印表機 IPv4 與 TCP 埠驗證", () => {

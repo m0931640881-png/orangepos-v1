@@ -66,6 +66,8 @@ export type PrinterDevice = {
   paperWidth: PrinterPaperWidth;
   connection: PrinterConnectionType;
   protocol: PrinterProtocol;
+  /** Optional ESC t n character-table index; printer-vendor/model specific. */
+  escposCodePage?: number;
   address: string;
   port: number | null;
   serialSettings?: SerialPrinterSettings;
@@ -217,6 +219,9 @@ function normalizePrinterDevice(value: unknown): PrinterDevice | null {
     paperWidth: source.paperWidth === "58" ? "58" : "80",
     connection,
     protocol,
+    ...(typeof source.escposCodePage === "number" && Number.isInteger(source.escposCodePage) && source.escposCodePage >= 0 && source.escposCodePage <= 255
+      ? { escposCodePage: source.escposCodePage }
+      : {}),
     address: safeText(source.address, "", 300),
     port,
     ...(serialSettings ? { serialSettings } : {}),

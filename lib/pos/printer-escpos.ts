@@ -40,13 +40,14 @@ function fontScale(size: PrinterLayout["fontSize"]): number {
   return size === "large" ? 2 : 1;
 }
 
-function encodeRows(rows: TextRow[], cut = true): Uint8Array {
+function encodeRows(rows: TextRow[], cut = true, codePage?: number): Uint8Array {
   const output: Buffer[] = [Buffer.from([ESC, 0x40])];
+  if (Number.isInteger(codePage) && codePage! >= 0 && codePage! <= 255) output.push(Buffer.from([ESC, 0x74, codePage!]));
   for (const row of rows) {
     const align = row.align === "center" ? 1 : row.align === "right" ? 2 : 0;
     const scale = Math.max(1, Math.min(2, row.size ?? 1));
     output.push(Buffer.from([ESC, 0x61, align, GS, 0x21, scale > 1 ? 0x11 : 0x00]));
-    output.push(iconv.encode(row.text, "gb18030"));
+    output.push(iconv.encode(row.text, "big5"));
     output.push(Buffer.from([0x0a]));
   }
   output.push(Buffer.from([GS, 0x21, 0x00, ESC, 0x61, 0, 0x0a, 0x0a]));
@@ -55,7 +56,17 @@ function encodeRows(rows: TextRow[], cut = true): Uint8Array {
 }
 
 function paperColumns(width: PrinterPaperWidth, size: number): number {
-  return Math.max(10, Math.floor((width === "58" ? 30 : 48) / size));
+  return Math.max(10, Math.floor((width === "58" ? 32 : 48) / size));
+}
+
+export function padEscposReceiptColumns(name: string, quantity: string, amount: string, totalColumns: number): string {
+  const quantityWidth = Math.max(4, displayWidth(quantity));
+  const amountWidth = Math.max(8, displayWidth(amount));
+  const nameWidth = Math.max(1, totalColumns - quantityWidth - amountWidth - 2);
+  const nameCell = `${name}${" ".repeat(Math.max(0, nameWidth - displayWidth(name)))}`;
+  const quantityCell = `${" ".repeat(Math.max(0, quantityWidth - displayWidth(quantity)))}${quantity}`;
+  const amountCell = `${" ".repeat(Math.max(0, amountWidth - displayWidth(amount)))}${amount}`;
+  return `${nameCell} ${quantityCell} ${amountCell}`;
 }
 
 function formatTime(value: string): string {
@@ -69,33 +80,41 @@ export function buildEscposReceiptBytes(
   businessName: string,
   layout: PrinterLayout,
   paperWidth: PrinterPaperWidth,
+  codePage?: number,
 ): Uint8Array {
   const base = fontScale(layout.fontSize);
   const product = fontScale(layout.productFontSize);
   const custom = fontScale(layout.customizationFontSize);
   const columns = paperColumns(paperWidth, product);
   const rows: TextRow[] = [
-    { text: businessName || "橘點 POS", align: "center", size: base },
+    { text: businessName || "橘點 POS", align: "center", size: 2 },
     { text: order.mode, align: "center" },
     { text: order.mode === "內用" && order.tableName ? `桌號：${order.tableName}` : `取餐號碼：${order.pickupNumber || order.number}`, size: base },
     { text: `時間：${formatTime(order.createdAt)}` },
   ];
   if (order.mode === "電話" && order.phoneNumber) rows.push({ text: `電話：${order.phoneNumber}` });
-  rows.push({ text: "-".repeat(Math.min(columns, paperWidth === "58" ? 28 : 44)) });
+  rows.push({ text: "-".repeat(columns) });
   for (const line of order.lines) {
-    const productLine = `${line.name}  x${line.quantity}  $${Math.round(lineUnitTotal(line) * line.quantity)}`;
-    for (const text of wrapText(productLine, Math.max(8, Math.floor(columns / product)))) rows.push({ text, size: product });
+    const quantityText = `x${line.quantity}`;
+    const amountText = `$${Math.round(lineUnitTotal(line) * line.quantity)}`;
+    const amountWidth = Math.max(8, displayWidth(amountText));
+    const quantityWidth = Math.max(4, displayWidth(quantityText));
+    const nameWidth = Math.max(1, columns - amountWidth - quantityWidth - 2);
+    wrapText(line.name, nameWidth).forEach((text, index) => rows.push({
+      text: index === 0 ? padEscposReceiptColumns(text, quantityText, amountText, columns) : text,
+      size: product,
+    }));
     const choices = line.choices.map((choice) => `${choice.optionName}${choice.quantity > 1 ? ` x${choice.quantity}` : ""}${choice.unitPrice ? ` (+${choice.unitPrice * choice.quantity})` : ""}`).join("、");
     if (choices) for (const text of wrapText(`  ${choices}`, columns)) rows.push({ text, size: custom, align: layout.alignment });
   }
   const quantity = order.lines.reduce((sum, line) => sum + line.quantity, 0);
   rows.push(
-    { text: "-".repeat(Math.min(columns, paperWidth === "58" ? 28 : 44)) },
+    { text: "-".repeat(columns) },
     { text: `應收：${Math.round(order.subtotal)}　總數：${quantity}`, size: base },
     { text: `實收：${Math.round(order.received)}　找零：${Math.round(order.change)}`, size: base },
   );
   if (order.note.trim()) for (const text of wrapText(`備註：${order.note}`, columns)) rows.push({ text, align: layout.alignment });
-  return encodeRows(rows);
+  return encodeRows(rows, true, codePage);
 }
 
 export function buildEscposKitchenBytes(
@@ -104,6 +123,7 @@ export function buildEscposKitchenBytes(
   routeName: string,
   layout: PrinterLayout,
   paperWidth: PrinterPaperWidth,
+  codePage?: number,
 ): Uint8Array {
   const base = fontScale(layout.fontSize);
   const product = fontScale(layout.productFontSize);
@@ -114,7 +134,7 @@ export function buildEscposKitchenBytes(
     { text: `單號：${order.number}`, align: "center", size: base },
     { text: `${order.mode}${order.tableName ? `／桌號 ${order.tableName}` : ""}${order.pickupNumber ? `／牌號 ${order.pickupNumber}` : ""}` },
     { text: formatTime(order.createdAt) },
-    { text: "-".repeat(Math.min(columns, paperWidth === "58" ? 28 : 44)) },
+    { text: "-".repeat(columns) },
   ];
   for (const line of items) {
     for (const text of wrapText(`${line.name}  x ${line.quantity}`, columns)) rows.push({ text, size: product, align: layout.alignment });
@@ -123,14 +143,14 @@ export function buildEscposKitchenBytes(
     }
   }
   if (order.note.trim()) for (const text of wrapText(`備註：${order.note}`, columns)) rows.push({ text, size: base });
-  return encodeRows(rows);
+  return encodeRows(rows, true, codePage);
 }
 
-export function buildEscposTestPrint(now = new Date()): Uint8Array {
+export function buildEscposTestPrint(now = new Date(), codePage?: number): Uint8Array {
   return encodeRows([
     { text: "ORANGE POS PRINTER TEST", align: "center", size: 2 },
     { text: "橘點 POS 測試列印", align: "center" },
     { text: `TIME ${now.toISOString()}` },
     { text: "若有出紙，請確認中文字及裁切結果。" },
-  ]);
+  ], true, codePage);
 }

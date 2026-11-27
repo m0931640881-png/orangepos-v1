@@ -31,7 +31,7 @@ async function sendTest(device: PrinterDevice): Promise<string> {
     return `已將 ${written} bytes 的 TSPL 測試資料交給傳輸介面；需確認印表機指令模式與實際出紙。`;
   }
   if (device.protocol === "escpos") {
-    const written = await sendRawPrinterBytes(device, buildEscposTestPrint());
+    const written = await sendRawPrinterBytes(device, buildEscposTestPrint(new Date(), device.escposCodePage));
     return `已將 ${written} bytes 的 ESC/POS 測試資料交給傳輸介面；未收到印表機出紙回覆，請確認實際出紙。`;
   }
   throw new Error("機型／指令集尚未確認；未送出測試資料。");
@@ -80,7 +80,7 @@ export async function printConfiguredOrder(
       "收據",
       device,
       buildEposReceiptXml(order, businessName, settings.receipt.layout, device?.paperWidth),
-      device ? buildEscposReceiptBytes(order, businessName, settings.receipt.layout, device.paperWidth) : new Uint8Array(),
+      device ? buildEscposReceiptBytes(order, businessName, settings.receipt.layout, device.paperWidth, device.escposCodePage) : new Uint8Array(),
     );
     const receiptResult = results[receiptResultIndex];
     if (shouldOpenCashDrawerAfterReceipt(settings.receipt.autoPrintEnabled, receiptResult?.success === true)) {
@@ -107,7 +107,7 @@ export async function printConfiguredOrder(
       `廚房單 ${routeName}`,
       device,
       buildEposKitchenXml(order, routeProducts, routeName, settings.kitchen.layout, device?.paperWidth),
-      device ? buildEscposKitchenBytes(order, routeProducts, routeName, settings.kitchen.layout, device.paperWidth) : new Uint8Array(),
+      device ? buildEscposKitchenBytes(order, routeProducts, routeName, settings.kitchen.layout, device.paperWidth, device.escposCodePage) : new Uint8Array(),
     );
   }
 
