@@ -23,6 +23,7 @@ import { testPrinterDevice, type PrinterTestKind } from "@/lib/pos/printer-jobs"
 import { getPrinterErrorMessage, showPrinterErrorAlert } from "@/lib/pos/printer-error-alert";
 import { buildEscposSimulationPreview } from "@/lib/pos/printer-escpos";
 import { discoverUsbPrinters, requestUsbPrinterPermission, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
+import { hasUsbPrinterSelectionChanged } from "@/lib/pos/usb-printer-selection";
 import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A9472A" };
@@ -198,14 +199,17 @@ function DeviceEditor({ device, businessName, printerLayout, testKind, labelSize
     let disposed = false;
     let scanningNow = false;
     const permissionRequested = new Set<string>();
+    const configuredCandidates = new Set<string>();
     const detectUsbPrinter = async () => {
       if (scanningNow) return;
       scanningNow = true;
       try {
         const devices = await discoverUsbPrinters();
         if (disposed) return;
-        setUsbDevices(devices);
+        setUsbDevices((currentDevices) => JSON.stringify(currentDevices) === JSON.stringify(devices) ? currentDevices : devices);
         if (!devices.length) {
+          permissionRequested.clear();
+          configuredCandidates.clear();
           setScanNotice("USB 模式已啟用；插入印表機後會自動偵測。");
           return;
         }
@@ -220,11 +224,16 @@ function DeviceEditor({ device, businessName, printerLayout, testKind, labelSize
           setScanNotice(`偵測到 ${devices.length} 個 USB 候選裝置；為避免連錯設備，請手動選取印表機。`);
           return;
         }
-        onChangeRef.current({
-          connection: "usb", usbDeviceName: candidate.deviceName, usbVendorId: candidate.vendorId,
-          usbProductId: candidate.productId, usbSerialNumber: candidate.serialNumber,
-          brand: candidate.manufacturerName || current.brand, model: candidate.productName || current.model,
-        });
+        if (!configuredCandidates.has(candidate.deviceName)) {
+          configuredCandidates.add(candidate.deviceName);
+          if (hasUsbPrinterSelectionChanged(current, candidate)) {
+            onChangeRef.current({
+              connection: "usb", usbDeviceName: candidate.deviceName, usbVendorId: candidate.vendorId,
+              usbProductId: candidate.productId, usbSerialNumber: candidate.serialNumber,
+              brand: candidate.manufacturerName || current.brand, model: candidate.productName || current.model,
+            });
+          }
+        }
         if (permissionRequested.has(candidate.deviceName)) return;
         permissionRequested.add(candidate.deviceName);
         setScanNotice(`${candidate.productName || candidate.deviceName} 已自動偵測；正在請求 Android USB 授權。`);
