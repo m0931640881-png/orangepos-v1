@@ -19,6 +19,7 @@ import { HandoverReport } from "@/components/pos/HandoverReport";
 import { AccountManagement } from "@/components/pos/AccountManagement";
 import { PrinterManagement } from "@/components/pos/PrinterManagement";
 import { printConfiguredOrder, sendCashDrawerPulse, summarizePrinterJobs } from "@/lib/pos/printer-jobs";
+import { getPrinterErrorMessage, showPrinterErrorAlert } from "@/lib/pos/printer-error-alert";
 import { notifyNewQrOrder, prepareQrOrderAlertChannel } from "@/lib/pos/qr-order-alert";
 import { FeatureAuthorizationModal } from "@/components/pos/FeatureAuthorizationModal";
 import { EInvoiceSettings } from "@/components/pos/EInvoiceSettings";
@@ -493,8 +494,19 @@ export default function HomeScreen() {
       setPrintNotice("訂單已保存；正在傳送列印工作…");
       setCompletedOrder(order);
       void printConfiguredOrder(order, updatedData.printerSettings ?? createDefaultPrinterSettings(), current.products, current.categories, current.merchantProfile?.businessName ?? "橘點 POS", async (device, outcome) => { try { await saveDrawerOperation("after_receipt", device, order.id, outcome); } catch (error) { setPrintNotice(`開箱指令已傳送，但本機操作紀錄保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`); } }, { phone: current.merchantProfile?.phone ?? "", address: current.merchantProfile?.address ?? "" })
-        .then((results) => setPrintNotice(summarizePrinterJobs(results)))
-        .catch((error) => setPrintNotice(`訂單已保存，但列印傳送失敗：${error instanceof Error ? error.message : "未知錯誤"}`));
+        .then((results) => {
+          setPrintNotice(summarizePrinterJobs(results));
+          const failures = results.filter((result) => !result.success);
+          if (failures.length) {
+            const details = failures.map((result) => `${result.label}：${result.message}`).join("\n\n");
+            showPrinterErrorAlert("訂單列印失敗", `訂單已保存，但以下列印工作未完成：\n\n${details}`);
+          }
+        })
+        .catch((error) => {
+          const message = getPrinterErrorMessage(error, "未知錯誤");
+          setPrintNotice(`訂單已保存，但列印傳送失敗：${message}`);
+          showPrinterErrorAlert("訂單列印失敗", `訂單已保存，但列印傳送失敗：\n${message}`);
+        });
     } finally { setBusy(false); }
   };
 

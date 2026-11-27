@@ -20,6 +20,7 @@ import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib
 import { connectBlePrinter, disconnectBlePrinter, isBlePrinterConnected, scanBlePrinters, subscribeBlePrinterDisconnected, type BlePrinterCharacteristic, type DiscoveredBlePrinter } from "@/lib/pos/printer-ble";
 import { testPrinterNetworkConnection } from "@/lib/pos/printer-connectivity";
 import { testPrinterDevice } from "@/lib/pos/printer-jobs";
+import { getPrinterErrorMessage, showPrinterErrorAlert } from "@/lib/pos/printer-error-alert";
 import { buildEscposSimulationPreview } from "@/lib/pos/printer-escpos";
 import { discoverUsbPrinters, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
 import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
@@ -220,7 +221,9 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
       setFoundDevices(devices);
       setScanNotice(devices.length ? `搜尋完成：找到 ${devices.length} 個附近藍牙裝置。` : "搜尋完成，沒有找到附近裝置。請確認印表機已開機並處於可搜尋狀態。");
     } catch (error) {
-      setScanNotice(error instanceof Error ? error.message.trim() : "藍牙搜尋失敗，請確認權限及裝置狀態。");
+      const message = getPrinterErrorMessage(error, "請確認權限及裝置狀態。");
+      setScanNotice(message);
+      showPrinterErrorAlert("藍牙搜尋失敗", message);
     } finally {
       setScanning(false);
     }
@@ -237,7 +240,9 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
       setConnectionNotice(devices.length ? `搜尋完成：找到 ${devices.length} 個 BLE 裝置。請選取印表機並連線。` : "搜尋完成，沒有找到 BLE 裝置；確認印表機已開機並正在廣播。");
     } catch (error) {
       setConnectionStatus("failed");
-      setConnectionNotice(error instanceof Error ? error.message : "BLE 搜尋失敗，請確認權限、藍牙及設備狀態。");
+      const message = getPrinterErrorMessage(error, "請確認權限、藍牙及設備狀態。");
+      setConnectionNotice(message);
+      showPrinterErrorAlert("BLE 搜尋失敗", message);
     } finally {
       setBleScanning(false);
     }
@@ -255,7 +260,9 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
         : "未找到可寫入特徵值；此機型可能使用專用服務或不支援以 BLE 傳送列印資料。");
     } catch (error) {
       setConnectionStatus("failed");
-      setConnectionNotice(error instanceof Error ? error.message : "BLE 連線失敗，請確認距離、電源及型號支援。");
+      const message = getPrinterErrorMessage(error, "請確認距離、電源及型號支援。");
+      setConnectionNotice(message);
+      showPrinterErrorAlert("BLE 連線失敗", message);
     }
   };
 
@@ -268,7 +275,9 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
       setConnectionNotice("BLE 已中斷連線。");
     } catch (error) {
       setConnectionStatus("failed");
-      setConnectionNotice(error instanceof Error ? error.message : "無法中斷 BLE 連線。");
+      const message = getPrinterErrorMessage(error, "無法中斷 BLE 連線。");
+      setConnectionNotice(message);
+      showPrinterErrorAlert("BLE 中斷連線失敗", message);
     }
   };
 
@@ -281,7 +290,9 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
       setConnectionStatus("connected");
     } catch (error) {
       setConnectionStatus("failed");
-      setConnectionNotice(error instanceof Error ? error.message : "IP 連線失敗。");
+      const message = getPrinterErrorMessage(error, "請確認印表機 IP、TCP 埠及區網連線。");
+      setConnectionNotice(message);
+      showPrinterErrorAlert("IP 連線失敗", message);
     } finally {
       setTestingConnection(false);
     }
@@ -296,7 +307,9 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
       setUsbDevices(devices);
       setScanNotice(devices.length ? `USB Host 搜尋到 ${devices.length} 個候選裝置；請人工確認型號與 Bulk OUT，尚未確認為印表機。` : "沒有列舉到 USB 候選裝置；請確認 CK-710 OTG 線、印表機電源及 USB Host 模式。");
     } catch (error) {
-      setScanNotice(error instanceof Error ? error.message : "USB 搜尋失敗；請使用含 USB Host 原生模組的 Android 自訂建置。");
+      const message = getPrinterErrorMessage(error, "請使用含 USB Host 原生模組的 Android 自訂建置。");
+      setScanNotice(message);
+      showPrinterErrorAlert("USB 搜尋失敗", message);
     } finally {
       setUsbScanning(false);
     }
@@ -317,12 +330,13 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
         setConnectionNotice("BLE 傳輸層已接受測試資料，請確認印表機實際出紙。");
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "未能傳送測試列印資料。";
+      const message = getPrinterErrorMessage(error, "未能傳送測試列印資料。請確認連線、指令集及印表機狀態。");
       setTestPrintNotice(message);
       if (device.connection === "bluetooth-ble") {
         setConnectionStatus("failed");
         setConnectionNotice(message);
       }
+      showPrinterErrorAlert("測試列印失敗", message);
     } finally {
       setTestingPrint(false);
     }
