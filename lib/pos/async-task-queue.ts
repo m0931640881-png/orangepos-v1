@@ -7,3 +7,47 @@ export function createAsyncTaskQueue() {
     return result;
   };
 }
+
+export function createSingleFlight<T>() {
+  let pending: Promise<T> | null = null;
+
+  return function run(task: () => Promise<T>): Promise<T> {
+    if (pending) return pending;
+    let current: Promise<T>;
+    current = Promise.resolve().then(task).finally(() => {
+      if (pending === current) pending = null;
+    });
+    pending = current;
+    return current;
+  };
+}
+
+export function createKeyedSingleFlight<K, T>() {
+  const pending = new Map<K, Promise<T>>();
+
+  return function run(key: K, task: () => Promise<T>): Promise<T> {
+    const current = pending.get(key);
+    if (current) return current;
+    let next: Promise<T>;
+    next = Promise.resolve().then(task).finally(() => {
+      if (pending.get(key) === next) pending.delete(key);
+    });
+    pending.set(key, next);
+    return next;
+  };
+}
+
+export function createKeyedAsyncTaskQueue<K>() {
+  const tails = new Map<K, Promise<void>>();
+
+  return function enqueue<T>(key: K, task: () => Promise<T>): Promise<T> {
+    const previous = tails.get(key) ?? Promise.resolve();
+    const result = previous.then(task, task);
+    const tail = result.then(() => undefined, () => undefined);
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    return result;
+  };
+}

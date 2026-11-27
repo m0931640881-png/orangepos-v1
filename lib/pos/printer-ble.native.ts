@@ -2,6 +2,7 @@ import { Buffer } from "buffer";
 import { BleManager, State, type Subscription } from "react-native-ble-plx";
 import { PermissionsAndroid, Platform } from "react-native";
 import { splitBlePrinterBytes } from "./printer-ble-bytes";
+import { createKeyedSingleFlight, createSingleFlight } from "./async-task-queue";
 
 type WritableBleCharacteristic = {
   serviceUuid: string;
@@ -18,6 +19,8 @@ const manager = new BleManager();
 const knownWritableCharacteristics = new Map<string, WritableBleCharacteristic[]>();
 const disconnectionSubscriptions = new Map<string, Subscription>();
 const disconnectionListeners = new Map<string, Set<() => void>>();
+const runBleScan = createSingleFlight<DiscoveredBlePrinter[]>();
+const runBleConnection = createKeyedSingleFlight<string, BlePrinterCharacteristic[]>();
 
 async function requestBleScanPermissions(): Promise<void> {
   if (Platform.OS !== "android") throw new Error("BLE 印表機搜尋目前只支援 Android 原生建置。");
@@ -53,7 +56,7 @@ export function subscribeBlePrinterDisconnected(address: string, listener: () =>
   } };
 }
 
-export async function scanBlePrinters(): Promise<DiscoveredBlePrinter[]> {
+async function scanBlePrintersOnce(): Promise<DiscoveredBlePrinter[]> {
   await requestBleScanPermissions();
   if (await manager.state() !== State.PoweredOn) throw new Error("藍牙尚未開啟；請先開啟平板藍牙後再搜尋。");
 
@@ -82,7 +85,11 @@ export async function scanBlePrinters(): Promise<DiscoveredBlePrinter[]> {
   });
 }
 
-export async function connectBlePrinter(address: string): Promise<BlePrinterCharacteristic[]> {
+export function scanBlePrinters(): Promise<DiscoveredBlePrinter[]> {
+  return runBleScan(scanBlePrintersOnce);
+}
+
+async function connectBlePrinterOnce(address: string): Promise<BlePrinterCharacteristic[]> {
   if (Platform.OS !== "android") throw new Error("BLE 印表機連線目前只支援 Android 原生建置。");
   if (!address.trim()) throw new Error("請先搜尋並選取 BLE 印表機。");
   if (Number(Platform.Version) >= 31) {
@@ -118,6 +125,10 @@ export async function connectBlePrinter(address: string): Promise<BlePrinterChar
     try { await manager.cancelDeviceConnection(address); } catch { /* Keep the original connection error. */ }
     throw new Error(`BLE 連線失敗：${error instanceof Error ? error.message : "無法連接裝置。"}`);
   }
+}
+
+export function connectBlePrinter(address: string): Promise<BlePrinterCharacteristic[]> {
+  return runBleConnection(address, () => connectBlePrinterOnce(address));
 }
 
 export async function isBlePrinterConnected(address: string): Promise<boolean> {

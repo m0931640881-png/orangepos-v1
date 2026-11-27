@@ -2,42 +2,21 @@ import { Buffer } from "buffer";
 import TcpSocket from "react-native-tcp-socket";
 import RNBluetoothClassic from "react-native-bluetooth-classic";
 import type { PrinterDevice } from "./types";
-import { validateNetworkPrinterAddress } from "./printer-catalog";
+import { createKeyedAsyncTaskQueue } from "./async-task-queue";
+import { sendPrinterTcpRawBytes } from "./printer-tcp-raw";
 import { sendUsbPrinterBytes } from "./printer-usb.native";
 import { writeBlePrinterBytes } from "./printer-ble";
 
 const RAW_TIMEOUT_MS = 10000;
+const enqueuePrinterSend = createKeyedAsyncTaskQueue<string>();
 
 function sendTcpBytes(device: PrinterDevice, bytes: Uint8Array): Promise<number> {
-  const port = device.port ?? 9100;
-  const addressError = validateNetworkPrinterAddress(device.address, port);
-  if (addressError) return Promise.reject(new Error(addressError));
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const socket = TcpSocket.createConnection({ host: device.address, port, connectTimeout: RAW_TIMEOUT_MS }, () => {
-      socket.write(Buffer.from(bytes), "binary", (error?: Error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        socket.destroy();
-        if (error) reject(new Error(`TCP raw 寫入失敗：${error.message}`));
-        else resolve(bytes.byteLength);
-      });
-    });
-    timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      reject(new Error("TCP Raw 傳輸逾時；資料是否由印表機處理或出紙仍未確認。"));
-    }, RAW_TIMEOUT_MS);
-    socket.on("error", (error: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(new Error(`TCP Raw 連線／傳輸失敗：${error.message}`));
-    });
-  });
+  return sendPrinterTcpRawBytes(
+    device,
+    bytes,
+    (options, onConnected) => TcpSocket.createConnection(options, onConnected),
+    RAW_TIMEOUT_MS,
+  );
 }
 
 async function sendBluetoothBytes(address: string, bytes: Uint8Array): Promise<number> {
@@ -52,12 +31,32 @@ async function sendBluetoothBytes(address: string, bytes: Uint8Array): Promise<n
   }
 }
 
+function getPhysicalPrinterKey(device: PrinterDevice): string {
+  if (device.connection === "network") {
+    return `network:${device.address}:${device.port ?? 9100}`;
+  }
+  if (device.connection === "bluetooth" || device.connection === "bluetooth-ble") {
+    return `${device.connection}:${device.address}`;
+  }
+  if (device.connection === "usb") {
+    return `usb:${device.usbDeviceName ?? `${device.usbVendorId ?? ""}:${device.usbProductId ?? ""}`}`;
+  }
+  return `${device.connection}:${device.id}`;
+}
+
 /** Reports bytes accepted by the OS transport, not proof of printer interpretation or physical output. */
-export async function sendRawPrinterBytes(device: PrinterDevice, bytes: Uint8Array): Promise<number> {
-  if (device.protocol !== "escpos" && device.protocol !== "tspl") throw new Error("此列印工作需要先明確選擇 ESC/POS 或 TSPL 指令集；未送出資料。");
-  if (device.connection === "usb") return sendUsbPrinterBytes(device, bytes);
-  if (device.connection === "network") return sendTcpBytes(device, bytes);
-  if (device.connection === "bluetooth") return sendBluetoothBytes(device.address, bytes);
-  if (device.connection === "bluetooth-ble") return writeBlePrinterBytes(device.address, device.bleServiceUuid ?? "", device.bleCharacteristicUuid ?? "", bytes);
-  throw new Error("此傳輸方式尚不支援原始列印資料；未送出資料。");
+export function sendRawPrinterBytes(device: PrinterDevice, bytes: Uint8Array): Promise<number> {
+  if (device.protocol !== "escpos" && device.protocol !== "tspl") {
+    return Promise.reject(new Error("此列印工作需要先明確選擇 ESC/POS 或 TSPL 指令集；未送出資料。"));
+  }
+  const key = getPhysicalPrinterKey(device);
+  return enqueuePrinterSend(key, async () => {
+    if (device.connection === "usb") return sendUsbPrinterBytes(device, bytes);
+    if (device.connection === "network") return sendTcpBytes(device, bytes);
+    if (device.connection === "bluetooth") return sendBluetoothBytes(device.address, bytes);
+    if (device.connection === "bluetooth-ble") {
+      return writeBlePrinterBytes(device.address, device.bleServiceUuid ?? "", device.bleCharacteristicUuid ?? "", bytes);
+    }
+    throw new Error("此傳輸方式尚不支援原始列印資料；未送出資料。");
+  });
 }
