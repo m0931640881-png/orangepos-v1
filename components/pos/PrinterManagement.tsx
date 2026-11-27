@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type {
   Category,
@@ -22,7 +22,7 @@ import { testPrinterNetworkConnection } from "@/lib/pos/printer-connectivity";
 import { testPrinterDevice, type PrinterTestKind } from "@/lib/pos/printer-jobs";
 import { getPrinterErrorMessage, showPrinterErrorAlert } from "@/lib/pos/printer-error-alert";
 import { buildEscposSimulationPreview } from "@/lib/pos/printer-escpos";
-import { discoverUsbPrinters, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
+import { discoverUsbPrinters, requestUsbPrinterPermission, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
 import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A9472A" };
@@ -188,6 +188,67 @@ function DeviceEditor({ device, businessName, printerLayout, testKind, labelSize
     ? device.protocol === "tspl"
     : device.protocol === "escpos" || (device.protocol === "epos" && device.connection === "network" && /epson/i.test(`${device.brand} ${device.model}`));
   const testPrintButtonLabel = testKind === "receipt" ? "實機測試列印｜收據測試單" : testKind === "kitchen" ? "實機測試列印｜廚房單" : "實機測試列印｜商品標籤";
+  const currentDeviceRef = useRef(device);
+  const onChangeRef = useRef(onChange);
+  currentDeviceRef.current = device;
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || device.connection !== "usb") return;
+    let disposed = false;
+    let scanningNow = false;
+    const permissionRequested = new Set<string>();
+    const detectUsbPrinter = async () => {
+      if (scanningNow) return;
+      scanningNow = true;
+      try {
+        const devices = await discoverUsbPrinters();
+        if (disposed) return;
+        setUsbDevices(devices);
+        if (!devices.length) {
+          setScanNotice("USB 模式已啟用；插入印表機後會自動偵測。");
+          return;
+        }
+        const current = currentDeviceRef.current;
+        const matches = devices.filter((candidate) =>
+          candidate.deviceName === current.usbDeviceName ||
+          (candidate.vendorId === current.usbVendorId && candidate.productId === current.usbProductId &&
+            (!current.usbSerialNumber || candidate.serialNumber === current.usbSerialNumber)),
+        );
+        const candidate = matches.length === 1 ? matches[0] : devices.length === 1 ? devices[0] : null;
+        if (!candidate) {
+          setScanNotice(`偵測到 ${devices.length} 個 USB 候選裝置；為避免連錯設備，請手動選取印表機。`);
+          return;
+        }
+        onChangeRef.current({
+          connection: "usb", usbDeviceName: candidate.deviceName, usbVendorId: candidate.vendorId,
+          usbProductId: candidate.productId, usbSerialNumber: candidate.serialNumber,
+          brand: candidate.manufacturerName || current.brand, model: candidate.productName || current.model,
+        });
+        if (permissionRequested.has(candidate.deviceName)) return;
+        permissionRequested.add(candidate.deviceName);
+        setScanNotice(`${candidate.productName || candidate.deviceName} 已自動偵測；正在請求 Android USB 授權。`);
+        const granted = await requestUsbPrinterPermission(candidate.deviceName);
+        if (disposed) return;
+        if (granted) {
+          setScanNotice("USB 已授權並準備傳送資料；請確認列印指令集後測試實際出紙。");
+        } else {
+          setConnectionStatus("failed");
+          const message = "Android 未授予 USB 裝置權限；請允許系統授權視窗後重新插拔或重新搜尋。";
+          setConnectionNotice(message);
+          setScanNotice(message);
+          showPrinterErrorAlert("USB 授權失敗", message);
+        }
+      } catch (error) {
+        if (!disposed) setScanNotice(getPrinterErrorMessage(error, "USB 自動偵測失敗；請確認 OTG 連線與 Android USB Host 支援。"));
+      } finally {
+        scanningNow = false;
+      }
+    };
+    void detectUsbPrinter();
+    const timer = setInterval(() => void detectUsbPrinter(), 1500);
+    return () => { disposed = true; clearInterval(timer); };
+  }, [device.connection]);
 
   useEffect(() => {
     if (device.connection !== "bluetooth-ble" || !device.address) return;
