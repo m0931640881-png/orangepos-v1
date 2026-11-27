@@ -70,6 +70,27 @@ describe("raw printer command builders", () => {
     expect(shortAmount.indexOf("$1") + 2).toBe(longAmount.indexOf("$150") + 4);
   });
 
+  it("aligns receipt count and change at a shared center-right column in Big5 output", () => {
+    for (const paperWidth of ["58", "80"] as const) {
+      const totalColumns = paperWidth === "58" ? 32 : 48;
+      const targetStart = Math.floor(totalColumns * 0.54);
+      const firstRow = `總金額：150${" ".repeat(targetStart - 11)}總數：2`;
+      const secondRow = `實收：200${" ".repeat(targetStart - 9)}找零：50`;
+      const receipt = Buffer.from(buildEscposReceiptBytes(order, "橘點", createDefaultPrinterLayout(), paperWidth, 42));
+      expect(receipt.includes(iconv.encode(firstRow, "big5"))).toBe(true);
+      expect(receipt.includes(iconv.encode(secondRow, "big5"))).toBe(true);
+    }
+  });
+
+  it("wraps large summary text safely on 58 mm paper without changing Big5 encoding", () => {
+    const layout = { ...createDefaultPrinterLayout(), fontSize: "large" as const };
+    const receipt = Buffer.from(buildEscposReceiptBytes(order, "橘點", layout, "58", 42));
+    expect(receipt.includes(iconv.encode("總金額：150", "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode(`${" ".repeat(8)}總數：2`, "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode("實收：200", "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode(`${" ".repeat(8)}找零：50`, "big5"))).toBe(true);
+  });
+
   it("creates a readable no-device simulation with shop name, time, three dishes and total", () => {
     const preview = buildEscposSimulationPreview(new Date("2026-11-27T01:00:00.000Z"), "橘點示範店", createDefaultPrinterLayout(), "80");
     expect(preview).toContain("橘點示範店");

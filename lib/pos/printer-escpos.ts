@@ -59,6 +59,16 @@ function paperColumns(width: PrinterPaperWidth, size: number): number {
   return Math.max(10, Math.floor((width === "58" ? 32 : 48) / size));
 }
 
+function summaryColumnRows(left: string, right: string, totalColumns: number): string[] {
+  const targetStart = Math.floor(totalColumns * 0.54);
+  const rightStart = Math.min(targetStart, totalColumns - displayWidth(right));
+  if (displayWidth(left) + Math.max(1, rightStart - displayWidth(left)) + displayWidth(right) > totalColumns) {
+    return [left, `${" ".repeat(Math.max(0, rightStart))}${right}`];
+  }
+  const gap = Math.max(1, rightStart - displayWidth(left));
+  return [`${left}${" ".repeat(gap)}${right}`];
+}
+
 export function padEscposReceiptColumns(name: string, quantity: string, amount: string, totalColumns: number): string {
   const quantityWidth = Math.max(4, displayWidth(quantity));
   const amountWidth = Math.max(8, displayWidth(amount));
@@ -115,9 +125,10 @@ export function buildEscposReceiptBytes(
   const quantity = order.lines.reduce((sum, line) => sum + line.quantity, 0);
   rows.push(
     { text: "-".repeat(columns) },
-    { text: `總金額：${Math.round(order.subtotal)}　總數：${quantity}`, size: base },
-    { text: `實收：${Math.round(order.received)}　找零：${Math.round(order.change)}`, size: base },
   );
+  const summaryColumns = paperColumns(paperWidth, base);
+  for (const text of summaryColumnRows(`總金額：${Math.round(order.subtotal)}`, `總數：${quantity}`, summaryColumns)) rows.push({ text, size: base });
+  for (const text of summaryColumnRows(`實收：${Math.round(order.received)}`, `找零：${Math.round(order.change)}`, summaryColumns)) rows.push({ text, size: base });
   if (order.note.trim()) for (const text of wrapText(`備註：${order.note}`, columns)) rows.push({ text, align: layout.alignment });
   return encodeRows(rows, true, codePage);
 }

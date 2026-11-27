@@ -536,8 +536,14 @@ function ReceiptPreview({ layout, paperWidth }: { layout: PrinterLayout; paperWi
         <Text style={[s.previewProductName, { width: 52, textAlign: "right", fontSize: previewFontSize(layout.productFontSize, 13) }]}>90</Text>
       </View>
       <View style={s.previewDivider} />
-      <Text style={[s.previewTotal, { fontSize: previewFontSize(layout.fontSize, 12) }]}>應收：310　　總數：3</Text>
-      <Text style={[s.previewTotal, { fontSize: previewFontSize(layout.fontSize, 12) }]}>實收：500　　找零：190</Text>
+      <View style={s.previewSummaryRow}>
+        <Text style={[s.previewTotal, s.previewSummaryLeft, { fontSize: previewFontSize(layout.fontSize, 12) }]}>應收：310</Text>
+        <Text style={[s.previewTotal, s.previewSummaryRight, { fontSize: previewFontSize(layout.fontSize, 12) }]}>總數：3</Text>
+      </View>
+      <View style={s.previewSummaryRow}>
+        <Text style={[s.previewTotal, s.previewSummaryLeft, { fontSize: previewFontSize(layout.fontSize, 12) }]}>實收：500</Text>
+        <Text style={[s.previewTotal, s.previewSummaryRight, { fontSize: previewFontSize(layout.fontSize, 12) }]}>找零：190</Text>
+      </View>
       <Text style={[s.previewBodyText, { fontSize: previewFontSize(layout.fontSize, 10) }]}>備註：牛肉麵湯分開</Text>
     </View>
     <Text style={s.previewDisclaimer}>版型示意；實際字型、換行及出紙仍須以 Epson 實機確認。</Text>
@@ -739,6 +745,9 @@ const s = StyleSheet.create({
   previewProductName: { color: C.ink, fontWeight: "800" },
   previewModifier: { color: C.muted, paddingLeft: 3 },
   previewTotal: { color: C.ink, fontWeight: "800", lineHeight: 20 },
+  previewSummaryRow: { flexDirection: "row", alignItems: "center" },
+  previewSummaryLeft: { width: "54%" },
+  previewSummaryRight: { flex: 1 },
   previewKitchenItem: { color: C.ink, fontWeight: "900", lineHeight: 24 },
   previewDisclaimer: { color: C.muted, fontSize: 10, lineHeight: 15 },
   labelRollPreview: { width: "100%", maxWidth: 440, alignSelf: "center", borderRadius: 10, backgroundColor: "#A9BDC0", padding: 9 },
