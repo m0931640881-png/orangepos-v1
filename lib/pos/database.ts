@@ -35,7 +35,14 @@ export async function initLocalDatabase(): Promise<PosState> {
   if (stored?.value) {
     const state = JSON.parse(stored.value) as PosState;
     const orders = await db.getAllAsync<{ value: string }>("SELECT value FROM pos_orders ORDER BY created_at DESC");
-    return normalizePosState({ ...state, orders: orders.map((row) => JSON.parse(row.value)) });
+    const combined = { ...state, orders: orders.map((row) => JSON.parse(row.value)) };
+    const normalized = normalizePosState(combined);
+    const raw = state as PosState & Record<string, unknown>;
+    const needsLegacyCleanup = "printerSettings" in raw || "cashDrawerCommandCount" in raw || "cashDrawerOperations" in raw
+      || state.products.some((product) => "printLabel" in (product as object))
+      || !state.einvoiceSettings && Boolean((raw.printerSettings as { invoice?: unknown } | undefined)?.invoice);
+    if (needsLegacyCleanup) await saveLocalState(normalized);
+    return normalized;
   }
   await saveLocalState(seedState);
   return seedState;

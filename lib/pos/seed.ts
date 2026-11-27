@@ -1,4 +1,4 @@
-import { createDefaultPrinterSettings, normalizePosState, type PosState } from "./types";
+import { normalizePosState, type PosState } from "./types";
 const id = (s: string) => s;
 export const seedState: PosState = normalizePosState({
   categories: [
@@ -52,5 +52,4 @@ export const seedState: PosState = normalizePosState({
   attendanceRecords: [],
   merchantProfile: { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" },
   productDisplay: { showImages: true, fontSize: "medium" },
-  printerSettings: createDefaultPrinterSettings(),
 });

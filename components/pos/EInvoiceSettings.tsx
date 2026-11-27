@@ -1,20 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import type { MerchantProfile, PrinterConnectionType, PrinterDevice, PrinterSettings } from "@/lib/pos/types";
-import { createEmptySerialPrinterSettings } from "@/lib/pos/types";
-import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
+import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", red: "#A9472A", green: "#3B8D65" };
 
 type Props = {
-  settings: PrinterSettings;
+  settings: ElectronicInvoiceSettings;
   merchantProfile: MerchantProfile;
-  onSettingsChange: (settings: PrinterSettings) => void;
+  onSettingsChange: (settings: ElectronicInvoiceSettings) => void;
   onSaveMerchant: (profile: MerchantProfile) => Promise<void>;
-  onOpenPrinterManagement: () => void;
 };
 
-export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, onSaveMerchant, onOpenPrinterManagement }: Props) {
+export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, onSaveMerchant }: Props) {
   const [profileDraft, setProfileDraft] = useState(merchantProfile);
   const [savedProfile, setSavedProfile] = useState(merchantProfile);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -25,13 +22,7 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     setSavedProfile(merchantProfile);
   }, [merchantProfile]);
 
-  const updateInvoice = (patch: Partial<PrinterSettings["invoice"]>) => onSettingsChange({ ...settings, invoice: { ...settings.invoice, ...patch } });
-  const updateReceipt = (patch: Partial<PrinterSettings["receipt"]>) => onSettingsChange({ ...settings, receipt: { ...settings.receipt, ...patch } });
-  const selectedDevice = settings.devices.find((device) => device.id === settings.receipt.deviceId) ?? null;
-  const updateDevice = (deviceId: string, patch: Partial<PrinterDevice>) => onSettingsChange({
-    ...settings,
-    devices: settings.devices.map((device) => device.id === deviceId ? { ...device, ...patch } : device),
-  });
+  const updateInvoice = (patch: Partial<ElectronicInvoiceSettings>) => onSettingsChange({ ...settings, ...patch });
   const saveProfile = async () => {
     setSavingProfile(true);
     setProfileNotice("");
@@ -47,13 +38,11 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
   };
 
   const missing = [
-    settings.invoice.integrationMode === "none" ? "尚未選擇服務串接方式" : "",
-    !settings.invoice.providerName.trim() ? "尚未輸入電子發票服務商名稱" : "",
+    settings.integrationMode === "none" ? "尚未選擇服務串接方式" : "",
+    !settings.providerName.trim() ? "尚未輸入電子發票服務商名稱" : "",
     !merchantProfile.taxId.trim() ? "商家統一編號尚未填寫" : "",
-    !selectedDevice ? "尚未指派發票印表機" : selectedDevice.connection === "unset" ? "發票印表機介面尚未設定" : "",
   ].filter(Boolean);
-  const integrationLabel = settings.invoice.integrationMode === "service-center" ? "加值服務中心" : settings.invoice.integrationMode === "turnkey" ? "自行 Turnkey" : "未設定";
-  const connectionLabel = selectedDevice ? connectionText(selectedDevice.connection) : "未指派";
+  const integrationLabel = settings.integrationMode === "service-center" ? "加值服務中心" : settings.integrationMode === "turnkey" ? "自行 Turnkey" : "未設定";
 
   return <View style={styles.root}>
     <View style={styles.statusCard}>
@@ -64,14 +53,14 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     </View>
 
     <Section title="服務商與環境" detail="僅記錄服務商識別及環境選擇，不會因此建立連線。">
-      <ChoiceRow label="串接方式" value={settings.invoice.integrationMode} options={[
+      <ChoiceRow label="串接方式" value={settings.integrationMode} options={[
         { value: "none", label: "未設定" }, { value: "service-center", label: "加值服務中心" }, { value: "turnkey", label: "自行 Turnkey" },
       ]} onChange={(integrationMode) => updateInvoice({ integrationMode })} />
-      <Field label="電子發票服務商名稱" value={settings.invoice.providerName} onChangeText={(providerName) => updateInvoice({ providerName })} placeholder="尚未選擇可留空" />
-      <ChoiceRow label="服務環境" value={settings.invoice.environment} options={[
+      <Field label="電子發票服務商名稱" value={settings.providerName} onChangeText={(providerName) => updateInvoice({ providerName })} placeholder="尚未選擇可留空" />
+      <ChoiceRow label="服務環境" value={settings.environment} options={[
         { value: "test", label: "測試環境" }, { value: "production", label: "正式環境" },
       ]} onChange={(environment) => updateInvoice({ environment })} />
-      {settings.invoice.environment === "production" && <Text style={styles.productionWarning}>已選正式環境，但目前沒有服務商介接；不會傳送任何正式交易或開立發票。</Text>}
+      {settings.environment === "production" && <Text style={styles.productionWarning}>已選正式環境，但目前沒有服務商介接；不會傳送任何正式交易或開立發票。</Text>}
       <View style={styles.credentialNote}>
         <Text style={styles.subTitle}>服務商帳號／API 憑證</Text>
         <Text style={styles.note}>目前尚未提供通用憑證輸入欄，避免套用錯誤的服務商欄位或將敏感資料存入一般設定／備份。待服務商和正式規格確認後，再依其方式加入安全設定；請勿把金鑰、密碼或私鑰貼在聊天中。</Text>
@@ -93,33 +82,6 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
       {!!profileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{profileNotice}</Text>}
     </Section>
 
-    <Section title="發票列印設定" detail="沿用小票設定的同一台設備與列印版面。">
-      <ChoiceRow label="輸出內容" value={settings.receipt.outputMode} options={[
-        { value: "receipt", label: "打印收據" }, { value: "invoice", label: "打印電子發票" }, { value: "both", label: "兩者都打印" },
-      ]} onChange={(outputMode) => updateReceipt({ outputMode })} />
-      <Text style={styles.subTitle}>發票印表機</Text>
-      {settings.devices.length ? <View style={styles.deviceChoices}>{settings.devices.map((device) => {
-        const selected = device.id === settings.receipt.deviceId;
-        return <Pressable key={device.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => updateReceipt({ deviceId: device.id })} style={[styles.deviceChoice, selected && styles.deviceChoiceSelected]}>
-          <Text style={[styles.deviceName, selected && styles.deviceNameSelected]}>{device.name || device.model || "印表機"}</Text>
-          <Text style={styles.deviceMeta}>{`${device.brand} ${device.model}`.trim() || "完整型號待確認"} · {connectionText(device.connection)}</Text>
-        </Pressable>;
-      })}</View> : <Text style={styles.note}>尚未新增印表機。</Text>}
-      <Pressable accessibilityRole="button" onPress={onOpenPrinterManagement} style={styles.secondaryButton}><Text style={styles.secondaryText}>開啟打印機管理（新增機器／完整介面設定）</Text></Pressable>
-
-      {selectedDevice && <View style={styles.connectionCard}>
-        <Text style={styles.subTitle}>目前設備：{selectedDevice.name || selectedDevice.model}</Text>
-        <ChoiceRow label="連線介面" value={selectedDevice.connection} options={[
-          { value: "unset", label: "未設定" }, { value: "serial", label: "RS-232 串口" }, { value: "network", label: "網路" }, { value: "bluetooth", label: "藍牙" }, { value: "usb", label: "USB" },
-        ]} onChange={(connection) => updateDevice(selectedDevice.id, {
-          connection,
-          ...(connection === "serial" ? { serialSettings: selectedDevice.serialSettings ?? createEmptySerialPrinterSettings() } : {}),
-        })} />
-        {selectedDevice.connection === "serial" ? <SerialPrinterSettingsEditor value={selectedDevice.serialSettings ?? createEmptySerialPrinterSettings()} onChange={(serialSettings) => updateDevice(selectedDevice.id, { serialSettings })} /> : <Text style={styles.note}>{selectedDevice.connection === "unset" ? "尚未選擇實際連線介面；依印表機和 Android 平板的規格設定。" : "目前只保存介面選擇；網路位址、藍牙配對或 USB Host 搜尋請到打印機管理設定，且目前不代表已連線。"}</Text>}
-      </View>}
-      {!selectedDevice && <Text style={styles.note}>請先新增並指派印表機，再設定連線介面或串口參數。</Text>}
-      <Text style={styles.printNote}>「{integrationLabel}」與「{connectionLabel}」是目前保存的設定值，不是串接成功或硬體驗證結果。</Text>
-    </Section>
   </View>;
 }
 
@@ -135,9 +97,6 @@ function Field({ label, value, onChangeText, placeholder, keyboardType = "defaul
   return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} style={styles.input} /></View>;
 }
 
-function connectionText(value: PrinterConnectionType) {
-  return value === "serial" ? "串口" : value === "network" ? "網路" : value === "bluetooth" ? "藍牙" : value === "usb" ? "USB" : "未設定";
-}
 
 const styles = StyleSheet.create({
   root: { gap: 12, paddingBottom: 16 },
@@ -173,12 +132,4 @@ const styles = StyleSheet.create({
   notice: { color: C.green, fontSize: 10, lineHeight: 15, fontWeight: "700" },
   secondaryButton: { minHeight: 38, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, alignItems: "center", justifyContent: "center", paddingHorizontal: 9 },
   secondaryText: { color: C.orangeDark, fontSize: 10, fontWeight: "900", textAlign: "center" },
-  deviceChoices: { gap: 6 },
-  deviceChoice: { borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, paddingHorizontal: 9, paddingVertical: 8, gap: 2 },
-  deviceChoiceSelected: { borderColor: C.orange, backgroundColor: C.pale },
-  deviceName: { color: C.ink, fontSize: 11, fontWeight: "800" },
-  deviceNameSelected: { color: C.orangeDark },
-  deviceMeta: { color: C.muted, fontSize: 9 },
-  connectionCard: { borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: C.cream, padding: 9, gap: 9 },
-  printNote: { color: C.muted, fontSize: 10, lineHeight: 15 },
 });

@@ -1,7 +1,7 @@
 export type Category = { id: string; name: string; color: string; sort: number };
 export type Option = { id: string; name: string; price: number };
 export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; options: Option[] };
-export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; printLabel?: boolean };
+export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean };
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[] };
 export type DiningMode = "內用" | "外帶" | "電話";
@@ -54,58 +54,10 @@ export type ScreenDensity = "compact" | "standard" | "comfortable";
 export type ScreenOrientationPreference = "landscape" | "portrait";
 export type ScreenDisplayPreferences = { density: ScreenDensity; orientation: ScreenOrientationPreference };
 
-export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "bluetooth-ble" | "usb" | "serial";
-export type PrinterProtocol = "unknown" | "escpos" | "epos" | "tspl" | "vendor";
-export type PrinterPaperWidth = "58" | "80";
-export type SerialPrinterSettings = { portName: string; baudRate: string; dataBits: string; parity: string; stopBits: string; flowControl: string };
-export type PrintAlignment = "left" | "center" | "right";
-export type PrinterFontSize = "small" | "medium" | "large";
-export type LabelSize = "35x25" | "40x30";
-export type PrinterDevice = {
-  id: string;
-  name: string;
-  brand: string;
-  model: string;
-  paperWidth: PrinterPaperWidth;
-  connection: PrinterConnectionType;
-  protocol: PrinterProtocol;
-  /** Optional ESC t n character-table index; printer-vendor/model specific. */
-  escposCodePage?: number;
-  bleServiceUuid?: string;
-  bleCharacteristicUuid?: string;
-  address: string;
-  port: number | null;
-  serialSettings?: SerialPrinterSettings;
-  usbDeviceName?: string;
-  usbVendorId?: number;
-  usbProductId?: number;
-  usbSerialNumber?: string;
-};
-export type PrinterLayout = {
-  fontSize: PrinterFontSize;
-  productFontSize: PrinterFontSize;
-  customizationFontSize: PrinterFontSize;
-  alignment: PrintAlignment;
-  horizontalOffsetMm: number;
-  verticalOffsetMm: number;
-};
-export type KitchenPrinterRoute = { id: string; deviceId: string; categoryIds: string[]; productIds: string[] };
-export type PrinterSettings = {
-  devices: PrinterDevice[];
-  receipt: { deviceId: string | null; outputMode: "receipt" | "invoice" | "both"; autoPrintEnabled: boolean; layout: PrinterLayout };
-  kitchen: { routes: KitchenPrinterRoute[]; layout: PrinterLayout };
-  label: { deviceId: string | null; size: LabelSize; layout: PrinterLayout };
-  invoice: { integrationMode: "none" | "turnkey" | "service-center"; providerName: string; environment: "test" | "production" };
-};
-export type PrinterJobResult = { label: string; success: boolean; message: string };
-export type CashDrawerOperation = {
-  id: string;
-  recordedAt: string;
-  trigger: "manual" | "after_receipt";
-  orderId?: string;
-  deviceId?: string;
-  result: "sent" | "failed" | "unsupported";
-  message: string;
+export type ElectronicInvoiceSettings = {
+  integrationMode: "none" | "turnkey" | "service-center";
+  providerName: string;
+  environment: "test" | "production";
 };
 
 export type PosState = {
@@ -129,12 +81,8 @@ export type PosState = {
   productDisplay?: ProductDisplayPreferences;
   /** Optional in persisted legacy state and backups before v19; missing density defaults to standard and orientation to landscape. */
   screenDisplay?: ScreenDisplayPreferences;
-  /** Optional in persisted legacy state and backups before v8; normalized to unverified local printer settings. */
-  printerSettings?: PrinterSettings;
-  /** Number of drawer commands accepted by the printer transport; this is not a physical-open sensor count. */
-  cashDrawerCommandCount?: number;
-  /** Recent locally stored manual and post-receipt drawer command attempts. */
-  cashDrawerOperations?: CashDrawerOperation[];
+  /** Electronic-invoice preferences, migrated from legacy printer settings when loading older local data. */
+  einvoiceSettings?: ElectronicInvoiceSettings;
 };
 
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
@@ -145,174 +93,46 @@ export const normalizeScreenDensity = (value: unknown): ScreenDensity =>
   value === "compact" || value === "comfortable" ? value : "standard";
 export const normalizeScreenOrientation = (value: unknown): ScreenOrientationPreference =>
   value === "portrait" ? "portrait" : "landscape";
-export const createEmptySerialPrinterSettings = (): SerialPrinterSettings => ({ portName: "", baudRate: "", dataBits: "", parity: "", stopBits: "", flowControl: "" });
-export const createDefaultPrinterLayout = (): PrinterLayout => ({
-  fontSize: "medium",
-  productFontSize: "medium",
-  customizationFontSize: "medium",
-  alignment: "left",
-  horizontalOffsetMm: 0,
-  verticalOffsetMm: 0,
-});
-
-const defaultDevice = (id: string, name: string, brand: string, model: string): PrinterDevice => ({
-  id,
-  name,
-  brand,
-  model,
-  paperWidth: "80",
-  connection: "unset",
-  address: "",
-  port: null,
-  protocol: "unknown",
-});
-
-export const createDefaultPrinterSettings = (): PrinterSettings => ({
-  devices: [
-    { ...defaultDevice("printer-tm-m30", "EPSON TM-m30", "EPSON", "TM-m30"), protocol: "epos" },
-  ],
-  receipt: { deviceId: "printer-tm-m30", outputMode: "receipt", autoPrintEnabled: true, layout: createDefaultPrinterLayout() },
-  kitchen: {
-    routes: [{ id: "kitchen-route-tm-m30", deviceId: "printer-tm-m30", categoryIds: [], productIds: [] }],
-    layout: createDefaultPrinterLayout(),
-  },
-  label: { deviceId: null, size: "35x25", layout: createDefaultPrinterLayout() },
-  invoice: { integrationMode: "none", providerName: "", environment: "test" },
+export const createDefaultElectronicInvoiceSettings = (): ElectronicInvoiceSettings => ({
+  integrationMode: "none",
+  providerName: "",
+  environment: "test",
 });
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const safeText = (value: unknown, fallback = "", maxLength = 200) =>
   typeof value === "string" ? value.slice(0, maxLength) : fallback;
-const fontSizeOrDefault = (value: unknown): PrinterFontSize =>
-  value === "small" || value === "large" ? value : "medium";
-const alignmentOrDefault = (value: unknown): PrintAlignment =>
-  value === "center" || value === "right" ? value : "left";
-const offsetOrDefault = (value: unknown) =>
-  typeof value === "number" && Number.isFinite(value) ? Math.max(-50, Math.min(50, value)) : 0;
 
-function normalizePrinterLayout(value: unknown): PrinterLayout {
+function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSettings {
   const source = asRecord(value);
   return {
-    fontSize: fontSizeOrDefault(source.fontSize),
-    productFontSize: fontSizeOrDefault(source.productFontSize),
-    customizationFontSize: fontSizeOrDefault(source.customizationFontSize),
-    alignment: alignmentOrDefault(source.alignment),
-    horizontalOffsetMm: offsetOrDefault(source.horizontalOffsetMm),
-    verticalOffsetMm: offsetOrDefault(source.verticalOffsetMm),
-  };
-}
-
-function normalizePrinterDevice(value: unknown): PrinterDevice | null {
-  const source = asRecord(value);
-  if (typeof source.id !== "string" || !source.id.trim()) return null;
-  const connection: PrinterConnectionType = source.connection === "network" || source.connection === "bluetooth" || source.connection === "bluetooth-ble" || source.connection === "usb" || source.connection === "serial"
-    ? source.connection
-    : "unset";
-  const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
-    ? source.port
-    : null;
-  const protocol = source.protocol === "escpos" || source.protocol === "epos" || source.protocol === "tspl" || source.protocol === "vendor" ? source.protocol : "unknown";
-  const serialSource = asRecord(source.serialSettings);
-  const hasSerialSettings = source.serialSettings !== null && typeof source.serialSettings === "object" && !Array.isArray(source.serialSettings);
-  const serialSettings = connection === "serial" || hasSerialSettings ? {
-    portName: safeText(serialSource.portName, "", 200),
-    baudRate: safeText(serialSource.baudRate, "", 32),
-    dataBits: safeText(serialSource.dataBits, "", 16),
-    parity: safeText(serialSource.parity, "", 32),
-    stopBits: safeText(serialSource.stopBits, "", 16),
-    flowControl: safeText(serialSource.flowControl, "", 32),
-  } : undefined;
-  return {
-    id: source.id.slice(0, 200),
-    name: safeText(source.name, "印表機"),
-    brand: safeText(source.brand),
-    model: safeText(source.model),
-    paperWidth: source.paperWidth === "58" ? "58" : "80",
-    connection,
-    protocol,
-    ...(typeof source.escposCodePage === "number" && Number.isInteger(source.escposCodePage) && source.escposCodePage >= 0 && source.escposCodePage <= 255
-      ? { escposCodePage: source.escposCodePage }
-      : {}),
-    ...(typeof source.bleServiceUuid === "string" ? { bleServiceUuid: source.bleServiceUuid.slice(0, 100) } : {}),
-    ...(typeof source.bleCharacteristicUuid === "string" ? { bleCharacteristicUuid: source.bleCharacteristicUuid.slice(0, 100) } : {}),
-    address: safeText(source.address, "", 300),
-    port,
-    ...(serialSettings ? { serialSettings } : {}),
-    ...(typeof source.usbDeviceName === "string" ? { usbDeviceName: source.usbDeviceName.slice(0, 300) } : {}),
-    ...(typeof source.usbVendorId === "number" && Number.isInteger(source.usbVendorId) && source.usbVendorId >= 0 && source.usbVendorId <= 65535 ? { usbVendorId: source.usbVendorId } : {}),
-    ...(typeof source.usbProductId === "number" && Number.isInteger(source.usbProductId) && source.usbProductId >= 0 && source.usbProductId <= 65535 ? { usbProductId: source.usbProductId } : {}),
-    ...(typeof source.usbSerialNumber === "string" ? { usbSerialNumber: source.usbSerialNumber.slice(0, 300) } : {}),
-  };
-}
-
-export function normalizePrinterSettings(value: unknown): PrinterSettings {
-  const defaults = createDefaultPrinterSettings();
-  const source = asRecord(value);
-  const rawDevices = Array.isArray(source.devices) ? source.devices : defaults.devices;
-  const devices = rawDevices.map(normalizePrinterDevice)
-    .filter((device): device is PrinterDevice => device !== null)
-    .filter((device) => !(device.id === "printer-ck710" && device.name === "CK-710" && device.model === "CK-710"))
-    .slice(0, 50);
-  const effectiveDevices = devices;
-  const deviceIds = new Set(effectiveDevices.map((device) => device.id));
-  const receiptSource = asRecord(source.receipt);
-  const kitchenSource = asRecord(source.kitchen);
-  const labelSource = asRecord(source.label);
-  const invoiceSource = asRecord(source.invoice);
-  const receiptId = typeof receiptSource.deviceId === "string" && deviceIds.has(receiptSource.deviceId) ? receiptSource.deviceId : null;
-  const rawRoutes = Array.isArray(kitchenSource.routes) ? kitchenSource.routes : defaults.kitchen.routes;
-  const routes = rawRoutes.flatMap((rawRoute, index) => {
-    const route = asRecord(rawRoute);
-    if (typeof route.deviceId !== "string" || !deviceIds.has(route.deviceId)) return [];
-    return [{
-      id: safeText(route.id, `kitchen-route-${index + 1}`),
-      deviceId: route.deviceId,
-      categoryIds: Array.isArray(route.categoryIds) ? route.categoryIds.filter((id): id is string => typeof id === "string").slice(0, 1000) : [],
-      productIds: Array.isArray(route.productIds) ? route.productIds.filter((id): id is string => typeof id === "string").slice(0, 10000) : [],
-    }];
-  }).slice(0, 50);
-  const labelId = typeof labelSource.deviceId === "string" && deviceIds.has(labelSource.deviceId) ? labelSource.deviceId : null;
-  return {
-    devices: effectiveDevices,
-    receipt: {
-      deviceId: receiptSource.deviceId === null ? null : receiptId ?? (deviceIds.has(defaults.receipt.deviceId ?? "") ? defaults.receipt.deviceId : null),
-      outputMode: receiptSource.outputMode === "invoice" || receiptSource.outputMode === "both" ? receiptSource.outputMode : "receipt",
-      autoPrintEnabled: typeof receiptSource.autoPrintEnabled === "boolean" ? receiptSource.autoPrintEnabled : true,
-      layout: normalizePrinterLayout(receiptSource.layout),
-    },
-    kitchen: {
-      routes: Array.isArray(kitchenSource.routes) ? routes : defaults.kitchen.routes,
-      layout: normalizePrinterLayout(kitchenSource.layout),
-    },
-    label: {
-      deviceId: labelId,
-      size: labelSource.size === "40x30" ? "40x30" : "35x25",
-      layout: normalizePrinterLayout(labelSource.layout),
-    },
-    invoice: {
-      integrationMode: invoiceSource.integrationMode === "turnkey" || invoiceSource.integrationMode === "service-center" ? invoiceSource.integrationMode : "none",
-      providerName: safeText(invoiceSource.providerName, "", 200),
-      environment: invoiceSource.environment === "production" ? "production" : "test",
-    },
+    integrationMode: source.integrationMode === "turnkey" || source.integrationMode === "service-center" ? source.integrationMode : "none",
+    providerName: safeText(source.providerName),
+    environment: source.environment === "production" ? "production" : "test",
   };
 }
 
 export function normalizePosState(state: PosState): PosState {
+  const legacy = state as PosState & Record<string, unknown>;
+  const legacyPrinterSettings = asRecord(legacy.printerSettings);
+  const cleanState = { ...state } as PosState & Record<string, unknown>;
+  delete cleanState.printerSettings;
+  delete cleanState.cashDrawerCommandCount;
+  delete cleanState.cashDrawerOperations;
+  const products = state.products.map((product) => {
+    const cleanProduct = { ...product } as Product & Record<string, unknown>;
+    delete cleanProduct.printLabel;
+    return cleanProduct;
+  });
   const groups = state.emailGroups;
   const profile = state.merchantProfile;
   const display = state.productDisplay;
   const activeQrOrder = state.orders.find((order) => order.id === state.activeQrOrderId && order.source === "qr" && order.status === "已接單")
     ?? state.orders.find((order) => order.source === "qr" && order.status === "已接單");
-  const cashDrawerOperations = Array.isArray(state.cashDrawerOperations)
-    ? state.cashDrawerOperations.filter((operation) => operation && typeof operation.id === "string" && typeof operation.recordedAt === "string"
-      && (operation.trigger === "manual" || operation.trigger === "after_receipt")
-      && (operation.result === "sent" || operation.result === "failed" || operation.result === "unsupported")
-      && typeof operation.message === "string").slice(0, 1000)
-    : [];
   return {
-    ...state,
-    products: state.products.map((product) => ({ ...product, printLabel: typeof product.printLabel === "boolean" ? product.printLabel : false })),
+    ...cleanState,
+    products,
     emailGroups: Array.isArray(groups) && groups.length === 2
       ? [String(groups[0] ?? ""), String(groups[1] ?? "")]
       : createDefaultEmailGroups(),
@@ -320,10 +140,6 @@ export function normalizePosState(state: PosState): PosState {
     employees: Array.isArray(state.employees) ? state.employees.filter((employee) => employee && typeof employee.id === "string" && typeof employee.employeeNumber === "string" && typeof employee.name === "string") : [],
     attendanceRecords: Array.isArray(state.attendanceRecords) ? state.attendanceRecords.filter((record) => record && typeof record.id === "string" && typeof record.employeeId === "string" && typeof record.clockIn === "string" && (record.clockOut === undefined || typeof record.clockOut === "string")) : [],
     activeQrOrderId: activeQrOrder?.id,
-    cashDrawerCommandCount: Number.isSafeInteger(state.cashDrawerCommandCount) && (state.cashDrawerCommandCount ?? -1) >= 0
-      ? state.cashDrawerCommandCount
-      : cashDrawerOperations.filter((operation) => operation.result === "sent").length,
-    cashDrawerOperations,
     merchantProfile: {
       businessName: String(profile?.businessName ?? ""),
       contactName: String(profile?.contactName ?? ""),
@@ -340,7 +156,7 @@ export function normalizePosState(state: PosState): PosState {
       density: normalizeScreenDensity(state.screenDisplay?.density),
       orientation: normalizeScreenOrientation(state.screenDisplay?.orientation),
     },
-    printerSettings: normalizePrinterSettings(state.printerSettings),
+    einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
   };
 }
 
@@ -357,9 +173,7 @@ export const emptyPosState: PosState = {
   merchantProfile: createDefaultMerchantProfile(),
   productDisplay: createDefaultProductDisplayPreferences(),
   screenDisplay: createDefaultScreenDisplayPreferences(),
-  printerSettings: createDefaultPrinterSettings(),
-  cashDrawerCommandCount: 0,
-  cashDrawerOperations: [],
+  einvoiceSettings: createDefaultElectronicInvoiceSettings(),
 };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
 export const lineTotal = (line: CartLine) => lineUnitTotal(line) * line.quantity;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cartTotal, lineTotal, normalizePosState } from "../lib/pos/types";
-import type { CartLine } from "../lib/pos/types";
+import type { CartLine, PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
 
 const line: CartLine = {
@@ -74,40 +74,30 @@ describe("POS 全畫面密度偏好", () => {
   });
 });
 
-describe("印表機紙張寬度本機設定", () => {
-  const stateWithTwoPrinters = () => {
-    const state = structuredClone(seedState);
-    const firstDevice = state.printerSettings!.devices[0];
-    state.printerSettings!.devices.push({ ...firstDevice, id: "printer-test-2", name: "測試印表機 2" });
-    return state;
-  };
+describe("舊版打印狀態移除與電子發票遷移", () => {
+  it("移除舊設備、標籤與錢箱設定，並保留可獨立使用的電子發票偏好", () => {
+    const legacy = {
+      ...structuredClone(seedState),
+      printerSettings: {
+        invoice: { integrationMode: "service-center", providerName: "舊服務商", environment: "production" },
+      },
+      cashDrawerCommandCount: 4,
+      cashDrawerOperations: [{ id: "legacy-drawer" }],
+    } as unknown as PosState;
+    delete legacy.einvoiceSettings;
+    (legacy.products[0] as typeof legacy.products[number] & { printLabel?: boolean }).printLabel = true;
 
-  it("舊設備缺少紙寬欄位時預設為 80 毫米", () => {
-    const state = stateWithTwoPrinters();
-    for (const device of state.printerSettings!.devices) delete (device as Partial<typeof device>).paperWidth;
-    expect(normalizePosState(state).printerSettings?.devices.map((device) => device.paperWidth)).toEqual(["80", "80"]);
+    const normalized = normalizePosState(legacy);
+    expect(normalized.einvoiceSettings).toEqual({ integrationMode: "service-center", providerName: "舊服務商", environment: "production" });
+    expect(normalized).not.toHaveProperty("printerSettings");
+    expect(normalized).not.toHaveProperty("cashDrawerCommandCount");
+    expect(normalized).not.toHaveProperty("cashDrawerOperations");
+    expect(normalized.products[0]).not.toHaveProperty("printLabel");
   });
 
-  it("保留 58 毫米與 80 毫米設備紙寬", () => {
-    const state = stateWithTwoPrinters();
-    state.printerSettings!.devices[0].paperWidth = "58";
-    state.printerSettings!.devices[1].paperWidth = "80";
-    expect(normalizePosState(state).printerSettings?.devices.map((device) => device.paperWidth)).toEqual(["58", "80"]);
-  });
-
-  it("保存 BLE 連線模式與列印服務／特徵值 UUID", () => {
-    const state = structuredClone(seedState);
-    const device = state.printerSettings!.devices[0];
-    device.connection = "bluetooth-ble";
-    device.address = "ble-printer-id";
-    device.bleServiceUuid = "000018f0-0000-1000-8000-00805f9b34fb";
-    device.bleCharacteristicUuid = "00002af1-0000-1000-8000-00805f9b34fb";
-    const normalized = normalizePosState(state).printerSettings!.devices[0];
-    expect(normalized).toMatchObject({
-      connection: "bluetooth-ble",
-      address: "ble-printer-id",
-      bleServiceUuid: device.bleServiceUuid,
-      bleCharacteristicUuid: device.bleCharacteristicUuid,
+  it("缺少電子發票偏好時使用未設定預設", () => {
+    expect(normalizePosState(structuredClone(seedState)).einvoiceSettings).toEqual({
+      integrationMode: "none", providerName: "", environment: "test",
     });
   });
 });

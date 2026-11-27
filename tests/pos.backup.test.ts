@@ -21,7 +21,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(20);
+    expect(parsed.version).toBe(21);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -33,46 +33,40 @@ describe("POS local JSON backup", () => {
     const jsonBackup = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
     const parsed = parsePosBackupWorkbook(buildPosBackupWorkbook(jsonBackup));
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(20);
+    expect(parsed.version).toBe(21);
     expect(parsed.state).toEqual(jsonBackup.state);
     expect(parsed.images).toEqual(jsonBackup.images);
   });
 
-  it("round-trips BLE printer connection and GATT UUID settings", () => {
-    const state = structuredClone(seedState);
-    const device = state.printerSettings!.devices[0];
-    device.connection = "bluetooth-ble";
-    device.address = "ble-printer-id";
-    device.bleServiceUuid = "000018f0-0000-1000-8000-00805f9b34fb";
-    device.bleCharacteristicUuid = "00002af1-0000-1000-8000-00805f9b34fb";
-    const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.state.printerSettings?.devices[0]).toMatchObject({
-      connection: "bluetooth-ble",
-      address: "ble-printer-id",
-      bleServiceUuid: device.bleServiceUuid,
-      bleCharacteristicUuid: device.bleCharacteristicUuid,
-    });
-  });
+  it("reads v20 printer state for compatibility, migrates e-invoice settings, and discards device/drawer data", () => {
+    const backup = createBackup();
+    backup.version = 20;
+    const layout = { fontSize: "medium", productFontSize: "medium", customizationFontSize: "medium", alignment: "left", horizontalOffsetMm: 0, verticalOffsetMm: 0 };
+    delete backup.state.einvoiceSettings;
+    backup.state.printerSettings = {
+      devices: [],
+      receipt: { deviceId: null, outputMode: "receipt", autoPrintEnabled: false, layout },
+      kitchen: { routes: [], layout },
+      label: { deviceId: null, size: "35x25", layout },
+      invoice: { integrationMode: "turnkey", providerName: "舊服務商", environment: "production" },
+    };
+    backup.state.cashDrawerCommandCount = 2;
+    backup.state.cashDrawerOperations = [{ id: "drawer-op", recordedAt: new Date().toISOString(), trigger: "manual", result: "sent", message: "legacy" }];
+    backup.state.products[0].printLabel = true;
 
-  it("保存收據自動列印開關與錢箱操作紀錄，並為 v17 舊備份沿用開啟預設", () => {
-    const state = structuredClone(seedState);
-    state.printerSettings!.receipt.autoPrintEnabled = false;
-    state.cashDrawerCommandCount = 1;
-    state.cashDrawerOperations = [{ id: "drawer-op-1", recordedAt: new Date().toISOString(), trigger: "after_receipt", orderId: "order-1", deviceId: "printer-1", result: "sent", message: "傳輸層已接受開箱指令。" }];
-    const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.state.printerSettings?.receipt.autoPrintEnabled).toBe(false);
-    expect(parsed.state.cashDrawerCommandCount).toBe(1);
-    expect(parsed.state.cashDrawerOperations).toEqual(state.cashDrawerOperations);
+    const restored = parsePosBackup(JSON.stringify(backup));
+    expect(restored.state.einvoiceSettings).toEqual({ integrationMode: "turnkey", providerName: "舊服務商", environment: "production" });
+    expect(restored.state).not.toHaveProperty("printerSettings");
+    expect(restored.state).not.toHaveProperty("cashDrawerCommandCount");
+    expect(restored.state).not.toHaveProperty("cashDrawerOperations");
+    expect(restored.state.products[0]).not.toHaveProperty("printLabel");
 
-    const legacy = createBackup();
-    legacy.version = 17;
-    delete legacy.state.printerSettings.receipt.autoPrintEnabled;
-    delete legacy.state.cashDrawerCommandCount;
-    delete legacy.state.cashDrawerOperations;
-    const restored = parsePosBackup(JSON.stringify(legacy));
-    expect(restored.state.printerSettings?.receipt.autoPrintEnabled).toBe(true);
-    expect(restored.state.cashDrawerCommandCount).toBe(0);
-    expect(restored.state.cashDrawerOperations).toEqual([]);
+    const exported = JSON.parse(serializePosBackup(restored.state as unknown as PosState, {}));
+    expect(exported.version).toBe(21);
+    expect(exported.state).not.toHaveProperty("printerSettings");
+    expect(exported.state).not.toHaveProperty("cashDrawerCommandCount");
+    expect(exported.state).not.toHaveProperty("cashDrawerOperations");
+    expect(exported.state.products[0]).not.toHaveProperty("printLabel");
   });
 
   it("round-trips deleted employee state while retaining historical attendance records", () => {
@@ -197,11 +191,11 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.productDisplay).toEqual(state.productDisplay);
   });
 
-  it("round-trips local screen density and orientation preferences in v20 backup", () => {
+  it("round-trips local screen density and orientation preferences in v21 backup", () => {
     const state = structuredClone(seedState);
     state.screenDisplay = { density: "comfortable", orientation: "portrait" };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(20);
+    expect(parsed.version).toBe(21);
     expect(parsed.state.screenDisplay).toEqual(state.screenDisplay);
   });
 
@@ -213,77 +207,15 @@ describe("POS local JSON backup", () => {
     expect(normalizePosState(parsed.state as unknown as PosState).screenDisplay).toEqual({ density: "comfortable", orientation: "landscape" });
   });
 
-  it("round-trips local printer settings, paper widths and product label flags", () => {
-    const state = structuredClone(seedState);
-    state.products[0].printLabel = true;
-    state.printerSettings!.devices[0].paperWidth = "58";
-    state.printerSettings!.devices[0].connection = "serial";
-    state.printerSettings!.devices[0].serialSettings = { portName: "/dev/ttyUSB0", baudRate: "19200", dataBits: "8", parity: "even", stopBits: "1", flowControl: "none" };
-    state.printerSettings!.invoice.environment = "production";
-    const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.state.printerSettings).toEqual(state.printerSettings);
-    expect(parsed.state.printerSettings?.devices[0].paperWidth).toBe("58");
-    expect(parsed.state.printerSettings?.devices[0].serialSettings?.baudRate).toBe("19200");
-    expect(parsed.state.printerSettings?.invoice.environment).toBe("production");
-    expect(parsed.state.products[0].printLabel).toBe(true);
-  });
-
-  it("continues reading v13 printer settings without environment or serial fields", () => {
-    const backup = createBackup();
-    backup.version = 13;
-    delete backup.state.printerSettings.invoice.environment;
-    for (const device of backup.state.printerSettings.devices) delete device.serialSettings;
-    const parsed = parsePosBackup(JSON.stringify(backup));
-    const normalized = normalizePosState(parsed.state as unknown as PosState);
-    expect(parsed.version).toBe(13);
-    expect(normalized.printerSettings?.invoice.environment).toBe("test");
-    expect(normalized.printerSettings?.devices[0].connection).toBe("unset");
-  });
-
-  it("round-trips an intentionally empty printer inventory without restoring defaults", () => {
-    const state = structuredClone(seedState);
-    state.printerSettings!.devices = [];
-    state.printerSettings!.receipt.deviceId = null;
-    state.printerSettings!.kitchen.routes = [];
-    state.printerSettings!.label.deviceId = null;
-    const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.state.printerSettings?.devices).toEqual([]);
-    expect(parsed.state.printerSettings?.receipt.deviceId).toBeNull();
-    expect(parsed.state.printerSettings?.kitchen.routes).toEqual([]);
-    expect(parsed.state.printerSettings?.label.deviceId).toBeNull();
-  });
-
-  it("round-trips local employee and attendance records in v9 backup", () => {
+  it("round-trips local employee and attendance records in v21 backup", () => {
     const state = structuredClone(seedState);
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(20);
+    expect(parsed.version).toBe(21);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);
-  });
-
-  it("reads v9 and v10 printer devices without paper width and defaults it to 80 millimetres", () => {
-    for (const version of [9, 10]) {
-      const backup = createBackup();
-      backup.version = version;
-      for (const device of backup.state.printerSettings.devices) {
-        delete device.paperWidth;
-        if (version === 9) delete device.protocol;
-      }
-      const parsed = parsePosBackup(JSON.stringify(backup));
-      const normalized = normalizePosState(parsed.state as unknown as PosState);
-      expect(normalized.printerSettings?.devices[0].protocol).toBe(version === 9 ? "unknown" : "epos");
-      expect(normalized.printerSettings?.devices[0].paperWidth).toBe("80");
-    }
-  });
-
-  it("round-trips the Epson ePOS network protocol in a local backup", () => {
-    const state = structuredClone(seedState);
-    state.printerSettings!.devices[0].protocol = "epos";
-    const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.state.printerSettings?.devices[0].protocol).toBe("epos");
   });
 
   it("continues to read v1-v8 backups without employee or attendance data", () => {

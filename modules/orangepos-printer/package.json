@@ -1,0 +1,9 @@
+{
+  "name": "orangepos-printer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OrangePOS Android USB, Bluetooth Classic and TCP printer transport module",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}
