@@ -51,7 +51,8 @@ export type MerchantProfile = { businessName: string; contactName: string; phone
 export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
 export type ScreenDensity = "compact" | "standard" | "comfortable";
-export type ScreenDisplayPreferences = { density: ScreenDensity };
+export type ScreenOrientationPreference = "landscape" | "portrait";
+export type ScreenDisplayPreferences = { density: ScreenDensity; orientation: ScreenOrientationPreference };
 
 export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "bluetooth-ble" | "usb" | "serial";
 export type PrinterProtocol = "unknown" | "escpos" | "epos" | "tspl" | "vendor";
@@ -126,7 +127,7 @@ export type PosState = {
   merchantProfile?: MerchantProfile;
   /** Optional in persisted legacy state and backups before v7; normalized to visible images and medium text. */
   productDisplay?: ProductDisplayPreferences;
-  /** Optional in persisted legacy state and backups before v19; normalized to standard density. */
+  /** Optional in persisted legacy state and backups before v19; missing density defaults to standard and orientation to landscape. */
   screenDisplay?: ScreenDisplayPreferences;
   /** Optional in persisted legacy state and backups before v8; normalized to unverified local printer settings. */
   printerSettings?: PrinterSettings;
@@ -139,9 +140,11 @@ export type PosState = {
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
 export const createDefaultMerchantProfile = (): MerchantProfile => ({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
 export const createDefaultProductDisplayPreferences = (): ProductDisplayPreferences => ({ showImages: true, fontSize: "medium" });
-export const createDefaultScreenDisplayPreferences = (): ScreenDisplayPreferences => ({ density: "standard" });
+export const createDefaultScreenDisplayPreferences = (): ScreenDisplayPreferences => ({ density: "standard", orientation: "landscape" });
 export const normalizeScreenDensity = (value: unknown): ScreenDensity =>
   value === "compact" || value === "comfortable" ? value : "standard";
+export const normalizeScreenOrientation = (value: unknown): ScreenOrientationPreference =>
+  value === "portrait" ? "portrait" : "landscape";
 export const createEmptySerialPrinterSettings = (): SerialPrinterSettings => ({ portName: "", baudRate: "", dataBits: "", parity: "", stopBits: "", flowControl: "" });
 export const createDefaultPrinterLayout = (): PrinterLayout => ({
   fontSize: "medium",
@@ -333,7 +336,10 @@ export function normalizePosState(state: PosState): PosState {
       showImages: typeof display?.showImages === "boolean" ? display.showImages : true,
       fontSize: display?.fontSize === "small" || display?.fontSize === "large" ? display.fontSize : "medium",
     },
-    screenDisplay: { density: normalizeScreenDensity(state.screenDisplay?.density) },
+    screenDisplay: {
+      density: normalizeScreenDensity(state.screenDisplay?.density),
+      orientation: normalizeScreenOrientation(state.screenDisplay?.orientation),
+    },
     printerSettings: normalizePrinterSettings(state.printerSettings),
   };
 }

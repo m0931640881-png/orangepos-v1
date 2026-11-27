@@ -2,22 +2,22 @@ import { describe, expect, it } from "vitest";
 import { getPosLayoutMetrics } from "../lib/pos/screen-layout";
 
 describe("POS 螢幕響應式布局", () => {
-  it("手機窄直向改用上下堆疊，保留直向商品區空間", () => {
-    const metrics = getPosLayoutMetrics(390, 844, "standard");
-    expect(metrics.isNarrowPortrait).toBe(true);
+  it("選擇直向時改用上下堆疊，保留直向商品區空間", () => {
+    const metrics = getPosLayoutMetrics("standard", "portrait");
+    expect(metrics.isPortraitLayout).toBe(true);
     expect(metrics.portraitCartHeightRatio).toBe(0.36);
   });
 
   it("平板橫向維持收銀與商品雙欄工作台", () => {
-    expect(getPosLayoutMetrics(1280, 800, "standard").isNarrowPortrait).toBe(false);
+    expect(getPosLayoutMetrics("standard", "landscape").isPortraitLayout).toBe(false);
   });
 
-  it("600 dp 直向小平板仍維持收銀與商品並列", () => {
-    expect(getPosLayoutMetrics(600, 960, "standard").isNarrowPortrait).toBe(false);
+  it("直向平板依方向選擇切換成收銀與商品上下分區", () => {
+    expect(getPosLayoutMetrics("standard", "portrait").isPortraitLayout).toBe(true);
   });
 
   it("較精簡增加可見商品列、縮窄收銀欄並減少密度", () => {
-    expect(getPosLayoutMetrics(1024, 768, "compact")).toMatchObject({
+    expect(getPosLayoutMetrics("compact", "landscape")).toMatchObject({
       densityScale: 0.9,
       landscapeCartWidthAdjustment: -2,
       productRowAdjustment: 1,
@@ -25,7 +25,7 @@ describe("POS 螢幕響應式布局", () => {
   });
 
   it("較寬鬆增加觸控空間並減少商品列", () => {
-    expect(getPosLayoutMetrics(1024, 768, "comfortable")).toMatchObject({
+    expect(getPosLayoutMetrics("comfortable", "landscape")).toMatchObject({
       densityScale: 1.1,
       landscapeCartWidthAdjustment: 2,
       productRowAdjustment: -1,

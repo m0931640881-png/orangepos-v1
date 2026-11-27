@@ -51,19 +51,26 @@ describe("POS 全畫面密度偏好", () => {
   it("舊本機資料缺少密度時使用標準設定", () => {
     const legacyState = structuredClone(seedState);
     delete legacyState.screenDisplay;
-    expect(normalizePosState(legacyState).screenDisplay).toEqual({ density: "standard" });
+    expect(normalizePosState(legacyState).screenDisplay).toEqual({ density: "standard", orientation: "landscape" });
   });
 
   it("保存較精簡與較寬鬆設定", () => {
     for (const density of ["compact", "comfortable"] as const) {
-      const state = { ...structuredClone(seedState), screenDisplay: { density } };
-      expect(normalizePosState(state).screenDisplay).toEqual({ density });
+      const state = { ...structuredClone(seedState), screenDisplay: { density, orientation: "landscape" as const } };
+      expect(normalizePosState(state).screenDisplay).toEqual({ density, orientation: "landscape" });
     }
   });
 
   it("無效密度回復標準設定", () => {
-    const state = { ...structuredClone(seedState), screenDisplay: { density: "huge" as "standard" } };
-    expect(normalizePosState(state).screenDisplay).toEqual({ density: "standard" });
+    const state = { ...structuredClone(seedState), screenDisplay: { density: "huge" as "standard", orientation: "landscape" as const } };
+    expect(normalizePosState(state).screenDisplay).toEqual({ density: "standard", orientation: "landscape" });
+  });
+
+  it("保存選擇的直向並將未知方向正規化為橫向", () => {
+    const portraitState = { ...structuredClone(seedState), screenDisplay: { density: "standard" as const, orientation: "portrait" as const } };
+    expect(normalizePosState(portraitState).screenDisplay).toEqual({ density: "standard", orientation: "portrait" });
+    const invalidState = { ...structuredClone(seedState), screenDisplay: { density: "standard" as const, orientation: "diagonal" as "landscape" } };
+    expect(normalizePosState(invalidState).screenDisplay?.orientation).toBe("landscape");
   });
 });
 
