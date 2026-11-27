@@ -110,7 +110,7 @@ export function buildEscposReceiptBytes(
   const quantity = order.lines.reduce((sum, line) => sum + line.quantity, 0);
   rows.push(
     { text: "-".repeat(columns) },
-    { text: `應收：${Math.round(order.subtotal)}　總數：${quantity}`, size: base },
+    { text: `總金額：${Math.round(order.subtotal)}　總數：${quantity}`, size: base },
     { text: `實收：${Math.round(order.received)}　找零：${Math.round(order.change)}`, size: base },
   );
   if (order.note.trim()) for (const text of wrapText(`備註：${order.note}`, columns)) rows.push({ text, align: layout.alignment });
@@ -153,4 +153,61 @@ export function buildEscposTestPrint(now = new Date(), codePage?: number): Uint8
     { text: `TIME ${now.toISOString()}` },
     { text: "若有出紙，請確認中文字及裁切結果。" },
   ], true, codePage);
+}
+
+export function decodeEscposTextPreview(bytes: Uint8Array): string {
+  const source = Buffer.from(bytes);
+  const output: string[] = [];
+  let textBytes: number[] = [];
+  let alignment = 0;
+  let size = false;
+  const flushLine = () => {
+    const text = iconv.decode(Buffer.from(textBytes), "big5");
+    textBytes = [];
+    const format = [alignment === 1 ? "置中" : alignment === 2 ? "靠右" : "靠左", size ? "雙倍字" : "標準字"].join("／");
+    output.push(text ? `[${format}] ${text}` : "");
+  };
+
+  for (let index = 0; index < source.length; index += 1) {
+    const byte = source[index];
+    if (byte === 0x1b) {
+      const command = source[index + 1];
+      if (command === 0x40) { index += 1; continue; }
+      if (command === 0x74) { index += 2; continue; }
+      if (command === 0x61) { alignment = source[index + 2] ?? 0; index += 2; continue; }
+      index += 1;
+      continue;
+    }
+    if (byte === 0x1d) {
+      const command = source[index + 1];
+      if (command === 0x21) { size = (source[index + 2] ?? 0) !== 0; index += 2; continue; }
+      if (command === 0x56) { index += 2; continue; }
+      index += 1;
+      continue;
+    }
+    if (byte === 0x0a) { flushLine(); continue; }
+    if (byte !== 0x0d) textBytes.push(byte);
+  }
+  if (textBytes.length) flushLine();
+  return output.join("\n").trimEnd();
+}
+
+export function buildEscposSimulationPreview(
+  now: Date,
+  businessName: string,
+  layout: PrinterLayout,
+  paperWidth: PrinterPaperWidth,
+  codePage?: number,
+): string {
+  const lines: CartLine[] = [
+    { id: "demo-1", productId: "demo-noodle", name: "招牌牛肉麵", unitPrice: 220, quantity: 1, choices: [] },
+    { id: "demo-2", productId: "demo-tea", name: "珍珠奶茶", unitPrice: 75, quantity: 2, choices: [] },
+    { id: "demo-3", productId: "demo-side", name: "滷味拼盤", unitPrice: 120, quantity: 1, choices: [] },
+  ];
+  const total = lines.reduce((sum, line) => sum + lineUnitTotal(line) * line.quantity, 0);
+  const order: Order = {
+    id: "demo-order", number: "DEMO-001", createdAt: now.toISOString(), mode: "外帶", pickupNumber: "001",
+    lines, subtotal: total, payments: [{ method: "現金", amount: total }], received: total, change: 0, note: "",
+  };
+  return decodeEscposTextPreview(buildEscposReceiptBytes(order, businessName, layout, paperWidth, codePage));
 }

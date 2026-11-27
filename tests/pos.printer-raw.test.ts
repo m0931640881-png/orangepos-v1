@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import iconv from "iconv-lite";
-import { buildEscposKitchenBytes, buildEscposReceiptBytes, padEscposReceiptColumns } from "../lib/pos/printer-escpos";
+import { buildEscposKitchenBytes, buildEscposReceiptBytes, buildEscposSimulationPreview, padEscposReceiptColumns } from "../lib/pos/printer-escpos";
 import { buildTsplLabelJob, buildTsplTestLabel } from "../lib/pos/printer-label";
 import { createDefaultPrinterLayout, type Order } from "../lib/pos/types";
 
@@ -52,5 +52,17 @@ describe("raw printer command builders", () => {
     const shortAmount = padEscposReceiptColumns("Tea", "x2", "$1", 32);
     const longAmount = padEscposReceiptColumns("Tea", "x2", "$150", 32);
     expect(shortAmount.indexOf("$1") + 2).toBe(longAmount.indexOf("$150") + 4);
+  });
+
+  it("creates a readable no-device simulation with shop name, time, three dishes and total", () => {
+    const preview = buildEscposSimulationPreview(new Date("2026-11-27T01:00:00.000Z"), "橘點示範店", createDefaultPrinterLayout(), "80");
+    expect(preview).toContain("橘點示範店");
+    expect(preview).toContain("2026");
+    expect(preview).toContain("招牌牛肉麵");
+    expect(preview).toContain("珍珠奶茶");
+    expect(preview).toContain("滷味拼盤");
+    expect(preview).toContain("總金額：490");
+    expect(preview).not.toContain("\u001b");
+    expect(preview).toContain("置中／雙倍字");
   });
 });

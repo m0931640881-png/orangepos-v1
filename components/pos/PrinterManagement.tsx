@@ -18,6 +18,7 @@ import { DEFAULT_NETWORK_PRINTER_PORT, isValidIpv4Address, isValidPrinterPort, P
 import { removePrinterDevice } from "@/lib/pos/printer-settings";
 import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
 import { testPrinterDevice } from "@/lib/pos/printer-jobs";
+import { buildEscposSimulationPreview } from "@/lib/pos/printer-escpos";
 import { discoverUsbPrinters, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
 import { SerialPrinterSettingsEditor } from "@/components/pos/SerialPrinterSettings";
 
@@ -27,6 +28,7 @@ const makeId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.
 type Tab = "receipt" | "kitchen" | "label";
 type Props = {
   settings: PrinterSettings;
+  businessName?: string;
   categories: Category[];
   products: Product[];
   onChange: (settings: PrinterSettings) => void;
@@ -35,7 +37,7 @@ type Props = {
   onOpenElectronicInvoice: () => void;
 };
 
-export function PrinterManagement({ settings, categories, products, onChange, onSaveSettings, onProductLabelChange, onOpenElectronicInvoice }: Props) {
+export function PrinterManagement({ settings, businessName = "橘點 POS", categories, products, onChange, onSaveSettings, onProductLabelChange, onOpenElectronicInvoice }: Props) {
   const [tab, setTab] = useState<Tab>("receipt");
   const [savingSettings, setSavingSettings] = useState(false);
   const [saveNotice, setSaveNotice] = useState("");
@@ -96,7 +98,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為收據／發票印表機。</Text>
       </View>
-      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
+      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} businessName={businessName} printerLayout={settings.receipt.layout} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
       <ReceiptPreview layout={settings.receipt.layout} paperWidth={selectedReceiptDevice?.paperWidth ?? "80"} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <View style={s.invoiceCard}>
@@ -112,7 +114,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         const device = settings.devices.find((candidate) => candidate.id === route.deviceId);
         return <View key={route.id} style={s.routeCard}>
           <View style={s.rowBetween}><Text style={s.cardTitle}>廚房機 {index + 1}</Text><Pressable onPress={() => updateKitchenRoutes(settings.kitchen.routes.filter((item) => item.id !== route.id))} style={s.removeButton}><Text style={s.removeText}>移除此路由</Text></Pressable></View>
-          {device && <DeviceEditor key={device.id} device={device} onChange={(patch) => updateDevice(device.id, patch)} onDelete={() => removeDevice(device.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
+          {device && <DeviceEditor key={device.id} device={device} businessName={businessName} printerLayout={settings.kitchen.layout} onChange={(patch) => updateDevice(device.id, patch)} onDelete={() => removeDevice(device.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
           <Text style={s.fieldLabel}>依分類分流（選取分類後，該分類商品會送到此機）</Text>
           <View style={s.chips}>{categories.map((category) => <ToggleChip key={category.id} label={category.name} selected={route.categoryIds.includes(category.id)} onPress={() => updateRoute(route.id, { categoryIds: toggleId(route.categoryIds, category.id) })} />)}</View>
           <Text style={s.fieldLabel}>額外指定商品</Text>
@@ -137,7 +139,7 @@ export function PrinterManagement({ settings, categories, products, onChange, on
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為標籤機。</Text>
       </View>
-      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} />}
+      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} businessName={businessName} printerLayout={settings.label.layout} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} />}
       <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} previewOnly />
       <LabelPreview layout={settings.label.layout} size={settings.label.size} />
       <View style={s.productListHeader}><Text style={s.cardTitle}>商品是否打印標籤</Text><Text style={s.helpText}>逐項開啟；預設不打印。</Text></View>
@@ -159,7 +161,7 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
   return <View style={s.controlBlock}><Text style={s.fieldLabel}>{label}</Text><View style={s.choiceRow}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[s.choice, value === option.value && s.choiceSelected]}><Text style={[s.choiceText, value === option.value && s.choiceTextSelected]}>{option.label}</Text></Pressable>)}</View></View>;
 }
 
-function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSettings, saveNotice, showPaperWidth = false }: { device: PrinterDevice; onChange: (patch: Partial<PrinterDevice>) => void; onDelete: () => void; onConfirmSave: () => Promise<void>; savingSettings: boolean; saveNotice: string; showPaperWidth?: boolean }) {
+function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete, onConfirmSave, savingSettings, saveNotice, showPaperWidth = false }: { device: PrinterDevice; businessName: string; printerLayout: PrinterLayout; onChange: (patch: Partial<PrinterDevice>) => void; onDelete: () => void; onConfirmSave: () => Promise<void>; savingSettings: boolean; saveNotice: string; showPaperWidth?: boolean }) {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [portOpen, setPortOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -169,6 +171,7 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
   const [usbScanning, setUsbScanning] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
   const [testPrintNotice, setTestPrintNotice] = useState("");
+  const [simulationPreview, setSimulationPreview] = useState("");
   const defaultNetworkPort = device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT;
   const networkPort = device.port ?? defaultNetworkPort;
   const networkError = validateNetworkPrinterAddress(device.address, networkPort);
@@ -321,6 +324,16 @@ function DeviceEditor({ device, onChange, onDelete, onConfirmSave, savingSetting
         }} keyboardType="numeric" maxLength={3} placeholder="依印表機手冊，例如 0–255" style={s.referenceInput} />
         <Text style={s.helpText}>繁體文字以 Big5 bytes 傳送。ESC t n 用於選擇單位元字元表，不是通用 Big5 多位元模式開關；索引與支援範圍依廠牌／機型而異。只填設備手冊指定的索引；留空時不送此命令。另須確認印表機韌體／設定支援 Big5，僅轉碼不保證所有機型都能正確解讀。</Text>
       </View>}
+      {device.protocol === "escpos" && <>
+        <Pressable accessibilityRole="button" onPress={() => setSimulationPreview(buildEscposSimulationPreview(new Date(), businessName, printerLayout, device.paperWidth, device.escposCodePage))} style={s.simulationButton}>
+          <Text style={s.testPrintButtonText}>測試出單（模擬）</Text>
+        </Pressable>
+        {!!simulationPreview && <View style={s.simulationCard}>
+          <Text style={s.cardTitle}>ESC/POS 收據文字預覽（未傳送至印表機）</Text>
+          <Text style={s.helpText}>內容由 Big5 ESC/POS bytes 解碼；模擬資料不會連線、列印或建立正式訂單。</Text>
+          <Text selectable style={s.simulationText}>{simulationPreview}</Text>
+        </View>}
+      </>}
       <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 已接入網路傳輸；需確認完整 TM-m30 型號、網路及 IP。" : device.protocol === "escpos" ? "ESC/POS Raw 已接入 USB／Android Bluetooth Classic SPP／私有網路 TCP；連線成功及寫入 bytes 不代表印表機正確解讀或實際出紙。" : device.protocol === "tspl" ? "TSPL 標籤已接入 USB／Bluetooth Classic／私有網路 TCP；GP-2120TU 規格列 TSPL，仍須實機校正。" : "未確認命令集前不猜測相容性；XP-200B 預設保持未確認。"}</Text>
     </View>
     <Pressable accessibilityRole="button" disabled={savingSettings} onPress={() => void onConfirmSave()} style={[s.saveSettingsButton, savingSettings && s.disabled]}><Text style={s.saveSettingsText}>{savingSettings ? "保存中…" : "確認並保存設定"}</Text></Pressable>
@@ -532,6 +545,9 @@ const s = StyleSheet.create({
   deviceStatus: { color: C.red, fontSize: 11, fontWeight: "800" },
   testPrintButton: { minHeight: 40, borderRadius: 9, backgroundColor: C.green, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   testPrintButtonText: { color: C.paper, fontSize: 12, fontWeight: "900", textAlign: "center" },
+  simulationButton: { minHeight: 42, borderRadius: 9, borderWidth: 1, borderColor: C.green, backgroundColor: "#EDF6F0", alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  simulationCard: { borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, padding: 10, gap: 6 },
+  simulationText: { color: C.ink, fontFamily: "monospace", fontSize: 13, lineHeight: 21 },
   printNotice: { color: C.ink, fontSize: 11, lineHeight: 16 },
   saveSettingsButton: { minHeight: 40, borderRadius: 9, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   saveSettingsText: { color: C.paper, fontSize: 12, fontWeight: "900" },
