@@ -3,7 +3,7 @@ import iconv from "iconv-lite";
 import type { CartLine, LabelSize, Order, PrinterLayout } from "./types";
 import { lineUnitTotal } from "./types";
 
-type LabelLine = { text: string; scale: number; align: "left" | "center" | "right" };
+type LabelLine = { text: string; rightText?: string; scale: number; align: "left" | "center" | "right" };
 
 function textWidth(text: string): number {
   return Array.from(text).reduce((total, character) => total + (/^[\u0000-\u00ff]$/.test(character) ? 1 : 2), 0);
@@ -60,6 +60,7 @@ function buildOneLabel(
   labelSize: LabelSize,
   layout: PrinterLayout,
   businessName: string,
+  merchantContact: { phone: string; address: string },
   copyIndex: number,
 ): Buffer {
   const { widthMm, heightMm } = labelDimensions(labelSize);
@@ -72,17 +73,17 @@ function buildOneLabel(
   const infoScale = scaleFor(layout.fontSize);
   const productScale = scaleFor(layout.productFontSize);
   const choiceScale = scaleFor(layout.customizationFontSize);
-  rows.push({ text: businessName.trim() || "橘點 POS", scale: infoScale, align: "center" });
-  rows.push({ text: `${order.mode}　${order.pickupNumber || order.number}`, scale: infoScale, align: layout.alignment });
+  rows.push({ text: businessName.trim() || "橘點 POS", rightText: `牌號：${order.pickupNumber || order.number}`, scale: infoScale, align: "left" });
 
   const capacity = (scale: number) => Math.max(2, Math.floor((widthDots - 18) / (12 * scale)));
   const productRows = wrapText(line.name, capacity(productScale)).slice(0, 3);
-  for (const text of productRows) rows.push({ text, scale: productScale, align: layout.alignment });
+  productRows.forEach((text, index) => rows.push({ text, ...(index === 0 ? { rightText: `$${Math.round(lineUnitTotal(line))}` } : {}), scale: productScale, align: "left" }));
   const choiceText = line.choices.map((choice) => `${choice.optionName}${choice.quantity > 1 ? ` x${choice.quantity}` : ""}`).join("、");
   if (choiceText) {
     for (const text of wrapText(choiceText, capacity(choiceScale)).slice(0, 2)) rows.push({ text, scale: choiceScale, align: layout.alignment });
   }
-  rows.push({ text: `NT$ ${Math.round(lineUnitTotal(line))}　${copyIndex}/${line.quantity}`, scale: infoScale, align: "right" });
+  rows.push({ text: `訂購電話：${merchantContact.phone || "未設定"}`, scale: 1, align: "left" });
+  rows.push({ text: `地址：${merchantContact.address || "未設定"}`, rightText: `(${copyIndex}/${line.quantity})`, scale: 1, align: "left" });
 
   let y = 4;
   let rendered = 0;
@@ -90,6 +91,7 @@ function buildOneLabel(
     const lineHeight = 26 * row.scale;
     if (y + lineHeight > heightDots - 3) break;
     commands.push(textCommand(row.text, alignedX(row.text, row.scale, widthDots, row.align), y, row.scale));
+    if (row.rightText) commands.push(textCommand(row.rightText, alignedX(row.rightText, row.scale, widthDots, "right"), y, row.scale));
     y += lineHeight;
     rendered += 1;
   }
@@ -107,11 +109,12 @@ export function buildTsplLabelJob(
   labelSize: LabelSize,
   layout: PrinterLayout,
   businessName: string,
+  merchantContact: { phone: string; address: string } = { phone: "", address: "" },
 ): Uint8Array {
   const output: Buffer[] = [];
   for (const line of lines) {
     for (let copyIndex = 1; copyIndex <= line.quantity; copyIndex += 1) {
-      output.push(buildOneLabel(order, line, labelSize, layout, businessName, copyIndex));
+      output.push(buildOneLabel(order, line, labelSize, layout, businessName, merchantContact, copyIndex));
     }
   }
   if (!output.length) throw new Error("沒有已勾選列印標籤的商品，不會送出標籤資料。");

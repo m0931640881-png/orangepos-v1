@@ -23,9 +23,16 @@ describe("raw printer command builders", () => {
   });
 
   it("creates one TSPL print command for every labelled product unit", () => {
-    const output = Buffer.from(buildTsplLabelJob(order, order.lines, "40x30", createDefaultPrinterLayout(), "橘點"));
+    const output = Buffer.from(buildTsplLabelJob(order, order.lines, "40x30", createDefaultPrinterLayout(), "橘點", { phone: "02-12345678", address: "桃園市大溪區" }));
     expect(output.toString("ascii").match(/PRINT 1,1/g)).toHaveLength(2);
     expect(output.toString("ascii")).toContain("SIZE 40 mm,30 mm");
+    expect(output.includes(iconv.encode("橘點", "gb18030"))).toBe(true);
+    expect(output.includes(iconv.encode("牌號：001", "gb18030"))).toBe(true);
+    expect(output.includes(iconv.encode("招牌奶茶", "gb18030"))).toBe(true);
+    expect(output.includes(iconv.encode("半糖", "gb18030"))).toBe(true);
+    expect(output.includes(iconv.encode("$75", "gb18030"))).toBe(true);
+    expect(output.includes(iconv.encode("訂購電話：02-12345678", "gb18030"))).toBe(true);
+    expect(output.includes(iconv.encode("地址：桃園市大溪區", "gb18030"))).toBe(true);
   });
 
   it("builds non-empty ESC/POS receipt and kitchen jobs without claiming device output", () => {
@@ -35,7 +42,16 @@ describe("raw printer command builders", () => {
     expect(receipt.length).toBeGreaterThan(20);
     expect(kitchen.length).toBeGreaterThan(20);
     expect(receipt.includes(iconv.encode("招牌奶茶", "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode("商品名稱", "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode("總金額：150", "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode("實收：200", "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode("找零：50", "big5"))).toBe(true);
+    expect(receipt.includes(iconv.encode("備註：少冰", "big5"))).toBe(true);
     expect(kitchen.includes(iconv.encode("半糖", "big5"))).toBe(true);
+    expect(kitchen.includes(iconv.encode("熱廚", "big5"))).toBe(true);
+    expect(kitchen.includes(iconv.encode("單號：A001", "big5"))).toBe(true);
+    expect(kitchen.includes(iconv.encode("外帶／牌號 001", "big5"))).toBe(true);
+    expect(kitchen.includes(iconv.encode("時間：", "big5"))).toBe(true);
     expect(receipt.subarray(0, 5)).toEqual(Buffer.from([0x1b, 0x40, 0x1b, 0x74, 42]));
     expect(receipt.includes(Buffer.from([0x1b, 0x61, 1, 0x1d, 0x21, 0x11]))).toBe(true);
     expect(receipt.includes(Buffer.from([0x1d, 0x21, 0, 0x1b, 0x61, 0, 0x0a, 0x0a]))).toBe(true);

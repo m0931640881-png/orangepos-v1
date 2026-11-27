@@ -48,6 +48,7 @@ export async function printConfiguredOrder(
   categories: Category[],
   businessName: string,
   onCashDrawerResult?: (device: PrinterDevice | undefined, result: { result: "sent" | "failed" | "unsupported"; message: string }) => void | Promise<void>,
+  merchantContact: { phone: string; address: string } = { phone: "", address: "" },
 ): Promise<PrinterJobResult[]> {
   const results: PrinterJobResult[] = [];
   const byId = new Map(settings.devices.map((device) => [device.id, device]));
@@ -118,7 +119,7 @@ export async function printConfiguredOrder(
     else if (device.protocol !== "tspl") results.push({ label: `商品標籤（${device.name}）`, success: false, message: "標籤機需明確選擇 TSPL 指令集；XP-200B 預設為未確認，不會猜測協定。" });
     else {
       try {
-        const bytes = buildTsplLabelJob(order, labelLines, settings.label.size, settings.label.layout, businessName);
+        const bytes = buildTsplLabelJob(order, labelLines, settings.label.size, settings.label.layout, businessName, merchantContact);
         const written = await sendRawPrinterBytes(device, bytes);
         results.push({ label: `商品標籤（${device.name}）`, success: true, message: `已送出 ${written} bytes 的 TSPL 標籤資料；出紙與紙張校正需由實機確認。` });
       } catch (error) {

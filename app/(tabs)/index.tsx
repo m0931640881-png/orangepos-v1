@@ -492,7 +492,7 @@ export default function HomeScreen() {
       setPanel(null);
       setPrintNotice("訂單已保存；正在傳送列印工作…");
       setCompletedOrder(order);
-      void printConfiguredOrder(order, updatedData.printerSettings ?? createDefaultPrinterSettings(), current.products, current.categories, current.merchantProfile?.businessName ?? "橘點 POS", async (device, outcome) => { try { await saveDrawerOperation("after_receipt", device, order.id, outcome); } catch (error) { setPrintNotice(`開箱指令已傳送，但本機操作紀錄保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`); } })
+      void printConfiguredOrder(order, updatedData.printerSettings ?? createDefaultPrinterSettings(), current.products, current.categories, current.merchantProfile?.businessName ?? "橘點 POS", async (device, outcome) => { try { await saveDrawerOperation("after_receipt", device, order.id, outcome); } catch (error) { setPrintNotice(`開箱指令已傳送，但本機操作紀錄保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`); } }, { phone: current.merchantProfile?.phone ?? "", address: current.merchantProfile?.address ?? "" })
         .then((results) => setPrintNotice(summarizePrinterJobs(results)))
         .catch((error) => setPrintNotice(`訂單已保存，但列印傳送失敗：${error instanceof Error ? error.message : "未知錯誤"}`));
     } finally { setBusy(false); }

@@ -93,7 +93,11 @@ export function buildEscposReceiptBytes(
     { text: `時間：${formatTime(order.createdAt)}` },
   ];
   if (order.mode === "電話" && order.phoneNumber) rows.push({ text: `電話：${order.phoneNumber}` });
-  rows.push({ text: "-".repeat(columns) });
+  rows.push(
+    { text: "-".repeat(columns) },
+    { text: padEscposReceiptColumns("商品名稱", "數量", "小計", columns), size: product },
+    { text: "-".repeat(columns) },
+  );
   for (const line of order.lines) {
     const quantityText = `x${line.quantity}`;
     const amountText = `$${Math.round(lineUnitTotal(line) * line.quantity)}`;
@@ -106,6 +110,7 @@ export function buildEscposReceiptBytes(
     }));
     const choices = line.choices.map((choice) => `${choice.optionName}${choice.quantity > 1 ? ` x${choice.quantity}` : ""}${choice.unitPrice ? ` (+${choice.unitPrice * choice.quantity})` : ""}`).join("、");
     if (choices) for (const text of wrapText(`  ${choices}`, columns)) rows.push({ text, size: custom, align: layout.alignment });
+    rows.push({ text: "-".repeat(columns) });
   }
   const quantity = order.lines.reduce((sum, line) => sum + line.quantity, 0);
   rows.push(
@@ -133,7 +138,7 @@ export function buildEscposKitchenBytes(
     { text: routeName || "廚房單", align: "center", size: base },
     { text: `單號：${order.number}`, align: "center", size: base },
     { text: `${order.mode}${order.tableName ? `／桌號 ${order.tableName}` : ""}${order.pickupNumber ? `／牌號 ${order.pickupNumber}` : ""}` },
-    { text: formatTime(order.createdAt) },
+    { text: `時間：${formatTime(order.createdAt)}` },
     { text: "-".repeat(columns) },
   ];
   for (const line of items) {
