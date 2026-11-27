@@ -1,4 +1,4 @@
-import type { Category, Order, PrinterDevice, PrinterJobResult, PrinterSettings, Product } from "./types";
+import type { CartLine, Category, LabelSize, Order, PrinterDevice, PrinterJobResult, PrinterLayout, PrinterSettings, Product } from "./types";
 import { buildEposCashDrawerPulseXml, buildEposKitchenXml, buildEposReceiptXml, buildEposTestPrintXml } from "./printer-epos";
 import { buildEscposKitchenBytes, buildEscposReceiptBytes, buildEscposTestPrint } from "./printer-escpos";
 import { buildTsplLabelJob, buildTsplTestLabel } from "./printer-label";
@@ -7,6 +7,66 @@ import { buildEscposCashDrawerPulse, getCashDrawerProtocol, shouldOpenCashDrawer
 
 function isEpsonEposNetwork(device: PrinterDevice): boolean {
   return device.connection === "network" && device.protocol === "epos" && /epson/i.test(`${device.brand} ${device.model}`);
+}
+
+export type PrinterTestKind = "receipt" | "kitchen" | "label";
+export type PrinterTestRequest = {
+  kind: PrinterTestKind;
+  businessName: string;
+  layout: PrinterLayout;
+  labelSize?: LabelSize;
+  merchantContact?: { phone: string; address: string };
+};
+export type PrinterTestPayload =
+  | { transport: "epos"; label: string; xml: string }
+  | { transport: "raw"; label: string; bytes: Uint8Array };
+
+function createPrinterTestOrder(now: Date): Order {
+  const lines: CartLine[] = [
+    {
+      id: "printer-test-noodle", productId: "printer-test-noodle", name: "招牌牛肉麵", unitPrice: 220, quantity: 1,
+      choices: [{ groupId: "printer-test-extra", groupName: "加料", optionId: "printer-test-egg", optionName: "加蛋", unitPrice: 15, quantity: 1 }],
+    },
+    {
+      id: "printer-test-tea", productId: "printer-test-tea", name: "珍珠奶茶", unitPrice: 75, quantity: 1,
+      choices: [{ groupId: "printer-test-sugar", groupName: "甜度", optionId: "printer-test-half-sugar", optionName: "半糖", unitPrice: 0, quantity: 1 }],
+    },
+  ];
+  return {
+    id: `printer-test-${now.getTime()}`, number: "TEST-001", createdAt: now.toISOString(), mode: "外帶", pickupNumber: "T001",
+    lines, subtotal: 310, payments: [{ method: "現金", amount: 500 }], received: 500, change: 190, note: "列印測試，非正式訂單",
+  };
+}
+
+export function buildPrinterTestPayload(device: PrinterDevice, request: PrinterTestRequest, now = new Date()): PrinterTestPayload {
+  const order = createPrinterTestOrder(now);
+  if (request.kind === "label") {
+    if (device.protocol !== "tspl") throw new Error("標籤實測列印需先將指令集設定為 TSPL；未送出資料。");
+    return {
+      transport: "raw",
+      label: "商品標籤",
+      bytes: buildTsplLabelJob(order, [order.lines[0]], request.labelSize ?? "35x25", request.layout, request.businessName, request.merchantContact),
+    };
+  }
+  if (isEpsonEposNetwork(device)) {
+    return {
+      transport: "epos",
+      label: request.kind === "receipt" ? "收據" : "廚房單",
+      xml: request.kind === "receipt"
+        ? buildEposReceiptXml(order, request.businessName, request.layout, device.paperWidth)
+        : buildEposKitchenXml(order, order.lines, "廚房測試單", request.layout, device.paperWidth),
+    };
+  }
+  if (device.protocol !== "escpos") {
+    throw new Error(`${request.kind === "receipt" ? "收據" : "廚房單"}測試需設定 ESC/POS，或設定 Epson ePOS 網路列印；未送出資料。`);
+  }
+  return {
+    transport: "raw",
+    label: request.kind === "receipt" ? "收據" : "廚房單",
+    bytes: request.kind === "receipt"
+      ? buildEscposReceiptBytes(order, request.businessName, request.layout, device.paperWidth, device.escposCodePage)
+      : buildEscposKitchenBytes(order, order.lines, "廚房測試單", request.layout, device.paperWidth, device.escposCodePage),
+  };
 }
 
 export async function sendCashDrawerPulse(device?: PrinterDevice): Promise<{ result: "sent" | "failed" | "unsupported"; message: string }> {
@@ -37,8 +97,12 @@ async function sendTest(device: PrinterDevice): Promise<string> {
   throw new Error("機型／指令集尚未確認；未送出測試資料。");
 }
 
-export async function testPrinterDevice(device: PrinterDevice): Promise<string> {
-  return sendTest(device);
+export async function testPrinterDevice(device: PrinterDevice, request?: PrinterTestRequest): Promise<string> {
+  if (!request) return sendTest(device);
+  const payload = buildPrinterTestPayload(device, request);
+  if (payload.transport === "epos") return sendEpsonEposXml(device, payload.xml);
+  const written = await sendRawPrinterBytes(device, payload.bytes);
+  return `${payload.label}測試資料已傳送 ${written} bytes；請確認實際出紙（此測試不建立正式訂單）。`;
 }
 
 export async function printConfiguredOrder(

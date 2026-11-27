@@ -19,7 +19,7 @@ import { removePrinterDevice } from "@/lib/pos/printer-settings";
 import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
 import { connectBlePrinter, disconnectBlePrinter, isBlePrinterConnected, scanBlePrinters, subscribeBlePrinterDisconnected, type BlePrinterCharacteristic, type DiscoveredBlePrinter } from "@/lib/pos/printer-ble";
 import { testPrinterNetworkConnection } from "@/lib/pos/printer-connectivity";
-import { testPrinterDevice } from "@/lib/pos/printer-jobs";
+import { testPrinterDevice, type PrinterTestKind } from "@/lib/pos/printer-jobs";
 import { getPrinterErrorMessage, showPrinterErrorAlert } from "@/lib/pos/printer-error-alert";
 import { buildEscposSimulationPreview } from "@/lib/pos/printer-escpos";
 import { discoverUsbPrinters, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
@@ -101,7 +101,7 @@ export function PrinterManagement({ settings, businessName = "橘點 POS", categ
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為收據／發票印表機。</Text>
       </View>
-      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} businessName={businessName} printerLayout={settings.receipt.layout} onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
+      {selectedReceiptDevice && <DeviceEditor key={selectedReceiptDevice.id} device={selectedReceiptDevice} businessName={businessName} printerLayout={settings.receipt.layout} testKind="receipt" onChange={(patch) => updateDevice(selectedReceiptDevice.id, patch)} onDelete={() => removeDevice(selectedReceiptDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
       <LayoutControls value={settings.receipt.layout} onChange={updateReceiptLayout} />
       <ReceiptPreview layout={settings.receipt.layout} paperWidth={selectedReceiptDevice?.paperWidth ?? "80"} />
       {(settings.receipt.outputMode === "invoice" || settings.receipt.outputMode === "both") && <View style={s.invoiceCard}>
@@ -117,7 +117,7 @@ export function PrinterManagement({ settings, businessName = "橘點 POS", categ
         const device = settings.devices.find((candidate) => candidate.id === route.deviceId);
         return <View key={route.id} style={s.routeCard}>
           <View style={s.rowBetween}><Text style={s.cardTitle}>廚房機 {index + 1}</Text><Pressable onPress={() => updateKitchenRoutes(settings.kitchen.routes.filter((item) => item.id !== route.id))} style={s.removeButton}><Text style={s.removeText}>移除此路由</Text></Pressable></View>
-          {device && <DeviceEditor key={device.id} device={device} businessName={businessName} printerLayout={settings.kitchen.layout} onChange={(patch) => updateDevice(device.id, patch)} onDelete={() => removeDevice(device.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
+          {device && <DeviceEditor key={device.id} device={device} businessName={businessName} printerLayout={settings.kitchen.layout} testKind="kitchen" onChange={(patch) => updateDevice(device.id, patch)} onDelete={() => removeDevice(device.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} showPaperWidth />}
           <Text style={s.fieldLabel}>依分類分流（選取分類後，該分類商品會送到此機）</Text>
           <View style={s.chips}>{categories.map((category) => <ToggleChip key={category.id} label={category.name} selected={route.categoryIds.includes(category.id)} onPress={() => updateRoute(route.id, { categoryIds: toggleId(route.categoryIds, category.id) })} />)}</View>
           <Text style={s.fieldLabel}>額外指定商品</Text>
@@ -142,7 +142,7 @@ export function PrinterManagement({ settings, businessName = "橘點 POS", categ
         </Pressable>
         <Text style={s.helpText}>新增後會直接設為標籤機。</Text>
       </View>
-      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} businessName={businessName} printerLayout={settings.label.layout} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} />}
+      {selectedLabelDevice && <DeviceEditor key={selectedLabelDevice.id} device={selectedLabelDevice} businessName={businessName} printerLayout={settings.label.layout} testKind="label" labelSize={settings.label.size} onChange={(patch) => updateDevice(selectedLabelDevice.id, patch)} onDelete={() => removeDevice(selectedLabelDevice.id)} onConfirmSave={confirmSaveSettings} savingSettings={savingSettings} saveNotice={saveNotice} />}
       <LayoutControls value={settings.label.layout} onChange={updateLabelLayout} previewOnly />
       <LabelPreview layout={settings.label.layout} size={settings.label.size} />
       <View style={s.productListHeader}><Text style={s.cardTitle}>商品是否打印標籤</Text><Text style={s.helpText}>逐項開啟；預設不打印。</Text></View>
@@ -164,7 +164,7 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
   return <View style={s.controlBlock}><Text style={s.fieldLabel}>{label}</Text><View style={s.choiceRow}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[s.choice, value === option.value && s.choiceSelected]}><Text style={[s.choiceText, value === option.value && s.choiceTextSelected]}>{option.label}</Text></Pressable>)}</View></View>;
 }
 
-function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete, onConfirmSave, savingSettings, saveNotice, showPaperWidth = false }: { device: PrinterDevice; businessName: string; printerLayout: PrinterLayout; onChange: (patch: Partial<PrinterDevice>) => void; onDelete: () => void; onConfirmSave: () => Promise<void>; savingSettings: boolean; saveNotice: string; showPaperWidth?: boolean }) {
+function DeviceEditor({ device, businessName, printerLayout, testKind, labelSize, onChange, onDelete, onConfirmSave, savingSettings, saveNotice, showPaperWidth = false }: { device: PrinterDevice; businessName: string; printerLayout: PrinterLayout; testKind: PrinterTestKind; labelSize?: LabelSize; onChange: (patch: Partial<PrinterDevice>) => void; onDelete: () => void; onConfirmSave: () => Promise<void>; savingSettings: boolean; saveNotice: string; showPaperWidth?: boolean }) {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [portOpen, setPortOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -184,6 +184,10 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
   const defaultNetworkPort = device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT;
   const networkPort = device.port ?? defaultNetworkPort;
   const networkError = validateNetworkPrinterAddress(device.address, networkPort);
+  const canRunTestPrint = testKind === "label"
+    ? device.protocol === "tspl"
+    : device.protocol === "escpos" || (device.protocol === "epos" && device.connection === "network" && /epson/i.test(`${device.brand} ${device.model}`));
+  const testPrintButtonLabel = testKind === "receipt" ? "實機測試列印｜收據測試單" : testKind === "kitchen" ? "實機測試列印｜廚房單" : "實機測試列印｜商品標籤";
 
   useEffect(() => {
     if (device.connection !== "bluetooth-ble" || !device.address) return;
@@ -318,24 +322,18 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
   const runTestPrint = async () => {
     setTestingPrint(true);
     setTestPrintNotice("");
-    if (device.connection === "bluetooth-ble") {
-      setConnectionStatus("connecting");
-      setConnectionNotice("正在連線並傳送 BLE 測試列印資料…");
-    }
+    setConnectionStatus("connecting");
+    setConnectionNotice(`正在連線並傳送${testKind === "receipt" ? "收據" : testKind === "kitchen" ? "廚房單" : "商品標籤"}測試資料…`);
     try {
-      const notice = await testPrinterDevice(device);
+      const notice = await testPrinterDevice(device, { kind: testKind, businessName, layout: printerLayout, labelSize });
       setTestPrintNotice(notice);
-      if (device.connection === "bluetooth-ble") {
-        setConnectionStatus("connected");
-        setConnectionNotice("BLE 傳輸層已接受測試資料，請確認印表機實際出紙。");
-      }
+      setConnectionStatus("connected");
+      setConnectionNotice("測試資料已交給傳輸介面；請確認實際出紙，傳輸成功不代表已驗證紙面內容。");
     } catch (error) {
-      const message = getPrinterErrorMessage(error, "未能傳送測試列印資料。請確認連線、指令集及印表機狀態。");
+      const message = getPrinterErrorMessage(error, "未能傳送測試列印資料。請確認設備連線、指令集及印表機狀態。");
       setTestPrintNotice(message);
-      if (device.connection === "bluetooth-ble") {
-        setConnectionStatus("failed");
-        setConnectionNotice(message);
-      }
+      setConnectionStatus("failed");
+      setConnectionNotice(message);
       showPrinterErrorAlert("測試列印失敗", message);
     } finally {
       setTestingPrint(false);
@@ -391,8 +389,10 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
       <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 使用 HTTP 服務，預設埠 80；請確認印表機已啟用 ePOS-Print。" : "ESC/POS Raw 常見 TCP 埠 9100；需依實際印表機設定為準。"}</Text>
       <Pressable accessibilityRole="button" accessibilityState={{ disabled: testingConnection || Boolean(networkError) }} disabled={testingConnection || Boolean(networkError)} onPress={() => void testNetworkConnection()} style={[s.connectionTestButton, (testingConnection || Boolean(networkError)) && s.disabled]}>{testingConnection ? <ActivityIndicator size="small" color={C.orangeDark} /> : <Text style={s.connectionTestText}>測試 IP 連線</Text>}</Pressable>
       {!!connectionNotice && <Text accessibilityLiveRegion="polite" style={[s.connectionStatusText, connectionStatus === "connected" && s.connectionStatusConnected, connectionStatus === "failed" && s.connectionStatusFailed, connectionStatus === "connecting" && s.connectionStatusConnecting]}>{connectionStatus === "connecting" ? "連線中：" : connectionStatus === "connected" ? "已連線：" : connectionStatus === "failed" ? "連線失敗：" : ""}{connectionNotice}</Text>}
-      {(device.protocol === "epos" || device.protocol === "escpos" || device.protocol === "tspl") && <Pressable accessibilityRole="button" disabled={testingPrint || Boolean(networkError)} onPress={() => void runTestPrint()} style={[s.testPrintButton, (testingPrint || Boolean(networkError)) && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>傳送測試列印資料</Text>}</Pressable>}
+      {canRunTestPrint && <Pressable accessibilityRole="button" disabled={testingPrint || Boolean(networkError)} onPress={() => void runTestPrint()} style={[s.testPrintButton, (testingPrint || Boolean(networkError)) && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>{testPrintButtonLabel}</Text>}</Pressable>}
+      {!canRunTestPrint && <Text style={s.validationError}>{testKind === "label" ? "標籤實測列印需選擇 TSPL 指令集。" : "收據／廚房單實測列印需選擇 ESC/POS，或符合品牌條件的 Epson ePOS 網路模式。"}</Text>}
       {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
+      <Text style={s.helpText}>此測試會將示範資料傳送至實機並可能實際出紙，不會建立正式訂單。</Text>
     </View>}
 
     {device.connection === "bluetooth" && <View style={s.connectionPanel}>
@@ -409,6 +409,10 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
         <View style={{ flex: 1 }}><Text style={s.foundDeviceName}>{found.name}</Text><Text style={s.helpText}>{found.address}</Text></View><Text style={s.foundDeviceAction}>選取</Text>
       </Pressable>)}
       <Text style={s.helpText}>清單只列本次 Bluetooth Classic 搜尋發現的裝置，需人工確認是否為出單機；BLE-only 機型不會由此搜尋器列出。</Text>
+      {canRunTestPrint && <Pressable accessibilityRole="button" disabled={testingPrint} onPress={() => void runTestPrint()} style={[s.testPrintButton, testingPrint && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>{testPrintButtonLabel}</Text>}</Pressable>}
+      {!canRunTestPrint && <Text style={s.validationError}>{testKind === "label" ? "標籤實測列印需選擇 TSPL 指令集。" : "收據／廚房單實測列印需選擇 ESC/POS 指令集。"}</Text>}
+      {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
+      {!!connectionNotice && <Text accessibilityLiveRegion="polite" style={[s.connectionStatusText, connectionStatus === "connected" && s.connectionStatusConnected, connectionStatus === "failed" && s.connectionStatusFailed, connectionStatus === "connecting" && s.connectionStatusConnecting]}>{connectionStatus === "connecting" ? "連線中：" : connectionStatus === "connected" ? "已連線：" : connectionStatus === "failed" ? "連線失敗：" : ""}{connectionNotice}</Text>}
     </View>}
 
     {device.connection === "bluetooth-ble" && <View style={s.connectionPanel}>
@@ -435,7 +439,7 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
         </Pressable>;
       })}
       {bleCharacteristics.length > 0 && !device.bleCharacteristicUuid && <Text style={s.helpText}>BLE 標準不保證印表機共用相同 GATT UUID；請依原廠手冊指定列印寫入特徵值。錯選 UUID 可能無法列印。</Text>}
-      {!!device.bleCharacteristicUuid && (device.protocol === "escpos" || device.protocol === "tspl") && <Pressable accessibilityRole="button" disabled={testingPrint} onPress={() => void runTestPrint()} style={[s.testPrintButton, testingPrint && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>以目前編碼傳送測試列印</Text>}</Pressable>}
+      {!!device.bleCharacteristicUuid && canRunTestPrint && <Pressable accessibilityRole="button" disabled={testingPrint} onPress={() => void runTestPrint()} style={[s.testPrintButton, testingPrint && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>{testPrintButtonLabel}</Text>}</Pressable>}
       {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
       <Text style={s.helpText}>ESC/POS 保留 Big5 bytes；TSPL 標籤保留 GB18030 bytes，BLE 分包只切割位元組、不改變內容。能否印出正確繁體中文，仍取決於印表機支援的編碼、韌體及 GATT 寫入規格。</Text>
     </View>}
@@ -448,7 +452,11 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
         <View style={{ flex: 1 }}><Text style={s.foundDeviceName}>{found.manufacturerName} {found.productName || "USB 裝置"}</Text><Text style={s.helpText}>VID:PID {found.vendorId.toString(16).padStart(4, "0")}:{found.productId.toString(16).padStart(4, "0")} · {found.bulkOutEndpoints.length} Bulk OUT · {found.printerClass ? "Printer class" : "Vendor class 候選"}</Text></View><Text style={s.foundDeviceAction}>選取</Text>
       </Pressable>)}
       <Text style={s.helpText}>USB 授權、候選列舉、資料傳送及實際出紙是不同狀態。成功寫入 bytes 不代表印表機已正確解讀或出紙。</Text>
-      {(device.protocol === "escpos" || device.protocol === "tspl") && <Pressable accessibilityRole="button" disabled={testingPrint} onPress={() => void runTestPrint()} style={s.testPrintButton}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>傳送測試列印資料</Text>}</Pressable>}
+      {canRunTestPrint && <Pressable accessibilityRole="button" disabled={testingPrint} onPress={() => void runTestPrint()} style={[s.testPrintButton, testingPrint && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>{testPrintButtonLabel}</Text>}</Pressable>}
+      {!canRunTestPrint && <Text style={s.validationError}>{testKind === "label" ? "標籤實測列印需選擇 TSPL 指令集。" : "收據／廚房單實測列印需選擇 ESC/POS 指令集。"}</Text>}
+      {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
+      {!!connectionNotice && <Text accessibilityLiveRegion="polite" style={[s.connectionStatusText, connectionStatus === "connected" && s.connectionStatusConnected, connectionStatus === "failed" && s.connectionStatusFailed, connectionStatus === "connecting" && s.connectionStatusConnecting]}>{connectionStatus === "connecting" ? "連線中：" : connectionStatus === "connected" ? "已連線：" : connectionStatus === "failed" ? "連線失敗：" : ""}{connectionNotice}</Text>}
+      <Text style={s.helpText}>此測試會將示範資料傳送至實機並可能實際出紙，不會建立正式訂單。</Text>
     </View>}
 
     {device.connection === "serial" && <View style={s.connectionPanel}>
