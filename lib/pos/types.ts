@@ -50,6 +50,8 @@ export type AttendanceRecord = { id: string; employeeId: string; clockIn: string
 export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };
 export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
+export type ScreenDensity = "compact" | "standard" | "comfortable";
+export type ScreenDisplayPreferences = { density: ScreenDensity };
 
 export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "bluetooth-ble" | "usb" | "serial";
 export type PrinterProtocol = "unknown" | "escpos" | "epos" | "tspl" | "vendor";
@@ -124,6 +126,8 @@ export type PosState = {
   merchantProfile?: MerchantProfile;
   /** Optional in persisted legacy state and backups before v7; normalized to visible images and medium text. */
   productDisplay?: ProductDisplayPreferences;
+  /** Optional in persisted legacy state and backups before v19; normalized to standard density. */
+  screenDisplay?: ScreenDisplayPreferences;
   /** Optional in persisted legacy state and backups before v8; normalized to unverified local printer settings. */
   printerSettings?: PrinterSettings;
   /** Number of drawer commands accepted by the printer transport; this is not a physical-open sensor count. */
@@ -135,6 +139,9 @@ export type PosState = {
 export const createDefaultEmailGroups = (): EmailRecipientGroups => ["", ""];
 export const createDefaultMerchantProfile = (): MerchantProfile => ({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
 export const createDefaultProductDisplayPreferences = (): ProductDisplayPreferences => ({ showImages: true, fontSize: "medium" });
+export const createDefaultScreenDisplayPreferences = (): ScreenDisplayPreferences => ({ density: "standard" });
+export const normalizeScreenDensity = (value: unknown): ScreenDensity =>
+  value === "compact" || value === "comfortable" ? value : "standard";
 export const createEmptySerialPrinterSettings = (): SerialPrinterSettings => ({ portName: "", baudRate: "", dataBits: "", parity: "", stopBits: "", flowControl: "" });
 export const createDefaultPrinterLayout = (): PrinterLayout => ({
   fontSize: "medium",
@@ -326,6 +333,7 @@ export function normalizePosState(state: PosState): PosState {
       showImages: typeof display?.showImages === "boolean" ? display.showImages : true,
       fontSize: display?.fontSize === "small" || display?.fontSize === "large" ? display.fontSize : "medium",
     },
+    screenDisplay: { density: normalizeScreenDensity(state.screenDisplay?.density) },
     printerSettings: normalizePrinterSettings(state.printerSettings),
   };
 }
@@ -342,6 +350,7 @@ export const emptyPosState: PosState = {
   attendanceRecords: [],
   merchantProfile: createDefaultMerchantProfile(),
   productDisplay: createDefaultProductDisplayPreferences(),
+  screenDisplay: createDefaultScreenDisplayPreferences(),
   printerSettings: createDefaultPrinterSettings(),
   cashDrawerCommandCount: 0,
   cashDrawerOperations: [],

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 18;
+export const POS_BACKUP_VERSION = 19;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -131,6 +131,7 @@ const stateSchema = z.object({
     taxId: z.string().max(50),
   }).strict().optional(),
   productDisplay: z.object({ showImages: z.boolean(), fontSize: z.enum(["small", "medium", "large"]) }).strict().optional(),
+  screenDisplay: z.object({ density: z.enum(["compact", "standard", "comfortable"]) }).strict().optional(),
   printerSettings: printerSettingsSchema.optional(),
   cashDrawerCommandCount: z.number().int().nonnegative().optional(),
   cashDrawerOperations: z.array(cashDrawerOperationSchema).max(1000).optional(),
@@ -173,7 +174,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

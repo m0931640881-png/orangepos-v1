@@ -47,6 +47,26 @@ describe("POS 點餐顯示偏好", () => {
   });
 });
 
+describe("POS 全畫面密度偏好", () => {
+  it("舊本機資料缺少密度時使用標準設定", () => {
+    const legacyState = structuredClone(seedState);
+    delete legacyState.screenDisplay;
+    expect(normalizePosState(legacyState).screenDisplay).toEqual({ density: "standard" });
+  });
+
+  it("保存較精簡與較寬鬆設定", () => {
+    for (const density of ["compact", "comfortable"] as const) {
+      const state = { ...structuredClone(seedState), screenDisplay: { density } };
+      expect(normalizePosState(state).screenDisplay).toEqual({ density });
+    }
+  });
+
+  it("無效密度回復標準設定", () => {
+    const state = { ...structuredClone(seedState), screenDisplay: { density: "huge" as "standard" } };
+    expect(normalizePosState(state).screenDisplay).toEqual({ density: "standard" });
+  });
+});
+
 describe("印表機紙張寬度本機設定", () => {
   const stateWithTwoPrinters = () => {
     const state = structuredClone(seedState);
