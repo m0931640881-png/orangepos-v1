@@ -14,7 +14,7 @@ export function buildEscposCashDrawerPulse(pin: CashDrawerPin = "drawer_1", onUn
 export function getCashDrawerProtocol(device?: PrinterDevice): CashDrawerProtocol {
   if (!device) return "unsupported";
   if (device.protocol === "epos" && device.connection === "network" && /epson/i.test(`${device.brand} ${device.model}`)) return "epos";
-  if (device.protocol === "escpos" && ["network", "bluetooth", "usb"].includes(device.connection)) return "escpos";
+  if (device.protocol === "escpos" && ["network", "bluetooth", "bluetooth-ble", "usb"].includes(device.connection)) return "escpos";
   return "unsupported";
 }
 

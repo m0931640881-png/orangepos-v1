@@ -112,6 +112,7 @@ const config: ExpoConfig & { logoUrl: string } = {
     "expo-sqlite",
     "./plugins/withUsbPrinterHost.js",
     "./plugins/withBluetoothPrinterPermissions.js",
+    ["react-native-ble-plx", { neverForLocation: true, bluetoothAlwaysPermission: "允許橘點 POS 搜尋並連線附近的藍牙印表機。" }],
     "./plugins/withLocalPrinterCleartext.js",
     "./plugins/withLanOrderForegroundService.js",
     "./plugins/withLocalOnlyIosBackup.js",

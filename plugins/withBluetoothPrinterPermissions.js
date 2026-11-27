@@ -24,6 +24,9 @@ module.exports = function withBluetoothPrinterPermissions(config) {
     if (!features.some((feature) => feature.$?.["android:name"] === "android.hardware.bluetooth")) {
       features.push({ $: { "android:name": "android.hardware.bluetooth", "android:required": "false" } });
     }
+    if (!features.some((feature) => feature.$?.["android:name"] === "android.hardware.bluetooth_le")) {
+      features.push({ $: { "android:name": "android.hardware.bluetooth_le", "android:required": "false" } });
+    }
     manifest["uses-feature"] = features;
     return config;
   });

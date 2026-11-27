@@ -4,6 +4,7 @@ import RNBluetoothClassic from "react-native-bluetooth-classic";
 import type { PrinterDevice } from "./types";
 import { validateNetworkPrinterAddress } from "./printer-catalog";
 import { sendUsbPrinterBytes } from "./printer-usb.native";
+import { writeBlePrinterBytes } from "./printer-ble";
 
 const RAW_TIMEOUT_MS = 10000;
 
@@ -57,5 +58,6 @@ export async function sendRawPrinterBytes(device: PrinterDevice, bytes: Uint8Arr
   if (device.connection === "usb") return sendUsbPrinterBytes(device, bytes);
   if (device.connection === "network") return sendTcpBytes(device, bytes);
   if (device.connection === "bluetooth") return sendBluetoothBytes(device.address, bytes);
+  if (device.connection === "bluetooth-ble") return writeBlePrinterBytes(device.address, device.bleServiceUuid ?? "", device.bleCharacteristicUuid ?? "", bytes);
   throw new Error("此傳輸方式尚不支援原始列印資料；未送出資料。");
 }

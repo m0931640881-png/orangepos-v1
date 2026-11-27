@@ -38,6 +38,22 @@ describe("POS local JSON backup", () => {
     expect(parsed.images).toEqual(jsonBackup.images);
   });
 
+  it("round-trips BLE printer connection and GATT UUID settings", () => {
+    const state = structuredClone(seedState);
+    const device = state.printerSettings!.devices[0];
+    device.connection = "bluetooth-ble";
+    device.address = "ble-printer-id";
+    device.bleServiceUuid = "000018f0-0000-1000-8000-00805f9b34fb";
+    device.bleCharacteristicUuid = "00002af1-0000-1000-8000-00805f9b34fb";
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.printerSettings?.devices[0]).toMatchObject({
+      connection: "bluetooth-ble",
+      address: "ble-printer-id",
+      bleServiceUuid: device.bleServiceUuid,
+      bleCharacteristicUuid: device.bleCharacteristicUuid,
+    });
+  });
+
   it("保存收據自動列印開關與錢箱操作紀錄，並為 v17 舊備份沿用開啟預設", () => {
     const state = structuredClone(seedState);
     state.printerSettings!.receipt.autoPrintEnabled = false;

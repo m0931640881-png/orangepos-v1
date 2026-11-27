@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type {
   Category,
@@ -17,6 +17,8 @@ import { createEmptySerialPrinterSettings } from "@/lib/pos/types";
 import { DEFAULT_NETWORK_PRINTER_PORT, isValidIpv4Address, isValidPrinterPort, PRINTER_MODEL_PRESETS, validateNetworkPrinterAddress } from "@/lib/pos/printer-catalog";
 import { removePrinterDevice } from "@/lib/pos/printer-settings";
 import { discoverBluetoothPrinters, type DiscoveredBluetoothDevice } from "@/lib/pos/printer-discovery";
+import { connectBlePrinter, disconnectBlePrinter, isBlePrinterConnected, scanBlePrinters, subscribeBlePrinterDisconnected, type BlePrinterCharacteristic, type DiscoveredBlePrinter } from "@/lib/pos/printer-ble";
+import { testPrinterNetworkConnection } from "@/lib/pos/printer-connectivity";
 import { testPrinterDevice } from "@/lib/pos/printer-jobs";
 import { buildEscposSimulationPreview } from "@/lib/pos/printer-escpos";
 import { discoverUsbPrinters, type DiscoveredUsbDevice } from "@/lib/pos/printer-usb";
@@ -78,7 +80,7 @@ export function PrinterManagement({ settings, businessName = "橘點 POS", categ
   return <View style={s.root}>
     <View style={s.warning}>
       <Text style={s.warningTitle}>列印傳輸與實際出紙請分開確認</Text>
-      <Text style={s.warningText}>已接入 Epson ePOS 網路、ESC/POS Raw 與 TSPL 標籤資料路徑；USB 需要含原生模組的 Android 自訂建置。成功寫入 bytes 不代表印表機已正確解讀或實際出紙，請以設備驗收確認。</Text>
+      <Text style={s.warningText}>已接入 Epson ePOS 網路、ESC/POS Raw、BLE GATT 與 TSPL 標籤資料路徑；BLE／USB 需要 Android 原生自訂建置。成功連接 TCP 埠或寫入 bytes 不代表印表機已正確解讀或實際出紙，請以設備驗收確認。</Text>
     </View>
     <View style={s.tabs}>{([
       ["receipt", "小票／電子發票"], ["kitchen", "廚房分區"], ["label", "標籤打印"],
@@ -167,6 +169,12 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
   const [scanning, setScanning] = useState(false);
   const [scanNotice, setScanNotice] = useState("");
   const [foundDevices, setFoundDevices] = useState<DiscoveredBluetoothDevice[]>([]);
+  const [bleDevices, setBleDevices] = useState<DiscoveredBlePrinter[]>([]);
+  const [bleCharacteristics, setBleCharacteristics] = useState<BlePrinterCharacteristic[]>([]);
+  const [bleScanning, setBleScanning] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<"idle" | "connecting" | "connected" | "failed">("idle");
+  const [connectionNotice, setConnectionNotice] = useState("");
+  const [testingConnection, setTestingConnection] = useState(false);
   const [usbDevices, setUsbDevices] = useState<DiscoveredUsbDevice[]>([]);
   const [usbScanning, setUsbScanning] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
@@ -175,6 +183,21 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
   const defaultNetworkPort = device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT;
   const networkPort = device.port ?? defaultNetworkPort;
   const networkError = validateNetworkPrinterAddress(device.address, networkPort);
+
+  useEffect(() => {
+    if (device.connection !== "bluetooth-ble" || !device.address) return;
+    const subscription = subscribeBlePrinterDisconnected(device.address, () => {
+      setConnectionStatus("failed");
+      setConnectionNotice("BLE 連線已中斷，請重新連線。");
+    });
+    void isBlePrinterConnected(device.address).then((connected) => {
+      if (connected) {
+        setConnectionStatus("connected");
+        setConnectionNotice("仍需確認已選取可寫入 GATT 特徵值。");
+      }
+    });
+    return () => subscription.remove();
+  }, [device.address, device.connection]);
 
   const confirmDelete = () => {
     const message = `確定刪除「${device.name || device.model || "印表機"}」？刪除後會解除小票／標籤指派並移除綁定此設備的廚房分流路由。`;
@@ -203,6 +226,67 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
     }
   };
 
+  const searchBleBluetooth = async () => {
+    setBleScanning(true);
+    setBleDevices([]);
+    setConnectionNotice("正在搜尋附近 BLE 裝置…");
+    try {
+      const devices = await scanBlePrinters();
+      setBleDevices(devices);
+      setConnectionStatus("idle");
+      setConnectionNotice(devices.length ? `搜尋完成：找到 ${devices.length} 個 BLE 裝置。請選取印表機並連線。` : "搜尋完成，沒有找到 BLE 裝置；確認印表機已開機並正在廣播。");
+    } catch (error) {
+      setConnectionStatus("failed");
+      setConnectionNotice(error instanceof Error ? error.message : "BLE 搜尋失敗，請確認權限、藍牙及設備狀態。");
+    } finally {
+      setBleScanning(false);
+    }
+  };
+
+  const connectBle = async () => {
+    setConnectionStatus("connecting");
+    setConnectionNotice("正在連線並探索可寫入的 BLE 特徵值…");
+    try {
+      const characteristics = await connectBlePrinter(device.address);
+      setBleCharacteristics(characteristics);
+      setConnectionStatus("connected");
+      setConnectionNotice(characteristics.length
+        ? `找到 ${characteristics.length} 個可寫入特徵值；請依印表機手冊選擇正確 UUID。`
+        : "未找到可寫入特徵值；此機型可能使用專用服務或不支援以 BLE 傳送列印資料。");
+    } catch (error) {
+      setConnectionStatus("failed");
+      setConnectionNotice(error instanceof Error ? error.message : "BLE 連線失敗，請確認距離、電源及型號支援。");
+    }
+  };
+
+  const disconnectBle = async () => {
+    setConnectionStatus("connecting");
+    setConnectionNotice("正在中斷 BLE 連線…");
+    try {
+      await disconnectBlePrinter(device.address);
+      setConnectionStatus("idle");
+      setConnectionNotice("BLE 已中斷連線。");
+    } catch (error) {
+      setConnectionStatus("failed");
+      setConnectionNotice(error instanceof Error ? error.message : "無法中斷 BLE 連線。");
+    }
+  };
+
+  const testNetworkConnection = async () => {
+    setTestingConnection(true);
+    setConnectionStatus("connecting");
+    setConnectionNotice("正在連線至印表機 IP…");
+    try {
+      setConnectionNotice(await testPrinterNetworkConnection(device));
+      setConnectionStatus("connected");
+    } catch (error) {
+      setConnectionStatus("failed");
+      setConnectionNotice(error instanceof Error ? error.message : "IP 連線失敗。");
+    } finally {
+      setTestingConnection(false);
+    }
+  };
+
   const searchUsb = async () => {
     setUsbScanning(true);
     setScanNotice("");
@@ -221,10 +305,24 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
   const runTestPrint = async () => {
     setTestingPrint(true);
     setTestPrintNotice("");
+    if (device.connection === "bluetooth-ble") {
+      setConnectionStatus("connecting");
+      setConnectionNotice("正在連線並傳送 BLE 測試列印資料…");
+    }
     try {
-      setTestPrintNotice(await testPrinterDevice(device));
+      const notice = await testPrinterDevice(device);
+      setTestPrintNotice(notice);
+      if (device.connection === "bluetooth-ble") {
+        setConnectionStatus("connected");
+        setConnectionNotice("BLE 傳輸層已接受測試資料，請確認印表機實際出紙。");
+      }
     } catch (error) {
-      setTestPrintNotice(error instanceof Error ? error.message : "未能傳送測試列印資料。");
+      const message = error instanceof Error ? error.message : "未能傳送測試列印資料。";
+      setTestPrintNotice(message);
+      if (device.connection === "bluetooth-ble") {
+        setConnectionStatus("failed");
+        setConnectionNotice(message);
+      }
     } finally {
       setTestingPrint(false);
     }
@@ -260,8 +358,13 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
     </View>
 
     <InlineSelect label="介面" value={device.connection} options={[
-      { value: "unset", label: "請選擇" }, { value: "network", label: "乙太網路" }, { value: "bluetooth", label: "藍牙" }, { value: "usb", label: "USB" }, { value: "serial", label: "RS-232 串口" },
-    ]} onChange={(connection) => { setFoundDevices([]); setScanNotice(""); onChange({ connection, ...(connection === "network" ? { port: device.port ?? (device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT) } : {}), ...(connection === "serial" ? { serialSettings: device.serialSettings ?? createEmptySerialPrinterSettings() } : {}) }); }} />
+      { value: "unset", label: "請選擇" }, { value: "network", label: "區網 IP" }, { value: "bluetooth", label: "藍牙 Classic" }, { value: "bluetooth-ble", label: "藍牙 BLE" }, { value: "usb", label: "USB" }, { value: "serial", label: "RS-232 串口" },
+    ]} onChange={(connection) => {
+      if (device.connection === "bluetooth-ble" && connection !== "bluetooth-ble") void disconnectBlePrinter(device.address);
+      if (connection !== device.connection) { setConnectionStatus("idle"); setConnectionNotice(""); }
+      setFoundDevices([]); setScanNotice(""); setBleDevices([]); setBleCharacteristics([]);
+      onChange({ connection, ...(connection === "network" ? { port: device.port ?? (device.protocol === "epos" ? 80 : DEFAULT_NETWORK_PRINTER_PORT) } : {}), ...(connection === "bluetooth-ble" && device.connection !== "bluetooth-ble" ? { address: "", bleServiceUuid: undefined, bleCharacteristicUuid: undefined } : {}), ...(connection === "serial" ? { serialSettings: device.serialSettings ?? createEmptySerialPrinterSettings() } : {}) });
+    }} />
 
     {device.connection === "network" && <View style={s.connectionPanel}>
       <View style={s.referenceField}>
@@ -272,6 +375,8 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: portOpen }} onPress={() => setPortOpen((open) => !open)} style={s.advancedLink}><Text style={s.advancedLinkText}>網路服務埠（目前：{networkPort}） {portOpen ? "−" : "+"}</Text></Pressable>
       {portOpen && <TextInput value={String(networkPort)} onChangeText={(value) => onChange({ port: value ? Number(value) : null })} placeholder={String(defaultNetworkPort)} keyboardType="numeric" style={s.input} />}
       <Text style={s.helpText}>{device.protocol === "epos" ? "Epson ePOS-Print 使用 HTTP 服務，預設埠 80；請確認印表機已啟用 ePOS-Print。" : "ESC/POS Raw 常見 TCP 埠 9100；需依實際印表機設定為準。"}</Text>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: testingConnection || Boolean(networkError) }} disabled={testingConnection || Boolean(networkError)} onPress={() => void testNetworkConnection()} style={[s.connectionTestButton, (testingConnection || Boolean(networkError)) && s.disabled]}>{testingConnection ? <ActivityIndicator size="small" color={C.orangeDark} /> : <Text style={s.connectionTestText}>測試 IP 連線</Text>}</Pressable>
+      {!!connectionNotice && <Text accessibilityLiveRegion="polite" style={[s.connectionStatusText, connectionStatus === "connected" && s.connectionStatusConnected, connectionStatus === "failed" && s.connectionStatusFailed, connectionStatus === "connecting" && s.connectionStatusConnecting]}>{connectionStatus === "connecting" ? "連線中：" : connectionStatus === "connected" ? "已連線：" : connectionStatus === "failed" ? "連線失敗：" : ""}{connectionNotice}</Text>}
       {(device.protocol === "epos" || device.protocol === "escpos" || device.protocol === "tspl") && <Pressable accessibilityRole="button" disabled={testingPrint || Boolean(networkError)} onPress={() => void runTestPrint()} style={[s.testPrintButton, (testingPrint || Boolean(networkError)) && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>傳送測試列印資料</Text>}</Pressable>}
       {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
     </View>}
@@ -290,6 +395,35 @@ function DeviceEditor({ device, businessName, printerLayout, onChange, onDelete,
         <View style={{ flex: 1 }}><Text style={s.foundDeviceName}>{found.name}</Text><Text style={s.helpText}>{found.address}</Text></View><Text style={s.foundDeviceAction}>選取</Text>
       </Pressable>)}
       <Text style={s.helpText}>清單只列本次 Bluetooth Classic 搜尋發現的裝置，需人工確認是否為出單機；BLE-only 機型不會由此搜尋器列出。</Text>
+    </View>}
+
+    {device.connection === "bluetooth-ble" && <View style={s.connectionPanel}>
+      <Text style={s.fieldLabel}>附近 BLE 印表機</Text>
+      <Text style={s.helpText}>掃描約 8 秒；Android 7–11 會要求位置權限作為 BLE 掃描必要條件，Android 12 以上會要求附近裝置權限。</Text>
+      <Pressable accessibilityRole="button" disabled={bleScanning || Platform.OS !== "android"} onPress={() => void searchBleBluetooth()} style={[s.scanButton, (bleScanning || Platform.OS !== "android") && s.scanButtonDisabled]}>{bleScanning ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.scanButtonText}>搜尋附近 BLE 裝置</Text>}</Pressable>
+      {Platform.OS !== "android" && <Text style={s.validationError}>BLE 印表機搜尋與連線目前僅支援 Android 原生自訂建置；Expo Go／Web 預覽無法存取原生 BLE。</Text>}
+      {bleDevices.map((found) => <Pressable key={found.address} accessibilityRole="button" onPress={() => {
+        onChange({ connection: "bluetooth-ble", address: found.address, name: found.name === "未命名 BLE 裝置" ? device.name : found.name, bleServiceUuid: undefined, bleCharacteristicUuid: undefined });
+        setBleCharacteristics([]);
+        setConnectionStatus("idle");
+        setConnectionNotice(`${found.name} 已選取；尚未連線。`);
+      }} style={s.foundDevice}>
+        <View style={{ flex: 1 }}><Text style={s.foundDeviceName}>{found.name}</Text><Text style={s.helpText}>{found.address}{found.rssi === null ? "" : ` · RSSI ${found.rssi} dBm`}</Text></View><Text style={s.foundDeviceAction}>選取</Text>
+      </Pressable>)}
+      <TextInput value={device.address} onChangeText={(address) => { onChange({ address, bleServiceUuid: undefined, bleCharacteristicUuid: undefined }); setBleCharacteristics([]); setConnectionStatus("idle"); }} placeholder="選取附近設備，或輸入 BLE 裝置 ID" autoCapitalize="none" style={s.referenceInput} />
+      <Pressable accessibilityRole="button" disabled={!device.address || connectionStatus === "connecting"} onPress={() => void connectBle()} style={[s.connectionTestButton, (!device.address || connectionStatus === "connecting") && s.disabled]}>{connectionStatus === "connecting" ? <ActivityIndicator size="small" color={C.orangeDark} /> : <Text style={s.connectionTestText}>連線並讀取可寫入 UUID</Text>}</Pressable>
+      {!!device.address && connectionStatus === "connected" && <Pressable accessibilityRole="button" onPress={() => void disconnectBle()} style={s.disconnectButton}><Text style={s.disconnectButtonText}>中斷 BLE 連線</Text></Pressable>}
+      {!!connectionNotice && <Text accessibilityLiveRegion="polite" style={[s.connectionStatusText, connectionStatus === "connected" && s.connectionStatusConnected, connectionStatus === "failed" && s.connectionStatusFailed, connectionStatus === "connecting" && s.connectionStatusConnecting]}>{connectionStatus === "connecting" ? "連線中：" : connectionStatus === "connected" ? "已連線：" : connectionStatus === "failed" ? "連線失敗：" : ""}{connectionNotice}</Text>}
+      {bleCharacteristics.map((characteristic) => {
+        const selected = device.bleServiceUuid?.toLowerCase() === characteristic.serviceUuid.toLowerCase() && device.bleCharacteristicUuid?.toLowerCase() === characteristic.characteristicUuid.toLowerCase();
+        return <Pressable key={`${characteristic.serviceUuid}:${characteristic.characteristicUuid}`} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => onChange({ bleServiceUuid: characteristic.serviceUuid, bleCharacteristicUuid: characteristic.characteristicUuid })} style={[s.foundDevice, selected && s.characteristicSelected]}>
+          <View style={{ flex: 1 }}><Text style={s.foundDeviceName}>{characteristic.serviceUuid}</Text><Text style={s.helpText}>{characteristic.characteristicUuid} · {characteristic.withResponse ? "有回應寫入" : "無回應寫入"}</Text></View><Text style={s.foundDeviceAction}>{selected ? "已選取" : "選此 UUID"}</Text>
+        </Pressable>;
+      })}
+      {bleCharacteristics.length > 0 && !device.bleCharacteristicUuid && <Text style={s.helpText}>BLE 標準不保證印表機共用相同 GATT UUID；請依原廠手冊指定列印寫入特徵值。錯選 UUID 可能無法列印。</Text>}
+      {!!device.bleCharacteristicUuid && (device.protocol === "escpos" || device.protocol === "tspl") && <Pressable accessibilityRole="button" disabled={testingPrint} onPress={() => void runTestPrint()} style={[s.testPrintButton, testingPrint && s.disabled]}>{testingPrint ? <ActivityIndicator size="small" color={C.paper} /> : <Text style={s.testPrintButtonText}>以目前編碼傳送測試列印</Text>}</Pressable>}
+      {!!testPrintNotice && <Text accessibilityLiveRegion="polite" style={s.printNotice}>{testPrintNotice}</Text>}
+      <Text style={s.helpText}>ESC/POS 保留 Big5 bytes；TSPL 標籤保留 GB18030 bytes，BLE 分包只切割位元組、不改變內容。能否印出正確繁體中文，仍取決於印表機支援的編碼、韌體及 GATT 寫入規格。</Text>
     </View>}
 
     {device.connection === "usb" && <View style={s.connectionPanel}>
@@ -525,6 +659,15 @@ const s = StyleSheet.create({
   connectionOptionDetail: { color: C.muted, fontSize: 9, marginTop: 2 },
   connectionOptionTextSelected: { color: C.orangeDark },
   connectionPanel: { gap: 8, paddingTop: 2 },
+  connectionTestButton: { minHeight: 40, borderRadius: 9, borderWidth: 1, borderColor: C.orange, backgroundColor: C.pale, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  connectionTestText: { color: C.orangeDark, fontSize: 12, fontWeight: "900", textAlign: "center" },
+  connectionStatusText: { color: C.muted, fontSize: 11, lineHeight: 16, fontWeight: "700" },
+  connectionStatusConnected: { color: C.green },
+  connectionStatusFailed: { color: C.red },
+  connectionStatusConnecting: { color: C.orangeDark },
+  disconnectButton: { minHeight: 36, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.cream, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  disconnectButtonText: { color: C.ink, fontSize: 11, fontWeight: "800" },
+  characteristicSelected: { borderColor: C.orange, backgroundColor: C.pale },
   advancedLink: { alignSelf: "flex-start", paddingVertical: 3 },
   advancedLinkText: { color: C.orangeDark, fontSize: 11, fontWeight: "800" },
   bluetoothSearchRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },

@@ -51,7 +51,7 @@ export type MerchantProfile = { businessName: string; contactName: string; phone
 export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductDisplayPreferences = { showImages: boolean; fontSize: ProductDisplayFontSize };
 
-export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "usb" | "serial";
+export type PrinterConnectionType = "unset" | "network" | "bluetooth" | "bluetooth-ble" | "usb" | "serial";
 export type PrinterProtocol = "unknown" | "escpos" | "epos" | "tspl" | "vendor";
 export type PrinterPaperWidth = "58" | "80";
 export type SerialPrinterSettings = { portName: string; baudRate: string; dataBits: string; parity: string; stopBits: string; flowControl: string };
@@ -68,6 +68,8 @@ export type PrinterDevice = {
   protocol: PrinterProtocol;
   /** Optional ESC t n character-table index; printer-vendor/model specific. */
   escposCodePage?: number;
+  bleServiceUuid?: string;
+  bleCharacteristicUuid?: string;
   address: string;
   port: number | null;
   serialSettings?: SerialPrinterSettings;
@@ -194,7 +196,7 @@ function normalizePrinterLayout(value: unknown): PrinterLayout {
 function normalizePrinterDevice(value: unknown): PrinterDevice | null {
   const source = asRecord(value);
   if (typeof source.id !== "string" || !source.id.trim()) return null;
-  const connection: PrinterConnectionType = source.connection === "network" || source.connection === "bluetooth" || source.connection === "usb" || source.connection === "serial"
+  const connection: PrinterConnectionType = source.connection === "network" || source.connection === "bluetooth" || source.connection === "bluetooth-ble" || source.connection === "usb" || source.connection === "serial"
     ? source.connection
     : "unset";
   const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
@@ -222,6 +224,8 @@ function normalizePrinterDevice(value: unknown): PrinterDevice | null {
     ...(typeof source.escposCodePage === "number" && Number.isInteger(source.escposCodePage) && source.escposCodePage >= 0 && source.escposCodePage <= 255
       ? { escposCodePage: source.escposCodePage }
       : {}),
+    ...(typeof source.bleServiceUuid === "string" ? { bleServiceUuid: source.bleServiceUuid.slice(0, 100) } : {}),
+    ...(typeof source.bleCharacteristicUuid === "string" ? { bleCharacteristicUuid: source.bleCharacteristicUuid.slice(0, 100) } : {}),
     address: safeText(source.address, "", 300),
     port,
     ...(serialSettings ? { serialSettings } : {}),

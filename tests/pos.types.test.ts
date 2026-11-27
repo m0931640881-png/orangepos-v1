@@ -67,4 +67,20 @@ describe("印表機紙張寬度本機設定", () => {
     state.printerSettings!.devices[1].paperWidth = "80";
     expect(normalizePosState(state).printerSettings?.devices.map((device) => device.paperWidth)).toEqual(["58", "80"]);
   });
+
+  it("保存 BLE 連線模式與列印服務／特徵值 UUID", () => {
+    const state = structuredClone(seedState);
+    const device = state.printerSettings!.devices[0];
+    device.connection = "bluetooth-ble";
+    device.address = "ble-printer-id";
+    device.bleServiceUuid = "000018f0-0000-1000-8000-00805f9b34fb";
+    device.bleCharacteristicUuid = "00002af1-0000-1000-8000-00805f9b34fb";
+    const normalized = normalizePosState(state).printerSettings!.devices[0];
+    expect(normalized).toMatchObject({
+      connection: "bluetooth-ble",
+      address: "ble-printer-id",
+      bleServiceUuid: device.bleServiceUuid,
+      bleCharacteristicUuid: device.bleCharacteristicUuid,
+    });
+  });
 });
