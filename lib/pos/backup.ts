@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 21;
+export const POS_BACKUP_VERSION = 22;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -81,6 +81,22 @@ const printerSettingsSchema = z.object({
   label: z.object({ deviceId: id.nullable(), size: z.enum(["35x25", "40x30"]), layout: printerLayoutSchema }).strict(),
   invoice: z.object({ integrationMode: z.enum(["none", "turnkey", "service-center"]), providerName: z.string().max(200), environment: z.enum(["test", "production"]).optional() }).strict(),
 }).strict();
+const printerProfileSchema = z.object({
+  id,
+  name: z.string().max(200),
+  model: z.string().max(200),
+  purpose: z.enum(["receipt", "kitchen", "label"]),
+  connection: z.enum(["usb", "bluetooth-spp", "network"]),
+  host: z.string().max(100).optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  bluetoothName: z.string().max(200).optional(),
+  bluetoothAddress: z.string().max(100).optional(),
+  usbDeviceName: z.string().max(300).optional(),
+  paperWidth: z.union([z.literal(58), z.literal(80)]).optional(),
+  encoding: z.enum(["UTF-8", "Big5", "GB18030"]),
+  codePage: z.number().int().min(0).max(255).optional(),
+  labelSize: z.enum(["35x25", "40x30"]).optional(),
+}).strict();
 const stateSchema = z.object({
   categories: z.array(z.object({ id, name: z.string(), color: z.string(), sort: z.number().finite() }).strict()).max(500),
   products: z.array(z.object({
@@ -132,6 +148,7 @@ const stateSchema = z.object({
   }).strict().optional(),
   productDisplay: z.object({ showImages: z.boolean(), fontSize: z.enum(["small", "medium", "large"]) }).strict().optional(),
   screenDisplay: z.object({ density: z.enum(["compact", "standard", "comfortable"]), orientation: z.enum(["landscape", "portrait"]).optional() }).strict().optional(),
+  printerProfiles: z.array(printerProfileSchema).max(100).optional(),
   einvoiceSettings: z.object({ integrationMode: z.enum(["none", "turnkey", "service-center"]), providerName: z.string().max(200), environment: z.enum(["test", "production"]) }).strict().optional(),
   printerSettings: printerSettingsSchema.optional(),
   cashDrawerCommandCount: z.number().int().nonnegative().optional(),
@@ -175,7 +192,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

@@ -38,12 +38,20 @@ type NativePrinterModule = {
   encodeText(text: string, encoding: PrinterTextEncoding): Promise<string>;
 };
 
-const native = Platform.OS === "android"
-  ? requireNativeModule<NativePrinterModule>("OrangePosPrinter")
-  : null;
+const native = (() => {
+  if (Platform.OS !== "android") return null;
+  try {
+    return requireNativeModule<NativePrinterModule>("OrangePosPrinter");
+  } catch {
+    return null;
+  }
+})();
 
 function getNative(): NativePrinterModule {
-  if (!native) throw new Error("原生打印目前只支援 Android，iOS／Web 尚未提供傳輸模組。");
+  if (!native) {
+    if (Platform.OS === "android") throw new Error("找不到橘點 POS 原生打印模組；請使用包含此模組的自訂 Android APK，而非 Expo Go。");
+    throw new Error("原生打印目前只支援 Android，iOS／Web 尚未提供傳輸模組。");
+  }
   return native;
 }
 

@@ -53,6 +53,25 @@ export type ProductDisplayPreferences = { showImages: boolean; fontSize: Product
 export type ScreenDensity = "compact" | "standard" | "comfortable";
 export type ScreenOrientationPreference = "landscape" | "portrait";
 export type ScreenDisplayPreferences = { density: ScreenDensity; orientation: ScreenOrientationPreference };
+export type PrinterPurpose = "receipt" | "kitchen" | "label";
+export type PrinterConnection = "usb" | "bluetooth-spp" | "network";
+export type PrinterTextEncoding = "UTF-8" | "Big5" | "GB18030";
+export type PrinterProfile = {
+  id: string;
+  name: string;
+  model: string;
+  purpose: PrinterPurpose;
+  connection: PrinterConnection;
+  host?: string;
+  port?: number;
+  bluetoothName?: string;
+  bluetoothAddress?: string;
+  usbDeviceName?: string;
+  paperWidth?: 58 | 80;
+  encoding: PrinterTextEncoding;
+  codePage?: number;
+  labelSize?: "35x25" | "40x30";
+};
 
 export type ElectronicInvoiceSettings = {
   integrationMode: "none" | "turnkey" | "service-center";
@@ -81,6 +100,8 @@ export type PosState = {
   productDisplay?: ProductDisplayPreferences;
   /** Optional in persisted legacy state and backups before v19; missing density defaults to standard and orientation to landscape. */
   screenDisplay?: ScreenDisplayPreferences;
+  /** Optional in persisted legacy state and backups before v22; normalized to an empty local printer list. */
+  printerProfiles?: PrinterProfile[];
   /** Electronic-invoice preferences, migrated from legacy printer settings when loading older local data. */
   einvoiceSettings?: ElectronicInvoiceSettings;
 };
@@ -111,6 +132,35 @@ function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSe
     providerName: safeText(source.providerName),
     environment: source.environment === "production" ? "production" : "test",
   };
+}
+
+function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): PrinterProfile[] => {
+    const source = asRecord(item);
+    if (typeof source.id !== "string" || typeof source.name !== "string" || typeof source.model !== "string") return [];
+    const connection: PrinterConnection = source.connection === "network" || source.connection === "bluetooth-spp" ? source.connection : "usb";
+    const purpose: PrinterPurpose = source.purpose === "kitchen" || source.purpose === "label" ? source.purpose : "receipt";
+    const encoding: PrinterTextEncoding = source.encoding === "UTF-8" || source.encoding === "GB18030" ? source.encoding : "Big5";
+    const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535 ? source.port : undefined;
+    const codePage = typeof source.codePage === "number" && Number.isInteger(source.codePage) && source.codePage >= 0 && source.codePage <= 255 ? source.codePage : undefined;
+    return [{
+      id: source.id.slice(0, 200),
+      name: source.name.slice(0, 200),
+      model: source.model.slice(0, 200),
+      purpose,
+      connection,
+      ...(typeof source.host === "string" ? { host: source.host.slice(0, 100) } : {}),
+      ...(port === undefined ? {} : { port }),
+      ...(typeof source.bluetoothName === "string" ? { bluetoothName: source.bluetoothName.slice(0, 200) } : {}),
+      ...(typeof source.bluetoothAddress === "string" ? { bluetoothAddress: source.bluetoothAddress.slice(0, 100) } : {}),
+      ...(typeof source.usbDeviceName === "string" ? { usbDeviceName: source.usbDeviceName.slice(0, 300) } : {}),
+      ...(source.paperWidth === 58 || source.paperWidth === 80 ? { paperWidth: source.paperWidth } : {}),
+      encoding,
+      ...(codePage === undefined ? {} : { codePage }),
+      ...(source.labelSize === "35x25" || source.labelSize === "40x30" ? { labelSize: source.labelSize } : {}),
+    }];
+  }).slice(0, 100);
 }
 
 export function normalizePosState(state: PosState): PosState {
@@ -156,6 +206,7 @@ export function normalizePosState(state: PosState): PosState {
       density: normalizeScreenDensity(state.screenDisplay?.density),
       orientation: normalizeScreenOrientation(state.screenDisplay?.orientation),
     },
+    printerProfiles: normalizePrinterProfiles(legacy.printerProfiles),
     einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
   };
 }
@@ -173,6 +224,7 @@ export const emptyPosState: PosState = {
   merchantProfile: createDefaultMerchantProfile(),
   productDisplay: createDefaultProductDisplayPreferences(),
   screenDisplay: createDefaultScreenDisplayPreferences(),
+  printerProfiles: [],
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),
 };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);

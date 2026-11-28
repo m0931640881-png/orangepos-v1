@@ -21,7 +21,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(21);
+    expect(parsed.version).toBe(22);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -33,7 +33,7 @@ describe("POS local JSON backup", () => {
     const jsonBackup = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
     const parsed = parsePosBackupWorkbook(buildPosBackupWorkbook(jsonBackup));
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(21);
+    expect(parsed.version).toBe(22);
     expect(parsed.state).toEqual(jsonBackup.state);
     expect(parsed.images).toEqual(jsonBackup.images);
   });
@@ -62,7 +62,7 @@ describe("POS local JSON backup", () => {
     expect(restored.state.products[0]).not.toHaveProperty("printLabel");
 
     const exported = JSON.parse(serializePosBackup(restored.state as unknown as PosState, {}));
-    expect(exported.version).toBe(21);
+    expect(exported.version).toBe(22);
     expect(exported.state).not.toHaveProperty("printerSettings");
     expect(exported.state).not.toHaveProperty("cashDrawerCommandCount");
     expect(exported.state).not.toHaveProperty("cashDrawerOperations");
@@ -191,11 +191,11 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.productDisplay).toEqual(state.productDisplay);
   });
 
-  it("round-trips local screen density and orientation preferences in v21 backup", () => {
+  it("round-trips local screen density and orientation preferences in v22 backup", () => {
     const state = structuredClone(seedState);
     state.screenDisplay = { density: "comfortable", orientation: "portrait" };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(21);
+    expect(parsed.version).toBe(22);
     expect(parsed.state.screenDisplay).toEqual(state.screenDisplay);
   });
 
@@ -207,15 +207,39 @@ describe("POS local JSON backup", () => {
     expect(normalizePosState(parsed.state as unknown as PosState).screenDisplay).toEqual({ density: "comfortable", orientation: "landscape" });
   });
 
-  it("round-trips local employee and attendance records in v21 backup", () => {
+  it("round-trips local employee and attendance records in v22 backup", () => {
     const state = structuredClone(seedState);
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(21);
+    expect(parsed.version).toBe(22);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);
+  });
+
+  it("round-trips printer profiles and defaults older backups to an empty local printer list", () => {
+    const state = structuredClone(seedState);
+    state.printerProfiles = [{
+      id: "printer-network",
+      name: "廚房網路機",
+      model: "Epson TM-m30",
+      purpose: "kitchen",
+      connection: "network",
+      host: "192.168.1.80",
+      port: 9100,
+      paperWidth: 80,
+      encoding: "Big5",
+    }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.printerProfiles).toEqual(state.printerProfiles);
+    expect(normalizePosState(parsed.state as PosState).printerProfiles).toEqual(state.printerProfiles);
+
+    const legacy = createBackup();
+    legacy.version = 21;
+    delete legacy.state.printerProfiles;
+    const restored = parsePosBackup(JSON.stringify(legacy));
+    expect(normalizePosState(restored.state as PosState).printerProfiles).toEqual([]);
   });
 
   it("continues to read v1-v8 backups without employee or attendance data", () => {
