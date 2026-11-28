@@ -3,6 +3,7 @@ import {
   Alert,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
@@ -44,12 +45,25 @@ const C = {
 };
 const MODEL_OPTIONS = [
   "Epson TM-m30",
+  "Epson TM-T20II",
+  "Epson TM-T88V",
+  "Star TSP654II Bluetooth",
+  "Star TSP143III LAN",
+  "Star mPOP",
+  "Star mC-Print3",
+  "Sunmi",
+  "PAX",
+  "Posiflex 6900",
+  "XPrinter XP-Q800",
+  "GP-58130IIC",
+  "GP-U80300I",
+  "GP-L80250I",
   "芯烨／Xprinter",
   "佳博 GP-2120TU",
   "芯烨 XP-200B",
   "Other/Host",
-  "其他型號",
 ];
+const CUSTOM_MODEL_OPTION = "其他型號（自行輸入）";
 const CONNECTIONS: { value: PrinterConnection; label: string }[] = [
   { value: "usb", label: "USB Host" },
   { value: "bluetooth-spp", label: "藍牙 Classic SPP" },
@@ -102,6 +116,7 @@ function summarizeEndpoint(profile: PrinterProfile): string {
 export function PrinterManagement({ profiles, onSave }: Props) {
   const [draft, setDraft] = useState<PrinterProfile | null>(null);
   const [busy, setBusy] = useState(false);
+  const [modelOptionsExpanded, setModelOptionsExpanded] = useState(false);
   const [usbDevices, setUsbDevices] = useState<UsbPrinterDevice[]>([]);
   const [bluetoothDevices, setBluetoothDevices] = useState<
     BluetoothPrinterDevice[]
@@ -117,6 +132,7 @@ export function PrinterManagement({ profiles, onSave }: Props) {
   };
   const beginAdd = () => {
     setNotice("");
+    setModelOptionsExpanded(false);
     setUsbDevices([]);
     setBluetoothDevices([]);
     setDraft({
@@ -134,6 +150,7 @@ export function PrinterManagement({ profiles, onSave }: Props) {
   };
   const beginEdit = (profile: PrinterProfile) => {
     setNotice("");
+    setModelOptionsExpanded(false);
     setUsbDevices([]);
     setBluetoothDevices([]);
     setDraft({
@@ -683,21 +700,112 @@ export function PrinterManagement({ profiles, onSave }: Props) {
               (name) => updateDraft({ name }),
               "例如：收據機 A",
             )}
-            {textField(
-              "型號／其他",
-              MODEL_OPTIONS.includes(draft.model) ? "" : draft.model,
-              (model) => updateDraft({ model }),
-              "輸入完整型號",
-            )}
           </View>
           <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-            常見型號
+            打印機型號
           </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {MODEL_OPTIONS.map((model) =>
-              chip(model, draft.model === model, () => updateDraft({ model })),
-            )}
-          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: modelOptionsExpanded }}
+            onPress={() => setModelOptionsExpanded((expanded) => !expanded)}
+            style={{
+              minHeight: 42,
+              borderWidth: 1,
+              borderColor: modelOptionsExpanded ? "#F4B297" : C.line,
+              backgroundColor: "white",
+              borderRadius: 9,
+              paddingHorizontal: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              style={{ color: C.ink, fontSize: 11, fontWeight: "800", flex: 1 }}
+            >
+              {MODEL_OPTIONS.includes(draft.model)
+                ? draft.model
+                : draft.model
+                  ? `自訂型號：${draft.model}`
+                  : "請選擇打印機型號"}
+            </Text>
+            <Text style={{ color: C.orangeDark, fontSize: 11, fontWeight: "900" }}>
+              {modelOptionsExpanded ? "收合 ▲" : "向下滑動選擇 ▼"}
+            </Text>
+          </Pressable>
+          {modelOptionsExpanded ? (
+            <ScrollView
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator
+              style={{
+                maxHeight: 220,
+                borderWidth: 1,
+                borderColor: C.line,
+                borderRadius: 9,
+                backgroundColor: "white",
+              }}
+              contentContainerStyle={{ padding: 5, gap: 4 }}
+            >
+              {[...MODEL_OPTIONS, CUSTOM_MODEL_OPTION].map((model) => {
+                const isCustomModel = !MODEL_OPTIONS.includes(draft.model);
+                const selected =
+                  model === CUSTOM_MODEL_OPTION
+                    ? isCustomModel
+                    : draft.model === model;
+                return (
+                  <Pressable
+                    key={model}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      updateDraft({
+                        model: model === CUSTOM_MODEL_OPTION ? "" : model,
+                      });
+                      setModelOptionsExpanded(false);
+                    }}
+                    style={{
+                      minHeight: 38,
+                      borderRadius: 7,
+                      paddingHorizontal: 10,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      backgroundColor: selected ? C.pale : "white",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: selected ? C.orangeDark : C.ink,
+                        fontSize: 10,
+                        fontWeight: selected ? "900" : "700",
+                      }}
+                    >
+                      {model}
+                    </Text>
+                    {selected ? (
+                      <Text style={{ color: C.orangeDark, fontSize: 10 }}>
+                        已選
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+          {!MODEL_OPTIONS.includes(draft.model) && draft.model !== "Other/Host"
+            ? textField(
+                "自訂型號名稱",
+                draft.model,
+                (model) => updateDraft({ model }),
+                "例如：品牌與完整型號",
+              )
+            : null}
+          <Text style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
+            型號只作為設定識別；下拉清單不代表該機型已驗證相容，請依設備手冊及實機測試確認。
+          </Text>
           <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
             設備用途
           </Text>
