@@ -55,6 +55,57 @@ describe("Android printer payload builders", () => {
     expect(text).toContain("PRINT 1,1");
   });
 
+  it("applies label template visibility, font size, and alignment to TSPL", async () => {
+    const result = await buildTsplLabels([{ name: "豆漿", price: 25, barcode: "12345" }], {
+      size: "40x30",
+      template: {
+        showProductName: true,
+        showPrice: false,
+        showBarcode: true,
+        fontSize: "medium",
+        alignment: "center",
+      },
+      encoder: testEncoder,
+    });
+    const text = new TextDecoder().decode(result);
+    expect(text).toContain('TEXT 112,16,"TSS24.BF2",0,2,2,"豆漿"');
+    expect(text).not.toContain('$25');
+    expect(text).toContain('BARCODE 112,74,"128"');
+  });
+
+  it("prints a right-aligned NT dollar price when the product name and barcode are hidden", async () => {
+    const result = await buildTsplLabels([{ name: "豆漿", price: 25, barcode: "12345" }], {
+      size: "40x30",
+      template: {
+        showProductName: false,
+        showPrice: true,
+        showBarcode: false,
+        fontSize: "small",
+        alignment: "right",
+      },
+      encoder: testEncoder,
+    });
+    const text = new TextDecoder().decode(result);
+    expect(text).toContain('TEXT 232,16,"TSS24.BF2",0,1,1,"NT$ 25"');
+    expect(text).not.toContain("豆漿");
+    expect(text).not.toContain("12345");
+  });
+
+  it("reports a label template that cannot fit the selected size", async () => {
+    const template = {
+      showProductName: true,
+      showPrice: true,
+      showBarcode: true,
+      fontSize: "large" as const,
+      alignment: "left" as const,
+    };
+    await expect(buildTsplLabels([{ name: "橘點 POS 測試商品", price: 100, barcode: "TEST-001" }], {
+      size: "35x25",
+      template,
+      encoder: testEncoder,
+    })).rejects.toThrow("超出標籤");
+  });
+
   it("rejects empty or oversized label batches", async () => {
     await expect(buildTsplLabels([], { size: "40x30", encoder: testEncoder })).rejects.toThrow("至少需要一項");
     await expect(buildTsplLabels(Array.from({ length: 501 }, () => ({ name: "商品" })), { size: "40x30", encoder: testEncoder })).rejects.toThrow("500 張");

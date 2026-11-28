@@ -1,5 +1,6 @@
 import { Buffer } from "buffer";
 import type { PrinterTextEncoding } from "./native-printer";
+import type { ProductLabelTemplate } from "./types";
 
 export type PrinterTextEncoder = (text: string, encoding: PrinterTextEncoding) => Promise<Uint8Array>;
 export type ReceiptLine = { name: string; quantity: number; amount: number };
@@ -120,9 +121,159 @@ function safeTsplText(value: string): string {
   return value.replace(/[\r\n\t]+/g, " ").replace(/"/g, "'").slice(0, 180);
 }
 
+const LABEL_FONT_SCALE: Record<ProductLabelTemplate["fontSize"], number> = {
+  small: 1,
+  medium: 2,
+  large: 3,
+};
+
+function tsplTextWidthDots(value: string, scale: number): number {
+  return Array.from(value).reduce((width, character) => {
+    const point = character.codePointAt(0) ?? 0;
+    return width + (point <= 0x00ff ? 12 : 24) * scale;
+  }, 0);
+}
+
+function truncateTsplText(value: string, maxDots: number, scale: number): string {
+  const characters = Array.from(value);
+  let result = "";
+  for (const character of characters) {
+    if (tsplTextWidthDots(result + character, scale) > maxDots) break;
+    result += character;
+  }
+  if (result.length < value.length) {
+    const ellipsis = "…";
+    while (result && tsplTextWidthDots(result + ellipsis, scale) > maxDots) {
+      result = Array.from(result).slice(0, -1).join("");
+    }
+    result += ellipsis;
+  }
+  return result;
+}
+
+function wrapTsplText(value: string, maxDots: number, scale: number): string[] {
+  const rows: string[] = [];
+  let row = "";
+  for (const character of Array.from(value)) {
+    if (row && tsplTextWidthDots(row + character, scale) > maxDots) {
+      rows.push(row);
+      row = "";
+    }
+    row += character;
+  }
+  if (row) rows.push(row);
+  return rows;
+}
+
+function alignedTsplX(
+  text: string,
+  labelWidthDots: number,
+  alignment: ProductLabelTemplate["alignment"],
+  scale: number,
+  marginDots: number,
+): number {
+  const maxTextWidth = labelWidthDots - marginDots * 2;
+  const usedWidth = Math.min(maxTextWidth, tsplTextWidthDots(text, scale));
+  if (alignment === "center") return marginDots + Math.floor((maxTextWidth - usedWidth) / 2);
+  if (alignment === "right") return marginDots + maxTextWidth - usedWidth;
+  return marginDots;
+}
+
+function buildTemplateTextCommands(
+  job: LabelJob,
+  size: LabelSize,
+  template: ProductLabelTemplate,
+): string[] {
+  const [widthMm, heightMm] = size.split("x").map(Number);
+  const widthDots = widthMm * 8;
+  const heightDots = heightMm * 8;
+  const marginDots = 16;
+  const lineGapDots = 4;
+  const fieldGapDots = 6;
+  const textScale = LABEL_FONT_SCALE[template.fontSize];
+  const lineHeightDots = 24 * textScale;
+  const maxTextWidth = widthDots - marginDots * 2;
+  const productName = template.showProductName ? safeTsplText(job.name).trim() : "";
+  const price = template.showPrice && job.price !== undefined
+    ? `NT$ ${Math.round(job.price)}`
+    : "";
+  const barcode = template.showBarcode ? safeTsplText(job.barcode ?? "").trim() : "";
+  let nameLines = productName ? wrapTsplText(productName, maxTextWidth, textScale) : [];
+  const priceHeight = price ? lineHeightDots : 0;
+  const barcodeHeight = barcode ? 38 : 0;
+  const itemCount = Number(Boolean(nameLines.length)) + Number(Boolean(price)) + Number(Boolean(barcode));
+  const fieldGaps = Math.max(0, itemCount - 1) * fieldGapDots;
+
+  if (price && tsplTextWidthDots(price, textScale) > maxTextWidth) {
+    throw new Error("價格文字超出標籤可用寬度，請縮小字級或更換標籤尺寸。");
+  }
+  const requiredHeight = (lines: string[]) =>
+    marginDots * 2 +
+    lines.length * lineHeightDots +
+    Math.max(0, lines.length - 1) * lineGapDots +
+    priceHeight +
+    barcodeHeight +
+    fieldGaps;
+  while (nameLines.length > 1 && requiredHeight(nameLines) > heightDots) {
+    nameLines = nameLines.slice(0, -1);
+    const last = nameLines.length - 1;
+    nameLines[last] = truncateTsplText(nameLines[last], maxTextWidth, textScale);
+  }
+  if (!nameLines.length && !price && !barcode) {
+    throw new Error("模板沒有可列印欄位或測試資料；請至少啟用並提供一個欄位。");
+  }
+  if (requiredHeight(nameLines) > heightDots) {
+    throw new Error("模板欄位超出標籤高度，請縮小字級、關閉欄位或改用較大尺寸。");
+  }
+
+  const commands: string[] = [];
+  let y = marginDots;
+  for (const line of nameLines) {
+    const x = alignedTsplX(line, widthDots, template.alignment, textScale, marginDots);
+    commands.push(`TEXT ${x},${y},"TSS24.BF2",0,${textScale},${textScale},"${line}"`);
+    y += lineHeightDots + lineGapDots;
+  }
+  if (price) {
+    if (nameLines.length) y += fieldGapDots - lineGapDots;
+    const x = alignedTsplX(price, widthDots, template.alignment, textScale, marginDots);
+    commands.push(`TEXT ${x},${y},"TSS24.BF2",0,${textScale},${textScale},"${price}"`);
+    y += lineHeightDots;
+  }
+  if (barcode) {
+    if (nameLines.length || price) y += fieldGapDots;
+    const barcodeWidth = barcode.length * 12 + 35;
+    if (barcodeWidth > maxTextWidth) {
+      throw new Error("條碼資料超出標籤可用寬度，請縮短條碼內容或更換標籤尺寸。");
+    }
+    const barcodeX = template.alignment === "center"
+      ? marginDots + Math.floor((maxTextWidth - barcodeWidth) / 2)
+      : template.alignment === "right"
+        ? marginDots + maxTextWidth - barcodeWidth
+        : marginDots;
+    if (y + barcodeHeight > heightDots - marginDots) {
+      throw new Error("條碼超出標籤可用高度，請縮小字級、關閉欄位或改用較大尺寸。");
+    }
+    commands.push(`BARCODE ${barcodeX},${y},"128",${barcodeHeight},1,0,1,2,"${barcode}"`);
+  }
+  return commands;
+}
+
+export function getProductLabelTemplateFitError(
+  size: LabelSize,
+  template: ProductLabelTemplate,
+  sample: LabelJob = { name: "橘點 POS 測試商品", price: 100, barcode: "TEST-001" },
+): string | null {
+  try {
+    buildTemplateTextCommands(sample, size, template);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : "模板版面檢查失敗。";
+  }
+}
+
 export async function buildTsplLabels(
   jobs: readonly LabelJob[],
-  options: { size: LabelSize; encoding?: PrinterTextEncoding; gapMm?: number; encoder?: PrinterTextEncoder },
+  options: { size: LabelSize; encoding?: PrinterTextEncoding; gapMm?: number; template?: ProductLabelTemplate; encoder?: PrinterTextEncoder },
 ): Promise<Uint8Array> {
   if (!jobs.length) throw new Error("至少需要一項商品才能建立標籤列印資料。");
   if (jobs.length > 500) throw new Error("單次標籤列印最多 500 張，請分批列印。");
@@ -132,6 +283,10 @@ export async function buildTsplLabels(
   const gap = Math.max(0, Math.min(10, Math.round(options.gapMm ?? 2)));
   const codePage = encoding === "Big5" ? "950" : encoding === "GB18030" ? "936" : "UTF-8";
   const text = jobs.map((job) => {
+    if (options.template) {
+      const content = buildTemplateTextCommands(job, options.size, options.template).join("\n");
+      return `SIZE ${width} mm,${height} mm\nGAP ${gap} mm,0 mm\nDIRECTION 1\nREFERENCE 0,0\nCODEPAGE ${codePage}\nCLS\n${content}\nPRINT 1,1\n`;
+    }
     const itemName = safeTsplText(job.name);
     const price = job.price === undefined ? "" : `\nTEXT 16,112,"TSS24.BF2",0,1,1,"$${Math.round(job.price)}"`;
     const barcode = job.barcode ? `\nBARCODE 16,154,"128",38,1,0,2,2,"${safeTsplText(job.barcode)}"` : "";

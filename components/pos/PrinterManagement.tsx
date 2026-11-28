@@ -11,6 +11,7 @@ import {
   buildEscPosReceipt,
   buildTsplLabels,
 } from "@/lib/pos/printer-commands";
+import { ProductLabelTemplateEditor } from "@/components/pos/ProductLabelTemplateEditor";
 import {
   nativePrinter,
   type BluetoothPrinterDevice,
@@ -23,6 +24,7 @@ import type {
   PrinterPurpose,
   PrinterTextEncoding,
 } from "@/lib/pos/types";
+import { createDefaultProductLabelTemplate } from "@/lib/pos/types";
 
 type Props = {
   profiles: PrinterProfile[];
@@ -127,6 +129,7 @@ export function PrinterManagement({ profiles, onSave }: Props) {
       paperWidth: 80,
       encoding: "Big5",
       labelSize: "35x25",
+      labelTemplate: createDefaultProductLabelTemplate(),
     });
   };
   const beginEdit = (profile: PrinterProfile) => {
@@ -138,6 +141,8 @@ export function PrinterManagement({ profiles, onSave }: Props) {
       port: profile.port ?? 9100,
       paperWidth: profile.paperWidth ?? 80,
       labelSize: profile.labelSize ?? "35x25",
+      labelTemplate:
+        profile.labelTemplate ?? createDefaultProductLabelTemplate(),
     });
   };
 
@@ -169,18 +174,30 @@ export function PrinterManagement({ profiles, onSave }: Props) {
         draft.codePage > 255)
     )
       return showNotice("ESC/POS code page 必須為 0–255 的整數。", true);
+    const labelTemplate =
+      draft.labelTemplate ?? createDefaultProductLabelTemplate();
+    if (
+      draft.purpose === "label" &&
+      !labelTemplate.showProductName &&
+      !labelTemplate.showPrice &&
+      !labelTemplate.showBarcode
+    )
+      return showNotice("商品標籤模板至少要顯示一個欄位。", true);
     setBusy(true);
     try {
+      const draftWithoutTemplate = { ...draft };
+      delete draftWithoutTemplate.labelTemplate;
+      const profileToSave: PrinterProfile = {
+        ...draftWithoutTemplate,
+        name: draft.name.trim(),
+        model: draft.model.trim(),
+        ...(draft.purpose === "label" ? { labelTemplate } : {}),
+      };
       const next = profiles.some((profile) => profile.id === draft.id)
         ? profiles.map((profile) =>
-            profile.id === draft.id
-              ? { ...draft, name: draft.name.trim(), model: draft.model.trim() }
-              : profile,
+            profile.id === draft.id ? profileToSave : profile,
           )
-        : [
-            ...profiles,
-            { ...draft, name: draft.name.trim(), model: draft.model.trim() },
-          ];
+        : [...profiles, profileToSave];
       await onSave(next);
       setDraft(null);
       showNotice(
@@ -352,6 +369,8 @@ export function PrinterManagement({ profiles, onSave }: Props) {
               {
                 size: profile.labelSize ?? "35x25",
                 encoding: profile.encoding,
+                template:
+                  profile.labelTemplate ?? createDefaultProductLabelTemplate(),
               },
             )
           : await buildEscPosReceipt(
@@ -935,6 +954,28 @@ export function PrinterManagement({ profiles, onSave }: Props) {
                 TSPL
                 字型、CODEPAGE、間隙及定位需依機型手冊調整；本頁提供測試資料，不代表所有標籤機均相容。
               </Text>
+              <View
+                style={{
+                  borderWidth: 1,
+                  borderColor: C.line,
+                  backgroundColor: "#FCFAF6",
+                  borderRadius: 11,
+                  padding: 10,
+                  gap: 9,
+                }}
+              >
+                <SectionTitle
+                  title="商品標籤模板編輯"
+                  caption="切換欄位、字級與對齊時會立即更新比例預覽；模板隨此標籤機設定保存在本機。"
+                />
+                <ProductLabelTemplateEditor
+                  size={draft.labelSize ?? "35x25"}
+                  value={
+                    draft.labelTemplate ?? createDefaultProductLabelTemplate()
+                  }
+                  onChange={(labelTemplate) => updateDraft({ labelTemplate })}
+                />
+              </View>
             </>
           )}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

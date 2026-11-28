@@ -184,7 +184,7 @@ describe("QR orders in local JSON backups", () => {
     const { state, order } = createPendingOrder();
     const accepted = acceptQrOrderInState(state, order.id, [], null, changed);
     const parsed = parsePosBackup(serializePosBackup(accepted.state, {}));
-    expect(parsed.version).toBe(22);
+    expect(parsed.version).toBe(23);
     expect(parsed.state.orders[0].source).toBe("qr");
     expect(parsed.state.orders[0].clientRequestId).toBe("qr-request-0001");
     expect(parsed.state.activeQrOrderId).toBe(order.id);

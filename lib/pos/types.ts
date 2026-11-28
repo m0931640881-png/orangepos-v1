@@ -56,6 +56,13 @@ export type ScreenDisplayPreferences = { density: ScreenDensity; orientation: Sc
 export type PrinterPurpose = "receipt" | "kitchen" | "label";
 export type PrinterConnection = "usb" | "bluetooth-spp" | "network";
 export type PrinterTextEncoding = "UTF-8" | "Big5" | "GB18030";
+export type ProductLabelTemplate = {
+  showProductName: boolean;
+  showPrice: boolean;
+  showBarcode: boolean;
+  fontSize: ProductDisplayFontSize;
+  alignment: "left" | "center" | "right";
+};
 export type PrinterProfile = {
   id: string;
   name: string;
@@ -71,6 +78,7 @@ export type PrinterProfile = {
   encoding: PrinterTextEncoding;
   codePage?: number;
   labelSize?: "35x25" | "40x30";
+  labelTemplate?: ProductLabelTemplate;
 };
 
 export type ElectronicInvoiceSettings = {
@@ -114,6 +122,13 @@ export const normalizeScreenDensity = (value: unknown): ScreenDensity =>
   value === "compact" || value === "comfortable" ? value : "standard";
 export const normalizeScreenOrientation = (value: unknown): ScreenOrientationPreference =>
   value === "portrait" ? "portrait" : "landscape";
+export const createDefaultProductLabelTemplate = (): ProductLabelTemplate => ({
+  showProductName: true,
+  showPrice: true,
+  showBarcode: true,
+  fontSize: "small",
+  alignment: "left",
+});
 export const createDefaultElectronicInvoiceSettings = (): ElectronicInvoiceSettings => ({
   integrationMode: "none",
   providerName: "",
@@ -131,6 +146,18 @@ function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSe
     integrationMode: source.integrationMode === "turnkey" || source.integrationMode === "service-center" ? source.integrationMode : "none",
     providerName: safeText(source.providerName),
     environment: source.environment === "production" ? "production" : "test",
+  };
+}
+
+function normalizeProductLabelTemplate(value: unknown): ProductLabelTemplate {
+  const source = asRecord(value);
+  const defaults = createDefaultProductLabelTemplate();
+  return {
+    showProductName: typeof source.showProductName === "boolean" ? source.showProductName : defaults.showProductName,
+    showPrice: typeof source.showPrice === "boolean" ? source.showPrice : defaults.showPrice,
+    showBarcode: typeof source.showBarcode === "boolean" ? source.showBarcode : defaults.showBarcode,
+    fontSize: source.fontSize === "medium" || source.fontSize === "large" ? source.fontSize : "small",
+    alignment: source.alignment === "center" || source.alignment === "right" ? source.alignment : "left",
   };
 }
 
@@ -159,6 +186,7 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       encoding,
       ...(codePage === undefined ? {} : { codePage }),
       ...(source.labelSize === "35x25" || source.labelSize === "40x30" ? { labelSize: source.labelSize } : {}),
+      ...(purpose === "label" ? { labelTemplate: normalizeProductLabelTemplate(source.labelTemplate) } : {}),
     }];
   }).slice(0, 100);
 }
