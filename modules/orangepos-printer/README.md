@@ -8,7 +8,7 @@
 
 - `listUsbDevices()` 列出 Android USB Host 裝置；選定裝置後第一次傳送會請求 Android USB 權限。
 - `listBluetoothPairedDevices()` 列出已配對的傳統藍牙裝置。
-- `scanBluetooth()` 以 Android Bluetooth Classic discovery 搜尋裝置；呼叫前會申請依 Android 版本所需的權限。
+- `scanBluetooth()` 以 Android Bluetooth Classic discovery 搜尋裝置；呼叫前會申請依 Android 版本所需的權限。Android 12 以下還需開啟系統位置／定位服務（App 不讀取或保存位置）；結果會合併已配對裝置與附近發現的裝置。尚未配對的印表機需進入配對／可被發現狀態。
 - `testNetwork(host, port = 9100)` 測試 RFC1918 私有 IPv4 的 TCP 端口是否能連線；這不會識別印表機。
 - `printUsb(deviceName, bytes)`、`printBluetooth(address, bytes)`、`printNetwork(host, port, bytes)` 傳送呼叫端產生的原始 bytes。
 - `encodeText(text, encoding)` 在 Android 使用 `UTF-8`、`Big5` 或 `GB18030` 字集轉碼，結果為 Base64。

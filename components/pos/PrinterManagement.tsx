@@ -953,8 +953,7 @@ export function PrinterManagement({ profiles, onSave }: Props) {
                 )}
               </View>
               <Text style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
-                只支援傳統藍牙 SPP，不支援 BLE GATT。若需配對，請先在 Android
-                系統藍牙設定完成。
+                只支援傳統藍牙 SPP，不支援 BLE GATT。已配對設備可用「查看已配對裝置」；搜尋新設備時請讓印表機進入配對／可被發現狀態。Android 12 以下還需授予位置權限並開啟系統定位；橘點 POS 不會讀取或保存位置。
               </Text>
               {bluetoothDevices.map((device) => (
                 <Pressable

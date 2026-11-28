@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.location.LocationManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -201,8 +202,13 @@ class OrangePosPrinterModule : Module() {
     requireBluetoothPermission(connect = true, scan = true)
     val adapter = BluetoothAdapter.getDefaultAdapter() ?: throw IOException("此 Android 裝置沒有藍牙功能。")
     if (!adapter.isEnabled) throw IOException("請先開啟 Android 藍牙，再搜尋印表機。")
+    requireLocationServicesForBluetoothDiscovery()
     stopBluetoothScan()
     val found = linkedMapOf<String, Map<String, Any>>()
+    val bondedAddresses = adapter.bondedDevices.orEmpty().map { it.address }.toSet()
+    adapter.bondedDevices.orEmpty().forEach { device ->
+      found[device.address] = bluetoothDeviceMap(device, true)
+    }
     val settled = AtomicBoolean(false)
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context?, intent: Intent?) {
@@ -214,7 +220,9 @@ class OrangePosPrinterModule : Module() {
               @Suppress("DEPRECATION")
               intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
             }
-            if (device != null) found[device.address] = bluetoothDeviceMap(device, false)
+            if (device != null) {
+              found[device.address] = bluetoothDeviceMap(device, bondedAddresses.contains(device.address))
+            }
           }
           BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> finishScan(receiver = this, adapter = adapter, settled = settled, promise = promise, found = found)
         }
@@ -356,6 +364,31 @@ class OrangePosPrinterModule : Module() {
       }
     } else if (scan && !hasBluetoothPermission("android.permission.ACCESS_FINE_LOCATION")) {
       throw SecurityException("Android 12 以下搜尋藍牙需要位置權限。")
+    }
+  }
+
+  private fun requireLocationServicesForBluetoothDiscovery() {
+    if (Build.VERSION.SDK_INT >= 31) return
+    val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+      ?: throw IOException("無法讀取 Android 定位服務狀態；請確認系統定位已開啟後重試。")
+    val enabled = try {
+      if (Build.VERSION.SDK_INT >= 28) {
+        locationManager.isLocationEnabled
+      } else {
+        @Suppress("DEPRECATION")
+        val gpsEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+        @Suppress("DEPRECATION")
+        val networkEnabled = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        gpsEnabled || networkEnabled
+      }
+    } catch (_: IllegalArgumentException) {
+      false
+    }
+    if (!enabled) {
+      throw IOException(
+        "Android 12 以下搜尋傳統藍牙需開啟系統「位置／定位服務」及位置權限。" +
+          "請在快速設定開啟定位後再搜尋；橘點 POS 不會讀取或保存位置。"
+      )
     }
   }
 
