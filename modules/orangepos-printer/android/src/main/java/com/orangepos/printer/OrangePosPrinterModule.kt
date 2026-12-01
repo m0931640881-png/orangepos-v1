@@ -317,8 +317,7 @@ class OrangePosPrinterModule : Module() {
     else -> throw IllegalArgumentException("不支援的傳輸方式：${target["connection"]}")
   }
 
-  @Suppress("DEPRECATION")
-  @Suppress("MissingPermission")
+  @Suppress("DEPRECATION", "MissingPermission")
   private fun resolvePairedBluetooth(promise: Promise) {
     ioScope.launch {
       try {
