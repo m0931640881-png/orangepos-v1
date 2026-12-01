@@ -41,6 +41,13 @@ describe("POS 點餐顯示偏好", () => {
     expect(normalizePosState(state).productDisplay).toEqual({ showImages: false, fontSize: "large" });
   });
 
+  it("保留新增的特大與超大商品卡字級", () => {
+    for (const fontSize of ["extraLarge", "xxLarge"] as const) {
+      const state = { ...structuredClone(seedState), productDisplay: { showImages: true, fontSize } };
+      expect(normalizePosState(state).productDisplay).toEqual({ showImages: true, fontSize });
+    }
+  });
+
   it("無效字級會回復中字級預設", () => {
     const state = { ...structuredClone(seedState), productDisplay: { showImages: false, fontSize: "huge" as "medium" } };
     expect(normalizePosState(state).productDisplay).toEqual({ showImages: false, fontSize: "medium" });
@@ -51,26 +58,58 @@ describe("POS 全畫面密度偏好", () => {
   it("舊本機資料缺少密度時使用標準設定", () => {
     const legacyState = structuredClone(seedState);
     delete legacyState.screenDisplay;
-    expect(normalizePosState(legacyState).screenDisplay).toEqual({ density: "standard", orientation: "landscape" });
+    expect(normalizePosState(legacyState).screenDisplay).toEqual({ density: "standard", orientation: "landscape", cashierFontSize: "medium" });
   });
 
   it("保存較精簡與較寬鬆設定", () => {
     for (const density of ["compact", "comfortable"] as const) {
-      const state = { ...structuredClone(seedState), screenDisplay: { density, orientation: "landscape" as const } };
-      expect(normalizePosState(state).screenDisplay).toEqual({ density, orientation: "landscape" });
+      const state = { ...structuredClone(seedState), screenDisplay: { density, orientation: "landscape" as const, cashierFontSize: "medium" as const } };
+      expect(normalizePosState(state).screenDisplay).toEqual({ density, orientation: "landscape", cashierFontSize: "medium" });
     }
   });
 
+  it("保留五級收銀字級並將無效值預設為中字級", () => {
+    const state = { ...structuredClone(seedState), screenDisplay: { density: "standard" as const, orientation: "portrait" as const, cashierFontSize: "xxLarge" as const } };
+    expect(normalizePosState(state).screenDisplay?.cashierFontSize).toBe("xxLarge");
+    const invalid = { ...state, screenDisplay: { ...state.screenDisplay, cashierFontSize: "huge" as "medium" } };
+    expect(normalizePosState(invalid).screenDisplay?.cashierFontSize).toBe("medium");
+  });
+
   it("無效密度回復標準設定", () => {
-    const state = { ...structuredClone(seedState), screenDisplay: { density: "huge" as "standard", orientation: "landscape" as const } };
-    expect(normalizePosState(state).screenDisplay).toEqual({ density: "standard", orientation: "landscape" });
+    const state = { ...structuredClone(seedState), screenDisplay: { density: "huge" as "standard", orientation: "landscape" as const, cashierFontSize: "medium" as const } };
+    expect(normalizePosState(state).screenDisplay).toEqual({ density: "standard", orientation: "landscape", cashierFontSize: "medium" });
   });
 
   it("保存選擇的直向並將未知方向正規化為橫向", () => {
-    const portraitState = { ...structuredClone(seedState), screenDisplay: { density: "standard" as const, orientation: "portrait" as const } };
-    expect(normalizePosState(portraitState).screenDisplay).toEqual({ density: "standard", orientation: "portrait" });
-    const invalidState = { ...structuredClone(seedState), screenDisplay: { density: "standard" as const, orientation: "diagonal" as "landscape" } };
+    const portraitState = { ...structuredClone(seedState), screenDisplay: { density: "standard" as const, orientation: "portrait" as const, cashierFontSize: "xxLarge" as const } };
+    expect(normalizePosState(portraitState).screenDisplay).toEqual({ density: "standard", orientation: "portrait", cashierFontSize: "xxLarge" });
+    const invalidState = { ...structuredClone(seedState), screenDisplay: { density: "standard" as const, orientation: "diagonal" as "landscape", cashierFontSize: "medium" as const } };
     expect(normalizePosState(invalidState).screenDisplay?.orientation).toBe("landscape");
+  });
+});
+
+describe("POS 牌號起始號設定", () => {
+  it("舊資料預設從 001 開始，並以各模式既有訂單數推算下一號", () => {
+    const legacy = structuredClone(seedState);
+    delete legacy.pickupNumberStart;
+    delete legacy.pickupNumberNext;
+    legacy.orders.push(
+      { id: "t1", number: "T001", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" },
+      { id: "t2", number: "T002", createdAt: new Date().toISOString(), mode: "外帶", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" },
+      { id: "d1", number: "D001", createdAt: new Date().toISOString(), mode: "內用", lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "" },
+    );
+    const normalized = normalizePosState(legacy);
+    expect(normalized.pickupNumberStart).toBe(1);
+    expect(normalized.pickupNumberNext).toEqual({ "內用": 2, "外帶": 3, "電話": 1 });
+  });
+
+  it("保留設定值，並將無效設定正規化為預設值", () => {
+    const configured = { ...structuredClone(seedState), pickupNumberStart: 88, pickupNumberNext: { "內用": 88, "外帶": 91, "電話": 88 } };
+    expect(normalizePosState(configured).pickupNumberStart).toBe(88);
+    expect(normalizePosState(configured).pickupNumberNext).toEqual({ "內用": 88, "外帶": 91, "電話": 88 });
+    const invalid = { ...configured, pickupNumberStart: 0, pickupNumberNext: { "內用": -1, "外帶": 2.5, "電話": 0 } };
+    expect(normalizePosState(invalid).pickupNumberStart).toBe(1);
+    expect(normalizePosState(invalid).pickupNumberNext).toEqual({ "內用": 1, "外帶": 1, "電話": 1 });
   });
 });
 

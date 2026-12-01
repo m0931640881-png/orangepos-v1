@@ -21,7 +21,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(23);
+    expect(parsed.version).toBe(27);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -33,7 +33,7 @@ describe("POS local JSON backup", () => {
     const jsonBackup = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
     const parsed = parsePosBackupWorkbook(buildPosBackupWorkbook(jsonBackup));
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(23);
+    expect(parsed.version).toBe(27);
     expect(parsed.state).toEqual(jsonBackup.state);
     expect(parsed.images).toEqual(jsonBackup.images);
   });
@@ -62,7 +62,7 @@ describe("POS local JSON backup", () => {
     expect(restored.state.products[0]).not.toHaveProperty("printLabel");
 
     const exported = JSON.parse(serializePosBackup(restored.state as unknown as PosState, {}));
-    expect(exported.version).toBe(23);
+    expect(exported.version).toBe(27);
     expect(exported.state).not.toHaveProperty("printerSettings");
     expect(exported.state).not.toHaveProperty("cashDrawerCommandCount");
     expect(exported.state).not.toHaveProperty("cashDrawerOperations");
@@ -191,11 +191,35 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.productDisplay).toEqual(state.productDisplay);
   });
 
+  it("round-trips the two new product-card font sizes in backups", () => {
+    for (const fontSize of ["extraLarge", "xxLarge"] as const) {
+      const state = structuredClone(seedState);
+      state.productDisplay = { showImages: true, fontSize };
+      expect(parsePosBackup(serializePosBackup(state, {})).state.productDisplay).toEqual(state.productDisplay);
+    }
+  });
+
+  it("round-trips pickup-number start and each mode's next number", () => {
+    const state = structuredClone(seedState);
+    state.pickupNumberStart = 120;
+    state.pickupNumberNext = { "內用": 120, "外帶": 124, "電話": 121 };
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.version).toBe(27);
+    expect(parsed.state.pickupNumberStart).toBe(120);
+    expect(parsed.state.pickupNumberNext).toEqual({ "內用": 120, "外帶": 124, "電話": 121 });
+  });
+
+  it("round-trips the cashier font-size preference", () => {
+    const state = structuredClone(seedState);
+    state.screenDisplay = { density: "standard", orientation: "portrait", cashierFontSize: "xxLarge" };
+    expect(parsePosBackup(serializePosBackup(state, {})).state.screenDisplay).toEqual(state.screenDisplay);
+  });
+
   it("round-trips local screen density and orientation preferences in v23 backup", () => {
     const state = structuredClone(seedState);
-    state.screenDisplay = { density: "comfortable", orientation: "portrait" };
+    state.screenDisplay = { density: "comfortable", orientation: "portrait", cashierFontSize: "medium" };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(23);
+    expect(parsed.version).toBe(27);
     expect(parsed.state.screenDisplay).toEqual(state.screenDisplay);
   });
 
@@ -204,7 +228,7 @@ describe("POS local JSON backup", () => {
     backup.version = 19;
     backup.state.screenDisplay = { density: "comfortable" };
     const parsed = parsePosBackup(JSON.stringify(backup));
-    expect(normalizePosState(parsed.state as unknown as PosState).screenDisplay).toEqual({ density: "comfortable", orientation: "landscape" });
+    expect(normalizePosState(parsed.state as unknown as PosState).screenDisplay).toEqual({ density: "comfortable", orientation: "landscape", cashierFontSize: "medium" });
   });
 
   it("round-trips local employee and attendance records in v23 backup", () => {
@@ -212,39 +236,20 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(23);
+    expect(parsed.version).toBe(27);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);
   });
 
-  it("round-trips printer profiles and defaults older backups to an empty local printer list", () => {
+  it("round-trips native printer profiles and defaults older backups to an empty local printer list", () => {
     const state = structuredClone(seedState);
     state.printerProfiles = [{
-      id: "printer-network",
-      name: "廚房網路機",
-      model: "Epson TM-m30",
-      purpose: "kitchen",
-      connection: "network",
-      host: "192.168.1.80",
-      port: 9100,
-      paperWidth: 80,
-      encoding: "Big5",
+      id: "printer-network", name: "廚房網路機", enabled: true, printFullOrder: false,
+      categoryIds: ["hot"], mode: "escpos", connection: "network", host: "192.168.1.80", port: 9100, paperWidth: 80,
     }, {
-      id: "printer-label",
-      name: "標籤機",
-      model: "Xprinter",
-      purpose: "label",
-      connection: "usb",
-      encoding: "Big5",
-      labelSize: "40x30",
-      labelTemplate: {
-        showProductName: true,
-        showPrice: false,
-        showBarcode: true,
-        fontSize: "medium",
-        alignment: "center",
-      },
+      id: "printer-label", name: "標籤機", enabled: true, printFullOrder: false,
+      categoryIds: ["drink"], mode: "tspl", connection: "usb", labelWidthMm: 40, labelHeightMm: 30, labelGapMm: 2,
     }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state.printerProfiles).toEqual(state.printerProfiles);
@@ -254,23 +259,15 @@ describe("POS local JSON backup", () => {
 
     const legacy = createBackup();
     legacy.version = 22;
-    legacy.state.printerProfiles = [{
-      id: "legacy-label",
-      name: "舊標籤機",
-      model: "Other/Host",
-      purpose: "label",
-      connection: "usb",
-      encoding: "Big5",
-      labelSize: "35x25",
-    }];
+    legacy.state.printerProfiles = [];
     const restored = parsePosBackup(JSON.stringify(legacy));
-    expect(normalizePosState(restored.state as PosState).printerProfiles?.[0].labelTemplate).toEqual({
-      showProductName: true,
-      showPrice: true,
-      showBarcode: true,
-      fontSize: "small",
-      alignment: "left",
-    });
+    expect(normalizePosState(restored.state as PosState).printerProfiles).toEqual([]);
+  });
+
+  it("keeps label-template font sizes limited to the original three values", () => {
+    const backup = JSON.parse(serializePosBackup(structuredClone(seedState), {}));
+    backup.state.printerProfiles = [{ id: "printer-label", name: "標籤機", model: "Xprinter", purpose: "label", connection: "usb", encoding: "Big5", labelSize: "40x30", labelTemplate: { showProductName: true, showPrice: true, showBarcode: true, fontSize: "extraLarge", alignment: "left" } }];
+    expect(() => parsePosBackup(JSON.stringify(backup))).toThrow("備份欄位或圖片資料不完整");
   });
 
   it("continues to read v1-v8 backups without employee or attendance data", () => {
@@ -296,7 +293,7 @@ describe("POS local JSON backup", () => {
       expect(normalized.handoverRecords).toEqual([]);
       expect(normalized.merchantProfile?.businessName).toBe("");
       expect(normalized.productDisplay).toEqual({ showImages: true, fontSize: "medium" });
-      expect(normalized.screenDisplay).toEqual({ density: "standard", orientation: "landscape" });
+      expect(normalized.screenDisplay).toEqual({ density: "standard", orientation: "landscape", cashierFontSize: "medium" });
       expect(normalized.employees).toEqual([]);
       expect(normalized.attendanceRecords).toEqual([]);
     }

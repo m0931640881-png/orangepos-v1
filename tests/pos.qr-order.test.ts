@@ -88,6 +88,24 @@ describe("Wi-Fi QR customer order validation", () => {
     expect(() => prepareQrOrder(state, payload(), () => "line-stop", now)).toThrow("已停售");
   });
 
+  it("builds one generic QR landing page with a required dine-in table selector", () => {
+    const state = stateFixture();
+    state.tables = ["A 桌", "B 桌"];
+    const page = buildCustomerOrderPage(state, {});
+    expect(page).toContain("請選擇用餐方式");
+    expect(page).toContain("內用請先選擇桌號");
+    expect(page).toContain("內用請先選擇桌號，才能開始點餐。");
+    expect(page).toContain("if(selectedMode==='內用'&&!tableName)");
+    const inlineScript = page.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
+    expect(inlineScript).toBeTruthy();
+    expect(() => new Function(inlineScript!)).not.toThrow();
+    const menuJson = page.match(/<script id="menu-data" type="application\/json">([^<]*)<\/script>/)?.[1];
+    expect(JSON.parse(menuJson!).tables).toEqual(["A 桌", "B 桌"]);
+    const legacyPage = buildCustomerOrderPage(state, { mode: "內用", tableName: "A 桌" });
+    const legacyContext = legacyPage.match(/<script id="context-data" type="application\/json">([^<]*)<\/script>/)?.[1];
+    expect(JSON.parse(legacyContext!)).toEqual({ mode: "內用", tableName: "A 桌" });
+  });
+
   it("omits sold-out products from the customer QR menu while keeping active products", () => {
     const state = stateFixture();
     const activeProduct = state.products.find((product) => product.active && product.id !== "p1");
@@ -99,6 +117,7 @@ describe("Wi-Fi QR customer order validation", () => {
     const menu = JSON.parse(menuJson!);
     expect(menu.products.map((product: { id: string }) => product.id)).not.toContain("p1");
     expect(menu.products.map((product: { id: string }) => product.id)).toContain(activeProduct!.id);
+    expect(menu.tables).toEqual(state.tables);
   });
 
   it("rejects an order whose duplicate merged item quantity exceeds 99", () => {
@@ -184,7 +203,7 @@ describe("QR orders in local JSON backups", () => {
     const { state, order } = createPendingOrder();
     const accepted = acceptQrOrderInState(state, order.id, [], null, changed);
     const parsed = parsePosBackup(serializePosBackup(accepted.state, {}));
-    expect(parsed.version).toBe(23);
+    expect(parsed.version).toBe(27);
     expect(parsed.state.orders[0].source).toBe("qr");
     expect(parsed.state.orders[0].clientRequestId).toBe("qr-request-0001");
     expect(parsed.state.activeQrOrderId).toBe(order.id);

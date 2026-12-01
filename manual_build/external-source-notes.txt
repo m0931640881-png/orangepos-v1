@@ -1,0 +1,12 @@
+外部來源紀錄（2026-11-27）
+
+1. Typst Universe「glossarium」套件頁：
+URL: https://typst.app/universe/package/glossarium/
+查核內容：路由計畫選定 @preview/glossarium:0.5.10。公開 API 範例匯入 make-glossary、register-glossary、print-glossary、gls、glspl；呼叫前使用 #show: make-glossary，先註冊詞條，再以 #print-glossary(entries, show-all: true) 輸出詞彙表。本手冊使用該 API 製作操作詞彙表。
+
+2. 圖片搜尋（僅評估，未把搜尋圖片放入交付 PDF）：
+Query: restaurant POS cashier counter flat illustration
+候選 3：Cash Register Icon in Line Design，https://files.manuscdn.com/search-media/310519664088632352/WRAzNttQj3EpyWgYyr6peN/rqEcomTaBPsYYGcTMQmkrT.jpg；搜尋結果標題指向商用素材站，未確認使用授權，因此不採用。
+候選 1：Supermarket checkout counter black and white 2D line cartoon object，https://files.manuscdn.com/search-media/310519664088632352/WRAzNttQj3EpyWgYyr6peN/YSWawyo6bMU62xM4RfZ42D.jpg；搜尋結果標題指向 Vecteezy，未確認使用授權，因此不採用。
+
+3. 最終手冊視覺改採使用者提供的 POS 實際畫面與 Mermaid 確定性流程圖；不使用未授權圖片搜尋結果。

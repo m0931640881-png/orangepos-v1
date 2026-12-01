@@ -103,6 +103,7 @@ export function ProductLabelTemplateEditor({ value, size, onChange }: Props) {
   const aspectRatio = size === "35x25" ? 35 / 25 : 40 / 30;
   const fitError = getProductLabelTemplateFitError(size, value, {
     name: "橘點 POS 測試商品",
+    choices: ["少糖", "加珍珠 × 2"],
     price: 100,
     barcode: "TEST-001",
   });
@@ -149,6 +150,12 @@ export function ProductLabelTemplateEditor({ value, size, onChange }: Props) {
               橘點 POS 測試商品
             </Text>
           ) : null}
+          <Text
+            numberOfLines={1}
+            style={{ color: C.muted, fontSize: Math.max(7, fontSize - 4), textAlign: alignment }}
+          >
+            客製：少糖、加珍珠 × 2
+          </Text>
           {value.showPrice ? (
             <Text
               numberOfLines={1}

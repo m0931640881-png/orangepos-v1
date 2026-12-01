@@ -140,6 +140,12 @@ Bluetooth Classic discovery 保留既有搜尋，新增 SPP 連線及 raw bytes 
 資料型別與相容性由 `lib/pos/types.ts` 正規化，`lib/pos/backup.ts` 驗證備份。藍牙及網路搜尋依平台分離，Android USB 實作由本地 Expo Module 提供；Web 端保持明確的 unsupported stub。單元測試覆蓋模型能力、標籤尺寸命令、網路私有 IP 範圍、候選端點及舊備份預設值；實際驅動、字元編碼、USB 端點與紙張校正仍須以實機驗證。
 
 
+## Android RawBT 收據橋接（2026-11-30）
+
+收銀流程先將訂單寫入本機 SQLite；只有保存成功後才顯示「列印收據」動作。按下後組裝純文字收據，包含店名、訂單編號、時間、用餐方式／桌號或取餐號、商品／客製明細、應收、實收、找零與備註，再以 React Native `Linking.canOpenURL("rawbt:")` 預檢並透過 `Linking.openURL` 使用 RawBT 官方 `rawbt:` URI Scheme 交給 Android RawBT App。預檢或啟動失敗只顯示檢查 RawBT 安裝與印表機設定的提示，不撤銷已保存訂單，也不建立重複訂單；呼叫成功只代表 Android 已交付 Intent，不代表印表機實際出紙。
+
+此 Android 收據路徑不呼叫舊 OrangePosPrinter 原生傳輸模組。列印裝置的配對／選擇由 RawBT App 管理。`ws://localhost:40213` 只在作者的獨立 WebSocket Server 範例中出現，未視為 RawBT Android App 的直連端點。列印前先透過 `Linking.canOpenURL("rawbt:")` 檢查 scheme，再以 `Linking.openURL` 傳送。收據先以訂單 ID 去重後寫入 AsyncStorage 待列印佇列，當次最多重試 3 次；仍失敗就保留錯誤與次數，允許收銀畫面手動重試，App 重啟後仍可讀取。成功呼叫 Linking 只代表交付 Intent，不代表實際出紙。純文字傳輸由 RawBT 負責字元轉換；字型、紙寬、切紙及各機型實際相容性仍需用目標裝置驗收。TSPL 標籤、廚房分流與電子發票不因本收據橋接而視為已驗證。
+
 ## 安裝授權碼與首次啟用（2026-11-26）
 - 未啟用裝置須輸入當日授權碼才可進入 POS；成功後原生以 SecureStore、Web 以 localStorage 在本機記錄一次啟用，不放進 POS 備份。
 - 授權碼使用裝置當地日期 `MMDD × 星期數字`；星期一為 1，依序至星期日 7。範例 2026-11-26 星期四：1126 × 4 = 4504。演算法有自動化測試。
@@ -202,3 +208,27 @@ Android 本機一鍵備份只接受 `content://com.android.externalstorage.docum
 ## 收據版型（依使用者參考照片）
 
 Epson ePOS 收據採用照片中的直式熱感紙排版：頂端置中顯示店名與用餐方式，下一行以較大字級顯示取餐號碼；內用若有桌號則顯示桌號。其下為本地時間 `YYYY-MM-DD HH:mm:ss`。商品表頭與每筆商品分別使用商品名稱、數量、小計欄；客製內容緊接商品列下方，客製加價併入小計並在選項文字標示金額。不同商品以虛線分隔，長商品名／客製依 58／80mm 紙寬自動換行。頁尾左右分欄顯示應收與商品總數，再列實收及找零。這只更改收據 XML 版型，廚房單與本機訂單計算維持原樣。
+
+
+## 員工權限與 POS 操作稽核（2026-11-29；依最新決定更新）
+
+使用者已明確決定：首位員工是唯一最高權限店主，固定登入工號為 `0000`；店主以 `0000` 登入後所有操作免 PIN。其他員工僅輸入工號登入，不設員工密碼；他們執行敏感操作時輸入店主四位 PIN，驗證成功後立即執行該次操作，不做長效解鎖。員工打卡／名冊區不顯示店主與店長工號。資料完全保存在本機，不向雲端同步。
+
+- 角色包含店主、店長、收銀員、唯讀查詢者；授權須在資料更新路徑檢查，而非只隱藏 UI。店主工號固定 `0000`；其他員工工號由系統自動產生。店主與店長以工號登入時均需各自四位 PIN；一般收銀員／唯讀員工只輸入工號。店主已登入後，敏感操作沿用店主免重複 PIN 的要求；其他角色操作敏感功能需店主即時授權。
+- 店主及店長 PIN 均以隨機 salt + PBKDF2-HMAC-SHA-256 verifier 保存；原生使用 SecureStore，Web 使用 localStorage（防護弱於原生）。店長新增及重設 PIN 僅可由店主授權，PIN／verifier 不加入 POS 備份。四位 PIN 僅有 10,000 種組合且本機控制無法抵抗已解鎖設備上的高權限修改。
+- 操作日誌存於本機 `PosState.auditEvents`，事件含 ID、時間、操作者與角色快照、操作類型、對象、前後值及結果。已接線快速調價、結帳付款摘要、反結帳、品項退貨、員工新增／停用／還原、店長 PIN 重設、交接班、商家資料／打印機設定與備份還原中的部分事件；仍需補齊 QR 拒單／作廢（目前沒有拒單操作）、付款異動、人工退款、電子發票設定、完整敏感設定與理由／批准資訊。事件隨已處理資料保存，但尚非所有管理設定及失敗操作皆可原子記錄；此為應用層追加記錄，不等同不可竄改的安全稽核帳本。
+- 訂單歷史維持成交當下商品與金額快照，不硬刪除。品項退貨與人工退款分開；現階段沒有外部金流退款能力。人工退款必須記錄線下方式、金額、原因、操作者／批准者及處理狀態，不能宣稱已呼叫金流或已退到卡片。
+- 稽核面板已接到工作台；依日期、員工、操作類型及關鍵字查詢，唯讀顯示本機紀錄。需再完成匯出權限及角色細分。日誌與 POS 狀態同步納入 v24 備份，匯入時須保留還原裝置原有稽核事件；備份不含 PIN 驗證值。
+- 錢箱目前沒有可用的真實硬體開啟指令，不得顯示已開啟或記錄硬體成功。日後有支援設備時，分辨手動與結帳後指令、記錄傳輸／印表機回覆及訂單／設備資料，但不把指令送出等同機械開啟。
+
+專案模組：`lib/pos/credentials.ts` 保存店主／店長各自 PIN verifier；`lib/pos/employee-access.ts` 規範工號登入、管理角色 PIN 驗證及打卡名冊；`lib/pos/permissions.ts` 管理角色權限；`lib/pos/audit.ts` 建立／篩選事件；`components/pos/AuditLogPanel.tsx` 顯示查詢；`app/(tabs)/index.tsx` 接敏感操作。既有店主工號遷移為 `0000`；首次建立店主時設定的 PIN 同時作店主登入驗證及其他員工敏感操作核准憑證。店主與店長皆可選姓名完成上下班打卡，工號不顯示於打卡介面。
+
+純本機方案只提供 POS 應用層操作控管，不能抵抗 root、debugger、直接修改資料庫／localStorage 或替換 App。交付前須完成所有要求事件、備份相容與還原策略測試，再執行 TypeScript、Vitest 與 `git diff --check`；未完整通過不得宣稱已完成或可建置 APK。
+
+## 原生多機出單機重建（2026-12-01，取代本檔先前的 RawBT／Expo Print 列印決策）
+
+刪除舊收銀列印按鈕及佇列、RawBT URI 橋接、舊 ESC/POS／TSPL bytes builder、舊標籤模板／圖片列印、Expo Print 呼叫與舊打印機管理 UI；不得呼叫 GMS、Google API、Android `PrintManager` 或第三方 POS 內部類別。保留訂單本機 SQLite 保存和電子發票設定，不將電子發票錯當成一般印表機輸出。過渡期只保留讀取舊備份的最小 schema 相容能力；匯入後舊 printer profiles 不直接執行舊列印路徑。
+
+新的「出單機管理」單頁以本機 SQLite POS state 儲存多台設備，並可新增／編輯／刪除。每台必有名稱、協定模式及傳輸介面：ESC/POS 連續收據機必須選 58 或 80 mm 紙寬；TSPL 間距貼紙機尺寸由 mm 整數欄位設定，預設寬 40、高 30、間距 2。延續使用者既有需求支援 USB Host、Android Bluetooth Classic SPP 與私有區網 TCP/IP（埠預設 9100，可編輯）；BLE GATT 不在此 SPP 實作內。
+
+以獨立本地 Expo Module 的 Kotlin 傳輸核心處理 USB Host 裝置列舉、逐設備 permission、Bulk OUT；已配對 Bluetooth Classic 裝置與 SPP socket；及有 connect timeout 的 TCP raw socket。React Native TypeScript wrapper 負責型別和平台不可用錯誤；native module 不做收據或標籤版面、不解析 ESC/POS／TSPL，也不代表設備接受 bytes 等同紙張已出。傳輸有 4 MiB 硬上限、有限連線等待及 `finally` 清理。Android 權限由 config plugin 合併，功能不依賴 Google framework 或系統列印服務。Expo Go 不含 local native module，實際功能必須用自訂 Android development/release build。

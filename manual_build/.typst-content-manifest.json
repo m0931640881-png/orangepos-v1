@@ -1,0 +1,17 @@
+{
+  "task_kind": "new-document",
+  "output": "pdf",
+  "signals": [],
+  "hard_constraints": [
+    "繁體中文",
+    "圖文操作手冊",
+    "依目前 App 操作流程",
+    "不包含打印機設定章節或打印機連線指引",
+    "備份與還原採 Excel 活頁簿說明"
+  ],
+  "content_features": {
+    "code_blocks": 0,
+    "defined_terms": 8,
+    "portrait_images": 0
+  }
+}

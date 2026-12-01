@@ -1,31 +1,24 @@
-const { withAndroidManifest } = require("@expo/config-plugins");
-
-function addPermission(manifest, name, attributes = {}) {
-  const permissions = manifest["uses-permission"] ?? [];
-  const existing = permissions.find((entry) => entry.$?.["android:name"] === name);
-  if (existing) Object.assign(existing.$, attributes);
-  else permissions.push({ $: { "android:name": name, ...attributes } });
-  manifest["uses-permission"] = permissions;
-}
-
-function addFeature(manifest, name) {
-  const features = manifest["uses-feature"] ?? [];
-  if (!features.some((entry) => entry.$?.["android:name"] === name)) {
-    features.push({ $: { "android:name": name, "android:required": "false" } });
-  }
-  manifest["uses-feature"] = features;
-}
+const { withAndroidManifest } = require('@expo/config-plugins');
 
 module.exports = function withOrangePosPrinter(config) {
-  return withAndroidManifest(config, (modConfig) => {
-    const manifest = modConfig.modResults.manifest;
-    addPermission(manifest, "android.permission.BLUETOOTH", { "android:maxSdkVersion": "30" });
-    addPermission(manifest, "android.permission.BLUETOOTH_ADMIN", { "android:maxSdkVersion": "30" });
-    addPermission(manifest, "android.permission.BLUETOOTH_SCAN", { "android:usesPermissionFlags": "neverForLocation" });
-    addPermission(manifest, "android.permission.BLUETOOTH_CONNECT");
-    addPermission(manifest, "android.permission.ACCESS_FINE_LOCATION", { "android:maxSdkVersion": "30" });
-    addFeature(manifest, "android.hardware.bluetooth");
-    addFeature(manifest, "android.hardware.usb.host");
-    return modConfig;
+  return withAndroidManifest(config, (mod) => {
+    const manifest = mod.modResults.manifest;
+    const permissions = manifest['uses-permission'] ?? (manifest['uses-permission'] = []);
+    const addPermission = (name, maxSdkVersion) => {
+      if (permissions.some((item) => item.$['android:name'] === name)) return;
+      const item = { $: { 'android:name': name } };
+      if (maxSdkVersion) item.$['android:maxSdkVersion'] = String(maxSdkVersion);
+      permissions.push(item);
+    };
+    addPermission('android.permission.BLUETOOTH', 30);
+    addPermission('android.permission.BLUETOOTH_ADMIN', 30);
+    addPermission('android.permission.BLUETOOTH_CONNECT');
+    addPermission('android.permission.BLUETOOTH_SCAN');
+    addPermission('android.permission.ACCESS_FINE_LOCATION', 30);
+    const features = manifest['uses-feature'] ?? (manifest['uses-feature'] = []);
+    if (!features.some((item) => item.$['android:name'] === 'android.hardware.usb.host')) {
+      features.push({ $: { 'android:name': 'android.hardware.usb.host', 'android:required': 'false' } });
+    }
+    return mod;
   });
 };

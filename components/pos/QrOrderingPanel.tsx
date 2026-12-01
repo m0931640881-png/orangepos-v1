@@ -18,9 +18,8 @@ type Props = {
   onStop: () => void;
 };
 
-function qrUrl(ipAddress: string, mode: "內用" | "外帶", table?: string) {
-  const query = new URLSearchParams({ mode, ...(table ? { table } : {}) });
-  return `http://${ipAddress}:${LAN_ORDER_PORT}/order?${query.toString()}`;
+function qrUrl(ipAddress: string) {
+  return `http://${ipAddress}:${LAN_ORDER_PORT}/order`;
 }
 
 function QrCard({ title, subtitle, url }: { title: string; subtitle: string; url: string }) {
@@ -35,14 +34,11 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
   const [exportMessage, setExportMessage] = useState("");
   const [exportError, setExportError] = useState("");
   const running = status === "running";
-  const qrLabels = ipAddress ? [
-    { title: "外帶點餐", subtitle: "顧客自行選餐，送單後至櫃檯結帳", url: qrUrl(ipAddress, "外帶") },
-    ...tables.map((table) => ({
-      title: `${table} 桌 · 內用`,
-      subtitle: "此 QR 固定帶入桌號；顧客送單後至櫃檯結帳",
-      url: qrUrl(ipAddress, "內用", table),
-    })),
-  ] : [];
+  const qrLabels = ipAddress ? [{
+    title: "內用／外帶點餐",
+    subtitle: tables.length ? "掃描後選內用或外帶；內用需先選桌號，送單後至櫃檯結帳" : "目前尚未設定桌號；顧客可選外帶，內用需先在 POS 建立桌號",
+    url: qrUrl(ipAddress),
+  }] : [];
   const handleExportLabels = async () => {
     if (qrLabels.length === 0 || exportingLabels) return;
     setExportingLabels(true);
@@ -85,16 +81,14 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
     <View style={styles.warning}><Text style={styles.warningText}>建議在路由器為收銀平板設定 DHCP 保留，避免 IP 改變後舊 QR 失效；店內 Wi‑Fi 需允許裝置彼此連線，訪客隔離／AP Isolation 可能阻擋送單。更換 IP 後請重新讀取並更新 QR 標籤。</Text></View>
     {ipAddress ? <>
       {!running && <Text style={styles.offlineNotice}>目前服務已停止，掃描下方標籤暫時無法送單。</Text>}
-      <Text style={styles.sectionTitle}>外帶 QR 標籤</Text>
+      <Text style={styles.sectionTitle}>通用點餐 QR 標籤</Text>
       <Pressable disabled={exportingLabels || qrLabels.length === 0} onPress={handleExportLabels} style={[styles.exportButton, exportingLabels && styles.disabled]}>
-        <Text style={styles.exportButtonText}>{exportingLabels ? "正在準備標籤…" : "輸出／列印全部 QR 標籤"}</Text>
+        <Text style={styles.exportButtonText}>{exportingLabels ? "正在準備標籤…" : "輸出／列印 QR 標籤"}</Text>
       </Pressable>
-      <Text style={styles.exportHint}>一次包含外帶及所有桌號標籤。Android／iOS 會產生 PDF 並開啟系統分享；Web 會開啟標籤專用列印視窗，可另存 PDF。</Text>
+      <Text style={styles.exportHint}>只需張貼這一張通用標籤。顧客掃描後先選內用或外帶；選內用時會從 POS 桌號清單選擇桌號。Android／iOS 會產生 PDF 並開啟系統分享；Web 可列印或另存 PDF。</Text>
       {!!exportMessage && <Text accessibilityLiveRegion="polite" style={styles.exportMessage}>{exportMessage}</Text>}
       {!!exportError && <Text accessibilityLiveRegion="assertive" style={styles.error}>{exportError}</Text>}
-      <QrCard title="外帶點餐" subtitle="顧客自行選餐，送單後至櫃檯結帳" url={qrUrl(ipAddress, "外帶")}/>
-      <Text style={styles.sectionTitle}>桌邊內用 QR 標籤</Text>
-      {tables.length ? tables.map((table) => <QrCard key={table} title={`${table} 桌 · 內用`} subtitle="此 QR 固定帶入桌號；顧客送單後至櫃檯結帳" url={qrUrl(ipAddress, "內用", table)}/>) : <Text style={styles.copy}>尚未建立桌號。請先到工作台「桌號管理」新增桌號，再回來產生桌邊 QR。</Text>}
+      <QrCard title="內用／外帶點餐" subtitle={tables.length ? "內用先選桌號，外帶直接點餐" : "尚未建立桌號；請先到 POS 桌號管理新增"} url={qrUrl(ipAddress)}/>
     </> : <Text style={styles.empty}>讀取到有效的店內 Wi‑Fi IPv4 後，這裡會產生可列印或截圖保存的 QR 標籤。</Text>}
   </View>;
 }

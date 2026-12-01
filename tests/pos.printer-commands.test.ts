@@ -48,11 +48,11 @@ describe("Android printer payload builders", () => {
       encoder: testEncoder,
     });
     const text = new TextDecoder().decode(result);
-    expect(text).toContain("SIZE 35 mm,25 mm");
+    expect(text).toContain("SIZE 35 mm, 25 mm");
     expect(text).toContain("CODEPAGE 950");
     expect(text).toContain("豆漿 PRINT 9,9");
     expect(text).toContain('BARCODE 16,154,"128"');
-    expect(text).toContain("PRINT 1,1");
+    expect(text).toContain("PRINT 1");
   });
 
   it("applies label template visibility, font size, and alignment to TSPL", async () => {
@@ -70,7 +70,7 @@ describe("Android printer payload builders", () => {
     const text = new TextDecoder().decode(result);
     expect(text).toContain('TEXT 112,16,"TSS24.BF2",0,2,2,"豆漿"');
     expect(text).not.toContain('$25');
-    expect(text).toContain('BARCODE 112,74,"128"');
+    expect(text).toContain('BARCODE 112,70,"128"');
   });
 
   it("prints a right-aligned NT dollar price when the product name and barcode are hidden", async () => {
@@ -104,6 +104,37 @@ describe("Android printer payload builders", () => {
       template,
       encoder: testEncoder,
     })).rejects.toThrow("超出標籤");
+  });
+
+  it("builds the requested 40 × 30 mm TSPL label with customer choices and quantity copies", async () => {
+    const result = await buildTsplLabels([{
+      name: "珍珠奶茶",
+      choices: ["少糖", "加珍珠 × 2"],
+      quantity: 2,
+    }], {
+      size: "40x30",
+      gapMm: 2,
+      encoding: "UTF-8",
+      template: {
+        showProductName: true,
+        showPrice: false,
+        showBarcode: false,
+        fontSize: "small",
+        alignment: "left",
+      },
+      encoder: testEncoder,
+    });
+    const text = new TextDecoder().decode(result);
+    expect(text).toContain("SIZE 40 mm, 30 mm\nGAP 2 mm, 0\nCLS\n");
+    expect(text).toContain('TEXT 16,16,"TSS24.BF2",0,1,1,"珍珠奶茶"');
+    expect(text).toContain('TEXT 16,44,"TSS24.BF2",0,1,1,"客製：少糖、加珍珠 × 2"');
+    expect(text.match(/PRINT 1\n/g)).toHaveLength(2);
+    expect(text).not.toContain("PRINT 1,1");
+  });
+
+  it("rejects non-positive or non-integer label quantities", async () => {
+    await expect(buildTsplLabels([{ name: "商品", quantity: 0 }], { size: "40x30", encoder: testEncoder })).rejects.toThrow("正整數");
+    await expect(buildTsplLabels([{ name: "商品", quantity: 1.5 }], { size: "40x30", encoder: testEncoder })).rejects.toThrow("正整數");
   });
 
   it("rejects empty or oversized label batches", async () => {

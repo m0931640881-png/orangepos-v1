@@ -1,0 +1,77 @@
+import type { Order, PendingPrinterJob, PrinterBatchJob, PrinterProfile, Product, PosState } from "./types";
+import { lineTotal } from "./types";
+
+export type NativePrintResult = { id: string; success: boolean; bytesWritten?: number; error?: string };
+
+export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string): PrinterBatchJob[] {
+  const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
+  return profiles.flatMap((profile): PrinterBatchJob[] => {
+    if (profile.enabled === false) return [];
+    const printFullOrder = profile.printFullOrder === true;
+    const allowedCategories = new Set(profile.categoryIds ?? []);
+    const lines = order.lines.filter((line) => printFullOrder || allowedCategories.has(categoryByProductId.get(line.productId) ?? ""));
+    if (lines.length === 0) return [];
+    const copiedLines = lines.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) }));
+    const totalAmount = printFullOrder ? order.subtotal : copiedLines.reduce((sum, line) => sum + lineTotal(line), 0);
+    const request: PrinterBatchJob = {
+      id: `print:${order.id}:${profile.id}`,
+      profile: { ...profile, categoryIds: [...(profile.categoryIds ?? [])] },
+      order: {
+        id: order.id,
+        number: order.number,
+        createdAt: order.createdAt,
+        mode: order.mode,
+        ...(order.tableName ? { tableName: order.tableName } : {}),
+        ...(order.pickupNumber ? { pickupNumber: order.pickupNumber } : {}),
+        note: order.note,
+        received: order.received,
+        change: order.change,
+        totalAmount,
+        ...(storeName?.trim() ? { storeName: storeName.trim() } : {}),
+      },
+      lines: copiedLines,
+      printFullOrder,
+    };
+    return [request];
+  });
+}
+
+export function enqueuePrinterRequests(requests: readonly PrinterBatchJob[], queuedAt: string): PendingPrinterJob[] {
+  return requests.map((request) => ({
+    id: request.id,
+    request,
+    status: "sending",
+    queuedAt,
+    attempts: 1,
+    lastAttemptAt: queuedAt,
+  }));
+}
+
+export function preparePrinterRetry(queue: readonly PendingPrinterJob[], id: string, at: string): PendingPrinterJob[] {
+  return queue.map((job) => job.id === id
+    ? { ...job, status: "sending", attempts: job.attempts + 1, lastAttemptAt: at, lastError: undefined }
+    : job);
+}
+
+export function settlePrinterRequests(
+  queue: readonly PendingPrinterJob[],
+  results: readonly NativePrintResult[],
+  at: string,
+): PendingPrinterJob[] {
+  const byId = new Map(results.map((result) => [result.id, result]));
+  return queue.flatMap((job): PendingPrinterJob[] => {
+    const result = byId.get(job.id);
+    if (!result) return job.status === "sending"
+      ? [{ ...job, status: "pending", lastAttemptAt: at, lastError: "原生列印模組未回傳此設備結果，請手動重試。" }]
+      : [job];
+    if (result.success) return [];
+    return [{ ...job, status: "pending", lastAttemptAt: at, lastError: result.error || "列印傳輸失敗，請手動重試。" }];
+  });
+}
+
+export function upsertPrinterQueue(state: PosState, jobs: readonly PendingPrinterJob[]): PosState {
+  const existing = state.pendingPrinterJobs ?? [];
+  const next = new Map(existing.map((job) => [job.id, job]));
+  for (const job of jobs) next.set(job.id, job);
+  return { ...state, pendingPrinterJobs: [...next.values()].slice(-1000) };
+}

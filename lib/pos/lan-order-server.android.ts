@@ -43,6 +43,7 @@ function buildMenuResponse(state: PosState) {
     categories: state.categories,
     products: state.products.filter((product) => product.active).map(({ id, name, subtitle, price, categoryId, groupIds }) => ({ id, name, subtitle, price, categoryId, groupIds })),
     groups: state.groups,
+    tables: state.tables,
   };
 }
 
@@ -53,11 +54,12 @@ async function routeRequest(request: HttpRequest, handlers: LanOrderServerHandle
     const state = handlers.getState();
     if (!state) return jsonResponse(503, { ok: false, error: "POS 本機資料尚未就緒，請稍後重試。" });
     const rawMode = url.searchParams.get("mode");
-    const mode = rawMode === "內用" ? "內用" : rawMode === "外帶" || !rawMode ? "外帶" : null;
-    if (!mode) return jsonResponse(400, { ok: false, error: "此頁只支援桌邊內用或外帶 QR 標籤。" });
+    const mode = rawMode === "內用" || rawMode === "外帶" ? rawMode : rawMode === null ? undefined : null;
+    if (mode === null) return jsonResponse(400, { ok: false, error: "此頁只支援內用或外帶點餐。" });
     const tableName = (url.searchParams.get("table") ?? "").trim();
-    if (mode === "內用" && (!tableName || !state.tables.includes(tableName))) {
-      return jsonResponse(404, { ok: false, error: "桌號已不存在或此 QR 標籤不完整，請向店員索取最新標籤。" });
+    if (tableName && mode !== "內用") return jsonResponse(400, { ok: false, error: "桌號只適用於內用點餐。" });
+    if (mode === "內用" && tableName && !state.tables.includes(tableName)) {
+      return jsonResponse(404, { ok: false, error: "桌號已不存在，請重新選擇有效桌號。" });
     }
     return { status: 200, contentType: "text/html; charset=utf-8", body: buildCustomerOrderPage(state, { mode, tableName }) };
   }

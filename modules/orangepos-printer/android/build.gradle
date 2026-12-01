@@ -1,16 +1,17 @@
-plugins {
-  id 'com.android.library'
-  id 'expo-module-gradle-plugin'
-}
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
 
 group = 'com.orangepos.printer'
 version = '1.0.0'
+
+dependencies {
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+}
 
 android {
   namespace "com.orangepos.printer"
   defaultConfig {
     minSdkVersion 24
-    versionCode 1
-    versionName '1.0.0'
+    targetSdkVersion 35
   }
 }

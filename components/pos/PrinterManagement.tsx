@@ -1,1118 +1,158 @@
 import { useState } from "react";
-import {
-  Alert,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import {
-  buildEscPosReceipt,
-  buildTsplLabels,
-} from "@/lib/pos/printer-commands";
-import { ProductLabelTemplateEditor } from "@/components/pos/ProductLabelTemplateEditor";
-import {
-  nativePrinter,
-  type BluetoothPrinterDevice,
-  type PrinterSendResult,
-  type UsbPrinterDevice,
-} from "@/lib/pos/native-printer";
-import type {
-  PrinterConnection,
-  PrinterProfile,
-  PrinterPurpose,
-  PrinterTextEncoding,
-} from "@/lib/pos/types";
-import { createDefaultProductLabelTemplate } from "@/lib/pos/types";
+import { Alert, Platform, Pressable, Switch, Text, TextInput, View } from "react-native";
+import type { Category, PendingPrinterJob, PrinterConnection, PrinterMode, PrinterProfile } from "@/lib/pos/types";
+import { getPairedBluetoothDevices, requestUsbPermission, scanUsbDevices, testPrinter, type PrinterDevice, type PrinterTarget } from "@/modules/orangepos-printer/src";
+import { exportPrinterProfiles, importPrinterProfiles } from "@/lib/pos/printer-profile-files";
 
 type Props = {
   profiles: PrinterProfile[];
+  categories: Category[];
+  pendingJobs: PendingPrinterJob[];
   onSave: (profiles: PrinterProfile[]) => Promise<void>;
+  onRetry: (id: string) => Promise<void>;
 };
+const C = { ink: "#292724", muted: "#8A8580", line: "#E2DED7", orange: "#F15A24", pale: "#FFF0E8", green: "#3B8D65" };
+const uid = () => `printer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const initial = (): PrinterProfile => ({ id: uid(), name: "", enabled: true, printFullOrder: false, categoryIds: [], mode: "escpos", connection: "usb", paperWidth: 80, labelWidthMm: 40, labelHeightMm: 30, labelGapMm: 2, port: 9100 });
 
-const C = {
-  orange: "#F15A24",
-  orangeDark: "#CE4B1D",
-  ink: "#292724",
-  muted: "#8A8580",
-  line: "#E2DED7",
-  pale: "#FFF0E8",
-  green: "#3B8D65",
-  paper: "#FFFEFC",
-  warning: "#FFF8EF",
-};
-const MODEL_OPTIONS = [
-  "Epson TM-m30",
-  "Epson TM-T20II",
-  "Epson TM-T88V",
-  "Star TSP654II Bluetooth",
-  "Star TSP143III LAN",
-  "Star mPOP",
-  "Star mC-Print3",
-  "Sunmi",
-  "PAX",
-  "Posiflex 6900",
-  "XPrinter XP-Q800",
-  "GP-58130IIC",
-  "GP-U80300I",
-  "GP-L80250I",
-  "芯烨／Xprinter",
-  "佳博 GP-2120TU",
-  "芯烨 XP-200B",
-  "Other/Host",
-];
-const CUSTOM_MODEL_OPTION = "其他型號（自行輸入）";
-const CONNECTIONS: { value: PrinterConnection; label: string }[] = [
-  { value: "usb", label: "USB Host" },
-  { value: "bluetooth-spp", label: "藍牙 Classic SPP" },
-  { value: "network", label: "網路 TCP/IP" },
-];
-const PURPOSES: { value: PrinterPurpose; label: string }[] = [
-  { value: "receipt", label: "小票機" },
-  { value: "kitchen", label: "廚房機" },
-  { value: "label", label: "標籤機" },
-];
-const ENCODINGS: PrinterTextEncoding[] = ["Big5", "GB18030", "UTF-8"];
-const uid = () =>
-  `printer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-
-function isPrivateIpv4(value: string): boolean {
-  const parts = value.trim().split(".");
-  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part)))
-    return false;
-  const octets = parts.map(Number);
-  if (octets.some((part) => part < 0 || part > 255)) return false;
-  return (
-    octets[0] === 10 ||
-    (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
-    (octets[0] === 192 && octets[1] === 168)
-  );
-}
-
-function purposeLabel(purpose: PrinterPurpose): string {
-  return PURPOSES.find((item) => item.value === purpose)?.label ?? "小票機";
-}
-
-function connectionLabel(connection: PrinterConnection): string {
-  return (
-    CONNECTIONS.find((item) => item.value === connection)?.label ?? connection
-  );
-}
-
-function summarizeEndpoint(profile: PrinterProfile): string {
-  if (profile.connection === "network")
-    return profile.host
-      ? `${profile.host}:${profile.port ?? 9100}`
-      : "尚未設定 IP／埠";
-  if (profile.connection === "bluetooth-spp")
-    return (
-      profile.bluetoothName || profile.bluetoothAddress || "尚未選擇藍牙裝置"
-    );
-  return profile.usbDeviceName || "尚未選擇 USB 裝置";
-}
-
-export function PrinterManagement({ profiles, onSave }: Props) {
+export function PrinterManagement({ profiles, categories, pendingJobs, onSave, onRetry }: Props) {
   const [draft, setDraft] = useState<PrinterProfile | null>(null);
   const [busy, setBusy] = useState(false);
-  const [modelOptionsExpanded, setModelOptionsExpanded] = useState(false);
-  const [usbDevices, setUsbDevices] = useState<UsbPrinterDevice[]>([]);
-  const [bluetoothDevices, setBluetoothDevices] = useState<
-    BluetoothPrinterDevice[]
-  >([]);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [noticeIsError, setNoticeIsError] = useState(false);
-
-  const updateDraft = (patch: Partial<PrinterProfile>) =>
-    setDraft((current) => (current ? { ...current, ...patch } : current));
-  const showNotice = (message: string, isError = false) => {
-    setNotice(message);
-    setNoticeIsError(isError);
+  const [devices, setDevices] = useState<PrinterDevice[]>([]);
+  const patch = (p: Partial<PrinterProfile>) => setDraft(d => d ? { ...d, ...p } : d);
+  const fail = (e: unknown) => setNotice(e instanceof Error ? e.message : String(e));
+  const runScan = async (kind: "bluetooth" | "usb") => {
+    setBusy(true); setNotice(""); setDevices([]);
+    try {
+      if (Platform.OS !== "android") throw new Error("藍牙與 USB 掃描僅支援 Android。");
+      const result = kind === "bluetooth" ? await getPairedBluetoothDevices() : await scanUsbDevices();
+      setDevices(result.devices);
+      setNotice(result.devices.length ? `找到 ${result.devices.length} 台${kind === "usb" ? " USB" : "已配對藍牙"}設備，點選設備以選用。` : (kind === "usb" ? "未偵測到 USB 設備，請確認 USB Host OTG 連接。" : "沒有已配對設備；請先在 Android 系統藍牙設定完成配對。"));
+    } catch (e) { fail(e); }
+    finally { setBusy(false); }
   };
-  const beginAdd = () => {
-    setNotice("");
-    setModelOptionsExpanded(false);
-    setUsbDevices([]);
-    setBluetoothDevices([]);
-    setDraft({
-      id: uid(),
-      name: "",
-      model: MODEL_OPTIONS[0],
-      purpose: "receipt",
-      connection: "usb",
-      port: 9100,
-      paperWidth: 80,
-      encoding: "Big5",
-      labelSize: "35x25",
-      labelTemplate: createDefaultProductLabelTemplate(),
-    });
+  const chooseDevice = async (device: PrinterDevice) => {
+    if (!draft) return;
+    setBusy(true); setNotice("");
+    try {
+      if (draft.connection === "usb") await requestUsbPermission(device.id);
+      patch(draft.connection === "usb"
+        ? { usbDeviceId: device.id, usbDeviceName: device.name, usbVendorId: device.vendorId, usbProductId: device.productId }
+        : { bluetoothName: device.name, bluetoothAddress: device.address ?? device.id });
+      setDevices([]); setNotice(`已選擇「${device.name}」${draft.connection === "usb" ? "，USB 權限已授予" : "（系統已配對）"}。請保存設定。`);
+    } catch (e) { fail(e); }
+    finally { setBusy(false); }
   };
-  const beginEdit = (profile: PrinterProfile) => {
-    setNotice("");
-    setModelOptionsExpanded(false);
-    setUsbDevices([]);
-    setBluetoothDevices([]);
-    setDraft({
-      ...profile,
-      port: profile.port ?? 9100,
-      paperWidth: profile.paperWidth ?? 80,
-      labelSize: profile.labelSize ?? "35x25",
-      labelTemplate:
-        profile.labelTemplate ?? createDefaultProductLabelTemplate(),
-    });
+  const runTestPrint = async (profile: PrinterProfile) => {
+    try {
+      if (Platform.OS !== "android") throw new Error("原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。");
+      let target: PrinterTarget;
+      if (profile.connection === "network") {
+        if (!profile.host?.trim()) throw new Error("尚未設定印表機 IP 位址。");
+        target = { connection: "network", host: profile.host.trim(), port: profile.port ?? 9100 };
+      } else if (profile.connection === "bluetooth-spp") {
+        if (!profile.bluetoothAddress) throw new Error("尚未選擇已配對的藍牙設備，請先編輯設定並列出設備。");
+        target = { connection: "bluetooth-spp", address: profile.bluetoothAddress };
+      } else {
+        if (!profile.usbDeviceId) throw new Error("尚未選擇 USB 設備並授予權限，請先編輯設定並掃描設備。");
+        target = { connection: "usb", deviceId: profile.usbDeviceId };
+      }
+      setBusy(true);
+      const result = await testPrinter(target, profile.mode, profile.name);
+      Alert.alert("測試列印已傳送", `${result.message}\n\n請確認印表機實際出紙。`);
+    } catch (e) {
+      const fullError = e instanceof Error ? e.toString() : String(e);
+      if (Platform.OS === "web") window.alert(fullError);
+      else Alert.alert("測試列印失敗", fullError, [{ text: "確定", style: "default" }]);
+    } finally { setBusy(false); }
   };
-
   const saveDraft = async () => {
-    if (!draft) return;
-    if (!draft.name.trim()) return showNotice("請輸入打印機名稱。", true);
-    if (!draft.model.trim())
-      return showNotice("請選擇或輸入打印機型號。", true);
-    if (
-      draft.connection === "network" &&
-      draft.host?.trim() &&
-      !isPrivateIpv4(draft.host)
-    )
-      return showNotice(
-        "網路打印機請輸入 10.x、172.16–31.x 或 192.168.x 的私有 IPv4 位址。",
-        true,
-      );
-    if (
-      draft.connection === "network" &&
-      (!Number.isInteger(draft.port ?? 9100) ||
-        (draft.port ?? 9100) < 1 ||
-        (draft.port ?? 9100) > 65535)
-    )
-      return showNotice("TCP 埠必須介於 1–65535。", true);
-    if (
-      draft.codePage !== undefined &&
-      (!Number.isInteger(draft.codePage) ||
-        draft.codePage < 0 ||
-        draft.codePage > 255)
-    )
-      return showNotice("ESC/POS code page 必須為 0–255 的整數。", true);
-    const labelTemplate =
-      draft.labelTemplate ?? createDefaultProductLabelTemplate();
-    if (
-      draft.purpose === "label" &&
-      !labelTemplate.showProductName &&
-      !labelTemplate.showPrice &&
-      !labelTemplate.showBarcode
-    )
-      return showNotice("商品標籤模板至少要顯示一個欄位。", true);
+    if (!draft || !draft.name.trim()) { setNotice("請輸入出單機名稱。"); return; }
+    if (draft.connection === "network" && !draft.host?.trim()) { setNotice("請輸入印表機區網 IP 位址。"); return; }
+    if (draft.connection === "network" && (!Number.isInteger(draft.port ?? 9100) || (draft.port ?? 9100) < 1 || (draft.port ?? 9100) > 65535)) { setNotice("TCP Port 必須介於 1–65535。"); return; }
     setBusy(true);
     try {
-      const draftWithoutTemplate = { ...draft };
-      delete draftWithoutTemplate.labelTemplate;
-      const profileToSave: PrinterProfile = {
-        ...draftWithoutTemplate,
+      const item: PrinterProfile = {
+        ...draft,
         name: draft.name.trim(),
-        model: draft.model.trim(),
-        ...(draft.purpose === "label" ? { labelTemplate } : {}),
+        enabled: draft.enabled !== false,
+        printFullOrder: draft.printFullOrder === true,
+        categoryIds: draft.printFullOrder ? [] : [...new Set(draft.categoryIds ?? [])],
+        ...(draft.mode === "escpos" ? { paperWidth: draft.paperWidth ?? 80 } : { labelWidthMm: draft.labelWidthMm ?? 40, labelHeightMm: draft.labelHeightMm ?? 30, labelGapMm: draft.labelGapMm ?? 2 }),
+        ...(draft.connection === "network" ? { port: draft.port ?? 9100 } : {}),
       };
-      const next = profiles.some((profile) => profile.id === draft.id)
-        ? profiles.map((profile) =>
-            profile.id === draft.id ? profileToSave : profile,
-          )
-        : [...profiles, profileToSave];
-      await onSave(next);
-      setDraft(null);
-      showNotice(
-        "打印機設定已保存於本機 SQLite；保存不代表設備已連線或已出紙。",
-      );
-    } catch (error) {
-      showNotice(
-        `設定保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`,
-        true,
-      );
-    } finally {
-      setBusy(false);
-    }
+      await onSave(profiles.some(x => x.id === item.id) ? profiles.map(x => x.id === item.id ? item : x) : [...profiles, item]);
+      setDraft(null); setDevices([]); setNotice("出單機設定已保存於本機資料庫。實際傳輸需使用含原生模組的 Android build。");
+    } catch (e) { fail(e); }
+    finally { setBusy(false); }
   };
-
-  const deleteProfile = async (profile: PrinterProfile) => {
-    setBusy(true);
+  const remove = (item: PrinterProfile) => {
+    const run = async () => { setBusy(true); try { await onSave(profiles.filter(x => x.id !== item.id)); setNotice(`已刪除「${item.name}」。`); } catch (e) { fail(e); } finally { setBusy(false); } };
+    if (Platform.OS === "web") { if (window.confirm(`確定刪除「${item.name}」？`)) void run(); }
+    else Alert.alert("刪除出單機", `確定刪除「${item.name}」？`, [{ text: "取消", style: "cancel" }, { text: "刪除", style: "destructive", onPress: () => void run() }]);
+  };
+  const retryJob = async (id: string) => {
+    setRetryingId(id); setNotice("");
+    try { await onRetry(id); }
+    catch (error) { fail(error); }
+    finally { setRetryingId(null); }
+  };
+  const exportProfiles = async () => {
+    setBusy(true); setNotice("");
+    try { setNotice(await exportPrinterProfiles(profiles, categories)); }
+    catch (error) { fail(error); }
+    finally { setBusy(false); }
+  };
+  const importProfiles = async () => {
+    setBusy(true); setNotice("");
     try {
-      await onSave(profiles.filter((item) => item.id !== profile.id));
-      if (draft?.id === profile.id) setDraft(null);
-      showNotice(`已從本機移除「${profile.name}」設定。`);
-    } catch (error) {
-      showNotice(
-        `刪除失敗：${error instanceof Error ? error.message : "未知錯誤"}`,
-        true,
-      );
-    } finally {
-      setBusy(false);
-    }
+      const imported = await importPrinterProfiles(categories);
+      if (!imported) return;
+      const apply = async () => {
+        try { await onSave(imported); setNotice(`已匯入 ${imported.length} 台出單機設定。現有出單機設定已由檔案內容取代。`); }
+        catch (error) { fail(error); }
+        finally { setBusy(false); }
+      };
+      if (Platform.OS === "web") {
+        if (window.confirm(`即將以設定檔中的 ${imported.length} 台出單機取代目前 ${profiles.length} 台設定。確定繼續？`)) await apply();
+        else setBusy(false);
+      } else {
+        Alert.alert("匯入出單機設定", `將以檔案中的 ${imported.length} 台設定取代目前 ${profiles.length} 台出單機。`, [
+          { text: "取消", style: "cancel", onPress: () => setBusy(false) },
+          { text: "匯入並取代", style: "destructive", onPress: () => void apply() },
+        ]);
+      }
+    } catch (error) { fail(error); setBusy(false); }
   };
+  const btn = (label: string, onPress: () => void, primary = false, disabled = false) => <Pressable disabled={busy || disabled} onPress={onPress} style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 9, backgroundColor: primary ? C.orange : "white", borderWidth: primary ? 0 : 1, borderColor: C.line, justifyContent: "center", alignItems: "center", opacity: busy || disabled ? 0.55 : 1 }}><Text style={{ color: primary ? "white" : C.ink, fontWeight: "800", fontSize: 11 }}>{label}</Text></Pressable>;
+  const field = (label: string, value: string, onChangeText: (v: string) => void, numeric = false) => <View style={{ flex: 1, minWidth: 100, gap: 4 }}><Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>{label}</Text><TextInput value={value} onChangeText={onChangeText} keyboardType={numeric ? "numeric" : "default"} style={{ minHeight: 40, borderWidth: 1, borderColor: C.line, borderRadius: 8, backgroundColor: "white", paddingHorizontal: 9, color: C.ink }} /></View>;
+  const option = <T extends string>(title: string, selected: T, options: readonly T[], labels: Record<T, string>, choose: (v: T) => void) => <View style={{ gap: 6 }}><Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>{title}</Text><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{options.map(v => <Pressable key={v} onPress={() => choose(v)} style={{ borderWidth: 1, borderColor: v === selected ? C.orange : C.line, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: v === selected ? C.pale : "white" }}><Text style={{ color: v === selected ? C.orange : C.ink, fontSize: 10, fontWeight: "800" }}>{labels[v]}</Text></Pressable>)}</View></View>;
+  const transportPicker = draft && (draft.connection === "usb" || draft.connection === "bluetooth-spp") ? <View style={{ gap: 7 }}><View style={{ flexDirection: "row", gap: 8 }}>{btn(draft.connection === "usb" ? "掃描 USB 設備" : "列出已配對藍牙設備", () => void runScan(draft.connection === "usb" ? "usb" : "bluetooth"), true)}</View>{devices.map(device => <Pressable key={device.id} onPress={() => void chooseDevice(device)} style={{ borderWidth: 1, borderColor: C.line, borderRadius: 8, padding: 10, backgroundColor: "white" }}><Text style={{ color: C.ink, fontWeight: "800", fontSize: 11 }}>{device.name}</Text><Text style={{ color: C.muted, fontSize: 9 }}>{draft.connection === "usb" ? `${device.id} · VID ${device.vendorId} / PID ${device.productId}` : device.address}</Text></Pressable>)}</View> : null;
+  const toggleCategory = (id: string) => patch({ categoryIds: (draft?.categoryIds ?? []).includes(id) ? (draft?.categoryIds ?? []).filter(item => item !== id) : [...(draft?.categoryIds ?? []), id] });
 
-  const confirmDeleteProfile = (profile: PrinterProfile) => {
-    const message = `確定刪除「${profile.name}」的本機設定？此操作不會操作或重置印表機硬體。`;
-    if (Platform.OS === "web") {
-      if (window.confirm(message)) void deleteProfile(profile);
-      return;
-    }
-    Alert.alert("確認刪除打印機", message, [
-      { text: "取消", style: "cancel" },
-      {
-        text: "刪除",
-        style: "destructive",
-        onPress: () => {
-          void deleteProfile(profile);
-        },
-      },
-    ]);
-  };
-
-  const loadUsbDevices = () => {
-    try {
-      const devices = nativePrinter.listUsbDevices();
-      setUsbDevices(devices);
-      showNotice(
-        devices.length
-          ? `USB Host 找到 ${devices.length} 個候選裝置；候選裝置不代表已辨識為打印機。`
-          : "未找到 USB Host 裝置。請確認 OTG／Host、供電及 USB 連接。",
-        devices.length === 0,
-      );
-    } catch (error) {
-      showNotice(
-        error instanceof Error ? error.message : "USB 裝置列舉失敗。",
-        true,
-      );
-    }
-  };
-
-  const loadBluetoothPaired = async () => {
-    setBusy(true);
-    try {
-      const devices = await nativePrinter.listBluetoothPairedDevices();
-      setBluetoothDevices(devices);
-      showNotice(
-        devices.length
-          ? `已載入 ${devices.length} 個已配對藍牙裝置；請核對名稱與位址。`
-          : "沒有已配對的傳統藍牙裝置。請先在 Android 設定完成配對。",
-        devices.length === 0,
-      );
-    } catch (error) {
-      showNotice(
-        error instanceof Error ? error.message : "讀取已配對藍牙裝置失敗。",
-        true,
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const scanBluetooth = async () => {
-    setBusy(true);
-    setBluetoothDevices([]);
-    showNotice(
-      "正在搜尋 Bluetooth Classic 裝置；請稍候。\n僅搜尋傳統藍牙，不支援 BLE GATT。",
-    );
-    try {
-      const devices = await nativePrinter.scanBluetooth(12_000);
-      setBluetoothDevices(devices);
-      showNotice(
-        devices.length
-          ? `搜尋完成：${devices.length} 個候選裝置。請確認所選設備支援 SPP。`
-          : "搜尋完成，附近未發現藍牙裝置。",
-        devices.length === 0,
-      );
-    } catch (error) {
-      showNotice(
-        error instanceof Error ? error.message : "藍牙搜尋失敗。",
-        true,
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const testNetwork = async () => {
-    if (!draft) return;
-    const host = draft.host?.trim() ?? "";
-    if (!isPrivateIpv4(host))
-      return showNotice("請輸入本機網段的私有 IPv4 位址。", true);
-    const port = draft.port ?? 9100;
-    if (!Number.isInteger(port) || port < 1 || port > 65535)
-      return showNotice("TCP 埠必須介於 1–65535。", true);
-    setBusy(true);
-    try {
-      const result = await nativePrinter.testNetwork(host, port);
-      showNotice(
-        result.reachable
-          ? `${result.message} 這只代表 TCP 埠可連線，不代表已識別打印機或已出紙。`
-          : `${result.message} 請確認同一 Wi-Fi／網段、IP、埠及設備供電。`,
-        !result.reachable,
-      );
-    } catch (error) {
-      showNotice(
-        error instanceof Error ? error.message : "TCP 連線測試失敗。",
-        true,
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const sendBytes = async (
-    profile: PrinterProfile,
-    bytes: Uint8Array,
-  ): Promise<PrinterSendResult> => {
-    if (profile.connection === "usb") {
-      if (!profile.usbDeviceName) throw new Error("請先列舉並選擇 USB 裝置。");
-      return nativePrinter.printUsb(profile.usbDeviceName, bytes);
-    }
-    if (profile.connection === "bluetooth-spp") {
-      if (!profile.bluetoothAddress)
-        throw new Error("請先搜尋並選擇已配對的 Bluetooth Classic 裝置。");
-      return nativePrinter.printBluetooth(profile.bluetoothAddress, bytes);
-    }
-    const host = profile.host?.trim() ?? "";
-    if (!isPrivateIpv4(host))
-      throw new Error("請輸入有效的本機私有 IPv4 位址。");
-    return nativePrinter.printNetwork(host, profile.port ?? 9100, bytes);
-  };
-
-  const printTest = async (profile: PrinterProfile) => {
-    setBusy(true);
-    setNotice("");
-    try {
-      const createdAt = new Date().toLocaleString("zh-TW", { hour12: false });
-      const bytes =
-        profile.purpose === "label"
-          ? await buildTsplLabels(
-              [{ name: "橘點 POS 測試商品", price: 100, barcode: "TEST-001" }],
-              {
-                size: profile.labelSize ?? "35x25",
-                encoding: profile.encoding,
-                template:
-                  profile.labelTemplate ?? createDefaultProductLabelTemplate(),
-              },
-            )
-          : await buildEscPosReceipt(
-              {
-                title: profile.purpose === "kitchen" ? "廚房單" : "測試收據",
-                storeName: "橘點 POS",
-                orderNumber: "TEST-001",
-                createdAt,
-                mode: "外帶",
-                tableOrPickup: "測試單",
-                lines: [
-                  { name: "測試商品 A", quantity: 2, amount: 200 },
-                  { name: "測試商品 B", quantity: 1, amount: 80 },
-                ],
-                total: 280,
-                received: 300,
-                change: 20,
-                note: "原生傳輸測試，請確認實體出紙。",
-              },
-              {
-                paperWidth: profile.paperWidth ?? 80,
-                encoding: profile.encoding,
-                ...(profile.codePage === undefined
-                  ? {}
-                  : { codePage: profile.codePage }),
-              },
-            );
-      const result = await sendBytes(profile, bytes);
-      showNotice(
-        `${result.message}（${result.transport}，${result.bytesWritten} bytes）。資料已送入傳輸層；這不代表印表機已出紙，請實際檢查紙張、中文字型及版面。`,
-      );
-    } catch (error) {
-      showNotice(
-        `測試資料未能送出：${error instanceof Error ? error.message : "未知錯誤"}`,
-        true,
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const SectionTitle = ({
-    title,
-    caption,
-  }: {
-    title: string;
-    caption?: string;
-  }) => (
-    <View style={{ gap: 3 }}>
-      <Text style={{ color: C.ink, fontSize: 14, fontWeight: "900" }}>
-        {title}
-      </Text>
-      {caption ? (
-        <Text style={{ color: C.muted, fontSize: 10, lineHeight: 15 }}>
-          {caption}
-        </Text>
-      ) : null}
+  return <View style={{ gap: 10, paddingBottom: 20 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}><View style={{ flex: 1, minWidth: 170 }}><Text style={{ color: C.ink, fontSize: 14, fontWeight: "900" }}>出單機管理 · {profiles.length} 台</Text><Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>ESC/POS 收據機與 TSPL 間距貼紙機；設定儲存於本機 SQLite。</Text></View><View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>{btn("匯出設定檔", () => void exportProfiles(), false, busy)}{btn("匯入設定檔", () => void importProfiles(), false, busy)}{btn("＋ 新增", () => { setNotice(""); setDevices([]); setDraft(initial()); }, true)}</View></View>
+    {!draft && profiles.map(p => <View key={p.id} style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 6 }}><Text style={{ color: C.ink, fontWeight: "900" }}>{p.name} · {p.mode === "escpos" ? `ESC/POS ${p.paperWidth ?? 80} mm` : `TSPL ${p.labelWidthMm ?? 40} × ${p.labelHeightMm ?? 30} mm / 間距 ${p.labelGapMm ?? 2} mm`}　·　{p.enabled === false ? "停用" : "啟用"}</Text><Text style={{ color: C.muted, fontSize: 10 }}>{p.connection === "network" ? `${p.host ?? "未設定 IP"}:${p.port ?? 9100}` : p.connection === "usb" ? p.usbDeviceName ?? "USB Host 未選設備" : `Bluetooth Classic SPP · ${p.bluetoothName ?? "未選擇配對設備"}`}</Text><Text style={{ color: C.muted, fontSize: 10 }}>{p.printFullOrder ? "列印完整結帳總單（所有品項與金額）" : `分類：${(p.categoryIds ?? []).map(id => categories.find(category => category.id === id)?.name).filter(Boolean).join("、") || "尚未指定（不會接收品項）"}`}</Text><View style={{ flexDirection: "row", gap: 8 }}>{btn("測試列印", () => void runTestPrint(p), true)}{btn("編輯", () => { setNotice(""); setDraft({ ...p, enabled: p.enabled !== false, categoryIds: [...(p.categoryIds ?? [])] }); })}{btn("刪除", () => remove(p))}</View></View>)}
+    {!profiles.length && !draft && <Text style={{ padding: 14, color: C.muted, borderWidth: 1, borderColor: C.line, borderRadius: 10 }}>尚無出單機，點選「新增」建立設定。</Text>}
+    {draft && <View style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, gap: 10, backgroundColor: "#FFFEFC" }}>
+      <Text style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}>{profiles.some(p => p.id === draft.id) ? "編輯出單機" : "新增出單機"}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 2 }}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>啟用這台出單機</Text><Text style={{ color: C.muted, fontSize: 9 }}>停用後結帳時不會派送列印任務。</Text></View><Switch value={draft.enabled !== false} onValueChange={enabled => patch({ enabled })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft.enabled === false ? "#F4F3F1" : C.orange} /></View>
+      {field("出單機名稱", draft.name, name => patch({ name }))}
+      {option("印表機模式", draft.mode, ["escpos", "tspl"] as const, { escpos: "ESC/POS 連續收據機", tspl: "TSPL 間距貼紙機" }, (mode: PrinterMode) => patch({ mode }))}
+      {draft.mode === "escpos" ? option("紙寬", String(draft.paperWidth ?? 80), ["58", "80"] as const, { "58": "58 mm", "80": "80 mm" }, v => patch({ paperWidth: Number(v) as 58 | 80 })) : <View style={{ flexDirection: "row", gap: 8 }}>{field("寬度 mm", String(draft.labelWidthMm ?? 40), v => patch({ labelWidthMm: Number(v) || 40 }), true)}{field("高度 mm", String(draft.labelHeightMm ?? 30), v => patch({ labelHeightMm: Number(v) || 30 }), true)}{field("間距 mm", String(draft.labelGapMm ?? 2), v => patch({ labelGapMm: Number(v) || 0 }), true)}</View>}
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>列印完整結帳總單（含所有品項與金額）</Text><Text style={{ color: C.muted, fontSize: 9 }}>開啟時忽略分類篩選，列印整筆訂單。</Text></View><Switch value={draft.printFullOrder === true} onValueChange={printFullOrder => patch({ printFullOrder, ...(printFullOrder ? { categoryIds: [] } : {}) })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft.printFullOrder ? C.orange : "#F4F3F1"} /></View>
+      {!draft.printFullOrder && <View style={{ gap: 7 }}><Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>指定列印的餐點分類（多選）</Text>{categories.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{categories.map(category => { const selected = (draft.categoryIds ?? []).includes(category.id); return <Pressable key={category.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onPress={() => toggleCategory(category.id)} style={{ flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: selected ? C.orange : C.line, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 7, backgroundColor: selected ? C.pale : "white" }}><Text style={{ color: selected ? C.orange : C.muted, fontWeight: "900" }}>{selected ? "✓" : "□"}</Text><Text style={{ color: selected ? C.orange : C.ink, fontSize: 10, fontWeight: "800" }}>{category.name}</Text></Pressable>; })}</View> : <Text style={{ color: C.muted, fontSize: 10 }}>尚未建立餐點分類；目前沒有可指定列印的分類。</Text>}</View>}
+      {option("連線方式", draft.connection, ["network", "bluetooth-spp", "usb"] as const, { network: "網口 TCP/IP", "bluetooth-spp": "藍牙已配對設備", usb: "USB Host" }, (connection: PrinterConnection) => { patch({ connection }); setDevices([]); })}
+      {draft.connection === "network" ? <View style={{ flexDirection: "row", gap: 8 }}>{field("印表機區網 IP", draft.host ?? "", host => patch({ host }))}{field("Port（預設 9100）", String(draft.port ?? 9100), v => patch({ port: Number(v) || 9100 }), true)}</View> : transportPicker}
+      <View style={{ flexDirection: "row", gap: 8 }}>{btn("取消", () => { setDraft(null); setDevices([]); })}{btn(busy ? "處理中…" : "確認並保存", () => void saveDraft(), true)}</View>
+    </View>}
+    <View style={{ gap: 7, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC" }}>
+      <Text style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}>未出單補印列表 · {pendingJobs.length} 筆</Text>
+      {pendingJobs.length === 0 ? <Text style={{ color: C.muted, fontSize: 10 }}>目前沒有待補印任務。</Text> : pendingJobs.map(job => <View key={job.id} style={{ gap: 5, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 8 }}><Text style={{ color: C.ink, fontWeight: "800", fontSize: 11 }}>{job.request.profile.name}　·　訂單 {job.request.order.number}</Text><Text style={{ color: C.muted, fontSize: 10 }}>{job.request.lines.map(line => `${line.name} ×${line.quantity}`).join("、")}</Text><Text style={{ color: C.orange, fontSize: 10 }}>失敗原因：{job.lastError ?? "尚未送出完成；可手動重印。"}　·　已嘗試 {job.attempts} 次</Text>{btn(retryingId === job.id ? "正在重印…" : "手動重印此設備", () => void retryJob(job.id), true, retryingId !== null)}</View>)}
     </View>
-  );
-  const chip = (
-    label: string,
-    selected: boolean,
-    onPress: () => void,
-    disabled = false,
-  ) => (
-    <Pressable
-      key={label}
-      disabled={disabled}
-      onPress={onPress}
-      style={{
-        minHeight: 34,
-        borderWidth: 1,
-        borderColor: selected ? "#F4B297" : C.line,
-        backgroundColor: selected ? C.pale : "white",
-        borderRadius: 9,
-        paddingHorizontal: 10,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: disabled ? 0.55 : 1,
-      }}
-    >
-      <Text
-        style={{
-          color: selected ? C.orangeDark : C.ink,
-          fontSize: 10,
-          fontWeight: "800",
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-  const textField = (
-    label: string,
-    value: string,
-    onChangeText: (value: string) => void,
-    placeholder: string,
-    keyboardType: "default" | "numeric" = "default",
-  ) => (
-    <View style={{ flex: 1, gap: 4, minWidth: 90 }}>
-      <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-        {label}
-      </Text>
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        keyboardType={keyboardType}
-        autoCapitalize="none"
-        style={{
-          minHeight: 38,
-          borderWidth: 1,
-          borderColor: C.line,
-          backgroundColor: "white",
-          borderRadius: 9,
-          paddingHorizontal: 9,
-          color: C.ink,
-          fontSize: 11,
-        }}
-      />
-    </View>
-  );
-  const button = (
-    label: string,
-    onPress: () => void,
-    kind: "primary" | "secondary" | "danger" = "secondary",
-    disabled = false,
-  ) => (
-    <Pressable
-      disabled={disabled}
-      onPress={onPress}
-      style={{
-        minHeight: 38,
-        flexGrow: 1,
-        flexBasis: 120,
-        borderRadius: 9,
-        alignItems: "center",
-        justifyContent: "center",
-        paddingHorizontal: 10,
-        backgroundColor: kind === "primary" ? C.orange : "white",
-        borderWidth: kind === "primary" ? 0 : 1,
-        borderColor: kind === "danger" ? "#E7B8AA" : C.line,
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      <Text
-        style={{
-          color:
-            kind === "primary"
-              ? "white"
-              : kind === "danger"
-                ? C.orangeDark
-                : C.ink,
-          fontSize: 11,
-          fontWeight: "900",
-          textAlign: "center",
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-
-  return (
-    <View style={{ gap: 12, paddingBottom: 18 }}>
-      <View
-        style={{
-          backgroundColor: C.warning,
-          borderRadius: 10,
-          padding: 10,
-          borderWidth: 1,
-          borderColor: "#F1E2CD",
-          gap: 3,
-        }}
-      >
-        <Text style={{ color: C.orangeDark, fontSize: 11, fontWeight: "900" }}>
-          Android 原生打印 · 設定只存在本機
-        </Text>
-        <Text style={{ color: C.muted, fontSize: 10, lineHeight: 15 }}>
-          支援 USB Host Bulk OUT、Bluetooth Classic SPP、私有 IPv4 raw
-          TCP。此原生模組需使用自訂 Android APK；Expo Go、iOS 與 Web
-          預覽不能實際傳輸。傳輸回覆不等於印表機確認或實體出紙。
-        </Text>
-      </View>
-
-      {!draft && (
-        <>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <SectionTitle
-              title="已設定打印機"
-              caption={`${profiles.length} 台 · 收據、廚房與標籤設備設定保存在本機`}
-            />
-            <View style={{ flex: 1 }} />
-            {button("＋ 新增打印機", beginAdd, "primary")}
-          </View>
-          {profiles.length === 0 ? (
-            <View
-              style={{
-                backgroundColor: C.paper,
-                borderWidth: 1,
-                borderColor: C.line,
-                borderRadius: 12,
-                padding: 15,
-                gap: 4,
-              }}
-            >
-              <Text style={{ color: C.ink, fontSize: 12, fontWeight: "800" }}>
-                尚未新增打印機
-              </Text>
-              <Text style={{ color: C.muted, fontSize: 10, lineHeight: 15 }}>
-                新增設備後，可選擇連線方式、尋找裝置、測試網路埠並送出 ESC/POS
-                或 TSPL 測試資料。
-              </Text>
-            </View>
-          ) : (
-            profiles.map((profile) => (
-              <View
-                key={profile.id}
-                style={{
-                  backgroundColor: C.paper,
-                  borderWidth: 1,
-                  borderColor: C.line,
-                  borderRadius: 12,
-                  padding: 12,
-                  gap: 8,
-                }}
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "flex-start",
-                    gap: 8,
-                  }}
-                >
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <Text
-                      style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}
-                    >
-                      {profile.name}　
-                      <Text style={{ color: C.orangeDark, fontSize: 10 }}>
-                        {purposeLabel(profile.purpose)}
-                      </Text>
-                    </Text>
-                    <Text style={{ color: C.muted, fontSize: 10 }}>
-                      {profile.model} · {connectionLabel(profile.connection)}
-                    </Text>
-                    <Text
-                      style={{ color: C.muted, fontSize: 10 }}
-                      numberOfLines={2}
-                    >
-                      {summarizeEndpoint(profile)}
-                    </Text>
-                    <Text style={{ color: C.muted, fontSize: 9 }}>
-                      編碼 {profile.encoding}
-                      {profile.connection === "network"
-                        ? ` · TCP ${profile.port ?? 9100}`
-                        : ""}
-                      {profile.purpose === "label"
-                        ? ` · ${profile.labelSize ?? "35x25"} mm`
-                        : ` · ${profile.paperWidth ?? 80} mm`}
-                    </Text>
-                  </View>
-                </View>
-                <View
-                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}
-                >
-                  {button(
-                    "測試送出",
-                    () => void printTest(profile),
-                    "primary",
-                    busy,
-                  )}
-                  {button("編輯", () => beginEdit(profile), "secondary", busy)}
-                  {button(
-                    "刪除",
-                    () => confirmDeleteProfile(profile),
-                    "danger",
-                    busy,
-                  )}
-                </View>
-              </View>
-            ))
-          )}
-        </>
-      )}
-
-      {draft && (
-        <View
-          style={{
-            backgroundColor: C.paper,
-            borderWidth: 1,
-            borderColor: C.line,
-            borderRadius: 12,
-            padding: 12,
-            gap: 11,
-          }}
-        >
-          <SectionTitle
-            title={
-              profiles.some((item) => item.id === draft.id)
-                ? "編輯打印機"
-                : "新增打印機"
-            }
-            caption="儲存設定後仍須實際測試連線與出紙；不會自動假設設備相容。"
-          />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {textField(
-              "顯示名稱",
-              draft.name,
-              (name) => updateDraft({ name }),
-              "例如：收據機 A",
-            )}
-          </View>
-          <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-            打印機型號
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: modelOptionsExpanded }}
-            onPress={() => setModelOptionsExpanded((expanded) => !expanded)}
-            style={{
-              minHeight: 42,
-              borderWidth: 1,
-              borderColor: modelOptionsExpanded ? "#F4B297" : C.line,
-              backgroundColor: "white",
-              borderRadius: 9,
-              paddingHorizontal: 10,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              style={{ color: C.ink, fontSize: 11, fontWeight: "800", flex: 1 }}
-            >
-              {MODEL_OPTIONS.includes(draft.model)
-                ? draft.model
-                : draft.model
-                  ? `自訂型號：${draft.model}`
-                  : "請選擇打印機型號"}
-            </Text>
-            <Text style={{ color: C.orangeDark, fontSize: 11, fontWeight: "900" }}>
-              {modelOptionsExpanded ? "收合 ▲" : "向下滑動選擇 ▼"}
-            </Text>
-          </Pressable>
-          {modelOptionsExpanded ? (
-            <ScrollView
-              nestedScrollEnabled
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator
-              style={{
-                maxHeight: 220,
-                borderWidth: 1,
-                borderColor: C.line,
-                borderRadius: 9,
-                backgroundColor: "white",
-              }}
-              contentContainerStyle={{ padding: 5, gap: 4 }}
-            >
-              {[...MODEL_OPTIONS, CUSTOM_MODEL_OPTION].map((model) => {
-                const isCustomModel = !MODEL_OPTIONS.includes(draft.model);
-                const selected =
-                  model === CUSTOM_MODEL_OPTION
-                    ? isCustomModel
-                    : draft.model === model;
-                return (
-                  <Pressable
-                    key={model}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      updateDraft({
-                        model: model === CUSTOM_MODEL_OPTION ? "" : model,
-                      });
-                      setModelOptionsExpanded(false);
-                    }}
-                    style={{
-                      minHeight: 38,
-                      borderRadius: 7,
-                      paddingHorizontal: 10,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      backgroundColor: selected ? C.pale : "white",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: selected ? C.orangeDark : C.ink,
-                        fontSize: 10,
-                        fontWeight: selected ? "900" : "700",
-                      }}
-                    >
-                      {model}
-                    </Text>
-                    {selected ? (
-                      <Text style={{ color: C.orangeDark, fontSize: 10 }}>
-                        已選
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : null}
-          {!MODEL_OPTIONS.includes(draft.model) && draft.model !== "Other/Host"
-            ? textField(
-                "自訂型號名稱",
-                draft.model,
-                (model) => updateDraft({ model }),
-                "例如：品牌與完整型號",
-              )
-            : null}
-          <Text style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
-            型號只作為設定識別；下拉清單不代表該機型已驗證相容，請依設備手冊及實機測試確認。
-          </Text>
-          <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-            設備用途
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {PURPOSES.map((item) =>
-              chip(item.label, draft.purpose === item.value, () =>
-                updateDraft({ purpose: item.value }),
-              ),
-            )}
-          </View>
-          <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-            連線方式
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {CONNECTIONS.map((item) =>
-              chip(item.label, draft.connection === item.value, () => {
-                updateDraft({ connection: item.value });
-                setUsbDevices([]);
-                setBluetoothDevices([]);
-              }),
-            )}
-          </View>
-
-          {draft.connection === "network" && (
-            <>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {textField(
-                  "印表機私有 IPv4",
-                  draft.host ?? "",
-                  (host) => updateDraft({ host }),
-                  "例如 192.168.1.80",
-                )}
-                {textField(
-                  "TCP 埠",
-                  String(draft.port ?? 9100),
-                  (value) =>
-                    updateDraft({
-                      port: value.trim() ? Number(value) : undefined,
-                    }),
-                  "9100",
-                  "numeric",
-                )}
-              </View>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {button(
-                  busy ? "測試中…" : "測試 TCP 連線",
-                  () => void testNetwork(),
-                  "secondary",
-                  busy,
-                )}
-                <Text
-                  style={{
-                    color: C.muted,
-                    fontSize: 9,
-                    flex: 2,
-                    minWidth: 160,
-                    lineHeight: 14,
-                    alignSelf: "center",
-                  }}
-                >
-                  常見 raw TCP 埠為 9100，但依機型手冊為準；TCP
-                  可達只代表該埠可連線。
-                </Text>
-              </View>
-            </>
-          )}
-
-          {draft.connection === "usb" && (
-            <View style={{ gap: 7 }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {button(
-                  "列舉 USB Host 裝置",
-                  loadUsbDevices,
-                  "secondary",
-                  busy,
-                )}
-                <Text
-                  style={{
-                    color: C.muted,
-                    fontSize: 9,
-                    flex: 2,
-                    minWidth: 160,
-                    lineHeight: 14,
-                    alignSelf: "center",
-                  }}
-                >
-                  請使用 OTG／Host。顯示的 USB 裝置僅為候選；首次傳送可能觸發
-                  Android 權限對話框。
-                </Text>
-              </View>
-              {usbDevices.map((device) => (
-                <Pressable
-                  key={device.deviceName}
-                  onPress={() =>
-                    updateDraft({ usbDeviceName: device.deviceName })
-                  }
-                  style={{
-                    borderWidth: 1,
-                    borderColor:
-                      draft.usbDeviceName === device.deviceName
-                        ? C.orange
-                        : C.line,
-                    borderRadius: 8,
-                    padding: 9,
-                    backgroundColor:
-                      draft.usbDeviceName === device.deviceName
-                        ? C.pale
-                        : "white",
-                  }}
-                >
-                  <Text
-                    style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}
-                  >
-                    {device.productName || device.deviceName}
-                  </Text>
-                  <Text style={{ color: C.muted, fontSize: 9 }}>
-                    {device.manufacturerName || "未知廠牌"} · VID{" "}
-                    {device.vendorId} / PID {device.productId} ·{" "}
-                    {device.interfaceCount} interfaces
-                  </Text>
-                </Pressable>
-              ))}
-              {!!draft.usbDeviceName && (
-                <Text style={{ color: C.green, fontSize: 9 }}>
-                  已選 USB：{draft.usbDeviceName}
-                </Text>
-              )}
-            </View>
-          )}
-
-          {draft.connection === "bluetooth-spp" && (
-            <View style={{ gap: 7 }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {button(
-                  "查看已配對裝置",
-                  () => void loadBluetoothPaired(),
-                  "secondary",
-                  busy,
-                )}
-                {button(
-                  busy ? "搜尋中…" : "搜尋附近 Bluetooth Classic",
-                  () => void scanBluetooth(),
-                  "secondary",
-                  busy,
-                )}
-              </View>
-              <Text style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
-                只支援傳統藍牙 SPP，不支援 BLE GATT。已配對設備可用「查看已配對裝置」；搜尋新設備時請讓印表機進入配對／可被發現狀態。Android 12 以下還需授予位置權限並開啟系統定位；橘點 POS 不會讀取或保存位置。
-              </Text>
-              {bluetoothDevices.map((device) => (
-                <Pressable
-                  key={device.address}
-                  onPress={() =>
-                    updateDraft({
-                      bluetoothName: device.name,
-                      bluetoothAddress: device.address,
-                    })
-                  }
-                  style={{
-                    borderWidth: 1,
-                    borderColor:
-                      draft.bluetoothAddress === device.address
-                        ? C.orange
-                        : C.line,
-                    borderRadius: 8,
-                    padding: 9,
-                    backgroundColor:
-                      draft.bluetoothAddress === device.address
-                        ? C.pale
-                        : "white",
-                  }}
-                >
-                  <Text
-                    style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}
-                  >
-                    {device.name || "未命名裝置"}
-                  </Text>
-                  <Text style={{ color: C.muted, fontSize: 9 }}>
-                    {device.address} · {device.bonded ? "已配對" : "附近裝置"}
-                  </Text>
-                </Pressable>
-              ))}
-              {!!draft.bluetoothAddress && (
-                <Text style={{ color: C.green, fontSize: 9 }}>
-                  已選擇：{draft.bluetoothName} · {draft.bluetoothAddress}
-                </Text>
-              )}
-            </View>
-          )}
-
-          {draft.purpose !== "label" ? (
-            <>
-              <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-                收據／廚房紙寬
-              </Text>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                {([58, 80] as const).map((width) =>
-                  chip(`${width} mm`, draft.paperWidth === width, () =>
-                    updateDraft({ paperWidth: width }),
-                  ),
-                )}
-              </View>
-              <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-                文字編碼
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {ENCODINGS.map((encoding) =>
-                  chip(encoding, draft.encoding === encoding, () =>
-                    updateDraft({ encoding }),
-                  ),
-                )}
-              </View>
-              <Text style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
-                Big5／GB18030／UTF-8 的實際支援依型號及字庫而異。ESC/POS code
-                page 需依印表機手冊選擇；轉碼成功不保證能正確印出中文字。
-              </Text>
-              {textField(
-                "ESC/POS code page（選填）",
-                draft.codePage === undefined ? "" : String(draft.codePage),
-                (value) =>
-                  updateDraft({
-                    codePage: value.trim() ? Number(value) : undefined,
-                  }),
-                "依手冊，例如 0",
-                "numeric",
-              )}
-            </>
-          ) : (
-            <>
-              <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-                標籤尺寸
-              </Text>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                {(["35x25", "40x30"] as const).map((size) =>
-                  chip(
-                    `${size.replace("x", " × ")} mm`,
-                    draft.labelSize === size,
-                    () => updateDraft({ labelSize: size }),
-                  ),
-                )}
-              </View>
-              <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-                文字編碼
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {ENCODINGS.map((encoding) =>
-                  chip(encoding, draft.encoding === encoding, () =>
-                    updateDraft({ encoding }),
-                  ),
-                )}
-              </View>
-              <Text style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
-                TSPL
-                字型、CODEPAGE、間隙及定位需依機型手冊調整；本頁提供測試資料，不代表所有標籤機均相容。
-              </Text>
-              <View
-                style={{
-                  borderWidth: 1,
-                  borderColor: C.line,
-                  backgroundColor: "#FCFAF6",
-                  borderRadius: 11,
-                  padding: 10,
-                  gap: 9,
-                }}
-              >
-                <SectionTitle
-                  title="商品標籤模板編輯"
-                  caption="切換欄位、字級與對齊時會立即更新比例預覽；模板隨此標籤機設定保存在本機。"
-                />
-                <ProductLabelTemplateEditor
-                  size={draft.labelSize ?? "35x25"}
-                  value={
-                    draft.labelTemplate ?? createDefaultProductLabelTemplate()
-                  }
-                  onChange={(labelTemplate) => updateDraft({ labelTemplate })}
-                />
-              </View>
-            </>
-          )}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {button("取消", () => setDraft(null))}
-            {button(
-              busy ? "保存中…" : "確認並保存設定",
-              () => void saveDraft(),
-              "primary",
-              busy,
-            )}
-          </View>
-        </View>
-      )}
-
-      {!!notice && (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={{
-            color: noticeIsError ? C.orangeDark : C.green,
-            backgroundColor: noticeIsError ? C.pale : "#EFF7F1",
-            padding: 10,
-            borderRadius: 9,
-            fontSize: 10,
-            fontWeight: "700",
-            lineHeight: 15,
-          }}
-        >
-          {notice}
-        </Text>
-      )}
-    </View>
-  );
+    {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: C.ink, backgroundColor: C.pale, padding: 10, borderRadius: 8, fontSize: 10 }}>{notice}</Text>}
+    {Platform.OS !== "android" && <Text style={{ color: C.muted, fontSize: 10 }}>原生列印設備掃描與傳輸僅支援 Android；其他平台可管理設定。</Text>}
+  </View>;
 }

@@ -1,0 +1,25 @@
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+OUT=Path('/home/ubuntu/orangepos/manual_build/screenshots')
+with sync_playwright() as p:
+ b=p.chromium.connect_over_cdp('http://127.0.0.1:9222'); page=b.contexts[0].pages[0]; page.set_viewport_size({'width':1920,'height':1080})
+ def shot(name):
+  page.wait_for_timeout(500); page.screenshot(path=str(OUT/name)); print('SAVED',name)
+ def click_text(txt): page.get_by_text(txt,exact=True).last.click(force=True,timeout=10000); page.wait_for_timeout(400)
+ def open_panel(label): page.get_by_role('button',name=label).click(force=True,timeout=10000); page.wait_for_timeout(600)
+ def close_modal(): click_text('×')
+ if page.get_by_text('×',exact=True).count(): close_modal()
+ open_panel('分類管理')
+ print('CATEGORY LIST',page.locator('body').inner_text()[-700:]); shot('05-category-list.png')
+ click_text('＋ 新增分類')
+ print('CATEGORY FORM INPUTS',page.locator('input:visible').count(),page.locator('textarea:visible').count()); shot('06-category-add-form.png')
+ print('INPUT ATTRS',page.locator('input:visible').evaluate_all('(xs)=>xs.map(x=>({ph:x.placeholder,val:x.value,aria:x.getAttribute("aria-label")}))'))
+ page.locator('input:visible').last.fill('示範分類')
+ click_text('儲存')
+ print('CATEGORY SAVED',page.locator('body').inner_text()[-800:]); shot('07-category-created.png')
+ close_modal()
+ open_panel('商品管理')
+ print('PRODUCT LIST',page.locator('body').inner_text()[-1300:]); shot('08-product-list.png')
+ click_text('＋ 新增商品')
+ print('PRODUCT INPUTS',page.locator('input:visible').count(),page.locator('textarea:visible').count()); print('INPUT ATTRS',page.locator('input:visible').evaluate_all('(xs)=>xs.map(x=>({ph:x.placeholder,val:x.value,aria:x.getAttribute("aria-label")}))')); print(page.locator('body').inner_text()[-1100:]); shot('09-product-add-form.png')
+ b.close()

@@ -1,0 +1,10 @@
+{
+  "entry": "main.typ",
+  "metadata": {
+    "author": "橘點 POS",
+    "subtitle": "繁體中文圖文版｜不含打印機設定",
+    "title": "橘點 POS 操作手冊"
+  },
+  "mode": "report",
+  "theme": "report-theme.typ"
+}

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 23;
+export const POS_BACKUP_VERSION = 27;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -28,6 +28,22 @@ const lineSchema = z.object({
   choices: z.array(choiceSchema).max(100),
 }).strict();
 const orderStatusSchema = z.enum(["待接單", "已接單", "已結帳", "已反結帳", "已退貨"]);
+const employeeRoleSchema = z.enum(["owner", "manager", "cashier", "viewer"]);
+const auditEventSchema = z.object({
+  id,
+  occurredAt: z.string().datetime(),
+  employeeId: id,
+  employeeName: z.string().min(1).max(200),
+  role: employeeRoleSchema,
+  action: z.enum(["employee.create", "employee.disable", "employee.restore", "employee.role.change", "price.change", "order.checkout", "order.void", "order.return", "refund.record", "qr.reject", "handover.record", "settings.change", "backup.restore", "cash-drawer.command"]),
+  summary: z.string().max(2000),
+  targetType: z.string().max(100).optional(),
+  targetId: z.string().max(200).optional(),
+  reason: z.string().max(2000).optional(),
+  before: z.string().max(10000).optional(),
+  after: z.string().max(10000).optional(),
+  result: z.enum(["success", "failed", "unsupported"]).optional(),
+}).strict();
 const cashDrawerOperationSchema = z.object({
   id,
   recordedAt: z.string().datetime(),
@@ -38,6 +54,7 @@ const cashDrawerOperationSchema = z.object({
   message: z.string().max(1000),
 }).strict();
 const fontSizeSchema = z.enum(["small", "medium", "large"]);
+const productDisplayFontSizeSchema = z.enum(["small", "medium", "large", "extraLarge", "xxLarge"]);
 const printerLayoutSchema = z.object({
   fontSize: fontSizeSchema,
   productFontSize: fontSizeSchema,
@@ -84,6 +101,55 @@ const printerSettingsSchema = z.object({
 const printerProfileSchema = z.object({
   id,
   name: z.string().max(200),
+  enabled: z.boolean().optional(),
+  printFullOrder: z.boolean().optional(),
+  categoryIds: z.array(id).max(500).optional(),
+  mode: z.enum(["escpos", "tspl"]),
+  connection: z.enum(["usb", "bluetooth-spp", "network"]),
+  host: z.string().max(100).optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  bluetoothName: z.string().max(200).optional(),
+  bluetoothAddress: z.string().max(100).optional(),
+  usbDeviceId: z.string().max(300).optional(),
+  usbDeviceName: z.string().max(300).optional(),
+  usbVendorId: z.number().int().min(0).max(65535).optional(),
+  usbProductId: z.number().int().min(0).max(65535).optional(),
+  paperWidth: z.union([z.literal(58), z.literal(80)]).optional(),
+  labelWidthMm: z.number().int().min(1).max(250).optional(),
+  labelHeightMm: z.number().int().min(1).max(500).optional(),
+  labelGapMm: z.number().int().min(0).max(50).optional(),
+}).strict();
+const printerBatchJobSchema = z.object({
+  id,
+  profile: printerProfileSchema,
+  order: z.object({
+    id,
+    number: z.string().max(200),
+    createdAt: z.string().datetime(),
+    mode: z.enum(["內用", "外帶", "電話"]),
+    tableName: z.string().max(200).optional(),
+    pickupNumber: z.string().max(100).optional(),
+    note: z.string().max(2000),
+    received: amount,
+    change: amount,
+    totalAmount: amount,
+    storeName: z.string().max(200).optional(),
+  }).strict(),
+  lines: z.array(lineSchema).min(1).max(1000),
+  printFullOrder: z.boolean(),
+}).strict();
+const pendingPrinterJobSchema = z.object({
+  id,
+  request: printerBatchJobSchema,
+  status: z.enum(["sending", "pending"]),
+  queuedAt: z.string().datetime(),
+  attempts: z.number().int().nonnegative(),
+  lastAttemptAt: z.string().datetime(),
+  lastError: z.string().max(2000).optional(),
+}).strict();
+const legacyPrinterProfileSchema = z.object({
+  id,
+  name: z.string().max(200),
   model: z.string().max(200),
   purpose: z.enum(["receipt", "kitchen", "label"]),
   connection: z.enum(["usb", "bluetooth-spp", "network"]),
@@ -116,6 +182,7 @@ const stateSchema = z.object({
     groupIds: z.array(id).max(500),
     active: z.boolean(),
     printLabel: z.boolean().optional(),
+    kitchenPrinterIds: z.array(id).max(100).optional(),
   }).strict()).max(10000),
   groups: z.array(z.object({
     id,
@@ -142,8 +209,9 @@ const stateSchema = z.object({
       totalAmount: amount,
     }).strict()).max(10000).optional(),
   }).strict()).max(100000).optional(),
-  employees: z.array(z.object({ id, employeeNumber: z.string().min(1).max(100), name: z.string().min(1).max(200), active: z.boolean().optional() }).strict()).max(1000).optional(),
+  employees: z.array(z.object({ id, employeeNumber: z.string().min(1).max(100), name: z.string().min(1).max(200), active: z.boolean().optional(), role: employeeRoleSchema.optional() }).strict()).max(1000).optional(),
   attendanceRecords: z.array(z.object({ id, employeeId: id, clockIn: z.string().datetime(), clockOut: z.string().datetime().optional() }).strict()).max(1000000).optional(),
+  auditEvents: z.array(auditEventSchema).max(1000000).optional(),
   activeQrOrderId: id.optional(),
   merchantProfile: z.object({
     businessName: z.string().max(200),
@@ -153,9 +221,12 @@ const stateSchema = z.object({
     address: z.string().max(500),
     taxId: z.string().max(50),
   }).strict().optional(),
-  productDisplay: z.object({ showImages: z.boolean(), fontSize: z.enum(["small", "medium", "large"]) }).strict().optional(),
-  screenDisplay: z.object({ density: z.enum(["compact", "standard", "comfortable"]), orientation: z.enum(["landscape", "portrait"]).optional() }).strict().optional(),
-  printerProfiles: z.array(printerProfileSchema).max(100).optional(),
+  productDisplay: z.object({ showImages: z.boolean(), fontSize: productDisplayFontSizeSchema }).strict().optional(),
+  screenDisplay: z.object({ density: z.enum(["compact", "standard", "comfortable"]), orientation: z.enum(["landscape", "portrait"]).optional(), cashierFontSize: productDisplayFontSizeSchema.optional() }).strict().optional(),
+  pickupNumberStart: z.number().int().min(1).max(999999).optional(),
+  pickupNumberNext: z.object({ "內用": z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), "外帶": z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), "電話": z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict().optional(),
+  printerProfiles: z.array(z.union([printerProfileSchema, legacyPrinterProfileSchema])).max(100).optional(),
+  pendingPrinterJobs: z.array(pendingPrinterJobSchema).max(1000).optional(),
   einvoiceSettings: z.object({ integrationMode: z.enum(["none", "turnkey", "service-center"]), providerName: z.string().max(200), environment: z.enum(["test", "production"]) }).strict().optional(),
   printerSettings: printerSettingsSchema.optional(),
   cashDrawerCommandCount: z.number().int().nonnegative().optional(),
@@ -199,7 +270,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

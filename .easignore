@@ -1,0 +1,36 @@
+# Dependencies and generated output
+node_modules/
+.pnpm-store/
+.expo/
+dist/
+web-build/
+.android/
+android/
+ios/
+.kotlin/
+.cache/
+.webdev/
+
+# Local secrets and environment files
+.env
+.env.*
+*.pem
+*.key
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+
+# Local-only manuals and historical manual build artifacts (leave untracked)
+manual_build/
+橘點POS操作手冊_繁體中文-review/
+橘點POS操作手冊_繁體中文.pdf
+橘點POS操作手冊_繁體中文.verify.json
+
+# IDE, logs, and OS files
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
+*.tsbuildinfo

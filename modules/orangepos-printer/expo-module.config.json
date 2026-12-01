@@ -1,6 +1,4 @@
 {
   "platforms": ["android"],
-  "android": {
-    "modules": ["com.orangepos.printer.OrangePosPrinterModule"]
-  }
+  "android": { "modules": ["com.orangepos.printer.OrangePosPrinterModule"] }
 }
