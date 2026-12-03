@@ -54,6 +54,7 @@ function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
 }
 
 type TsplText = { x: number; y: number; sx: number; sy: number; text: string; bold: boolean };
+type TsplRule = { x: number; y: number; width: number; height: number };
 function parseTspl(payload: string): TsplText[] {
   const parsed: TsplText[] = [];
   for (const command of payload.split("\r\n")) {
@@ -65,6 +66,20 @@ function parseTspl(payload: string): TsplText[] {
     else parsed.push(entry);
   }
   return parsed;
+}
+
+function parseTsplRules(payload: string): TsplRule[] {
+  return payload.split("\r\n").flatMap((command) => {
+    const match = command.match(/^BAR (-?\d+),(-?\d+),(\d+),(\d+)$/);
+    return match
+      ? [{
+          x: Number(match[1]),
+          y: Number(match[2]),
+          width: Number(match[3]),
+          height: Number(match[4]),
+        }]
+      : [];
+  });
 }
 
 function escScale(size: EscPosFontSize): { x: number; y: number } {
@@ -117,8 +132,10 @@ export function PrinterLayoutPreview({ profile, merchantProfile }: { profile: Pr
   const displayScale = displayedWidth / widthDots;
   const safeMargin = 16;
   const texts = parseTspl(payload);
+  const rules = parseTsplRules(payload);
   return <View onLayout={(event) => setAvailableWidth(event.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: "100%", alignItems: "center", gap: 7, overflow: "hidden" }}>
     <View style={{ width: "100%", maxWidth: widthDots, aspectRatio: width / height, borderWidth: 1, borderColor: "#BDB6AC", borderRadius: 4, backgroundColor: "#FFF", overflow: "hidden", position: "relative", elevation: 1 }}>
+      {rules.map((rule, index) => <View key={`rule-${index}-${rule.x}-${rule.y}`} pointerEvents="none" style={{ position: "absolute", left: rule.x * displayScale, top: rule.y * displayScale, width: rule.width * displayScale, height: Math.max(1, rule.height * displayScale), backgroundColor: ink }} />)}
       {texts.map((item, index) => {
         const horizontalPosition = (item.x / widthDots) * 100;
         const verticalPosition = (item.y / heightDots) * 100;

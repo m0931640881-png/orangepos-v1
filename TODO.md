@@ -123,3 +123,11 @@
 - [x] 新增網路、Bluetooth Classic SPP 與 USB 橋接 payload 測試，確認原生輸入物件不含 undefined；ESC/POS 字級重設改到換行後執行，放大字級行先依實際高度進紙，後續列的 Y 位置隨之推移。新增行距命令順序回歸測試。
 - [x] `pnpm check` 通過；Vitest 32 個測試檔通過、231 passed、1 個既有測試 skipped。Expo 設定解析為 version 1.0.10／Android versionCode 10，EAS `tablet-apk` profile 解析成功。
 - [ ] 本次修正未執行 Android Gradle／Kotlin 編譯（改動限於 TypeScript 與 bridge payload）；本 Session 的 `ANDROID_HOME`／`ANDROID_SDK_ROOT` 未設定，雖存在根目錄 Gradle wrapper 與 SDK 目錄，仍不以此宣稱原生編譯通過。修正版仍需以 Dashboard 建置 APK 並在平板與實體印表機測試；單元測試不等同原生模組執行或真實出紙驗收。
+
+
+## 照片版型與牌號輸出修正（2026-12-03）
+- [x] ESC/POS 內用收據與廚房單保留桌號並加印牌號；外帶／電話單原有牌號輸出維持不變；標籤右上仍顯示牌號，使用牌號欄位，無牌號時回退至訂單號。
+- [x] TSPL 標籤依實物照片排列：左上店名、右上牌號；商品名稱與客製內容置左、NT$ 單價置右；以 TSPL `BAR` 分段繪製上下虛線；底部電話與杯數序號同列，窄版改用「電話」短標籤以免完整電話號碼被截斷；版型預覽同步繪出相同分隔線。
+- [x] 新增 formatter 回歸測試涵蓋內用收據／廚房單牌號、外帶既有牌號、TSPL 標籤牌號／NT$ 價格／虛線／電話完整性及每杯序號。
+- [x] 驗證：`pnpm check` 通過；`pnpm test` 為 32 個測試檔通過、232 passed、1 個既有測試 skipped；`git diff --check` 通過；Expo config 為 version 1.0.11／Android versionCode 11。
+- [ ] Android 平板及實體 ESC/POS／TSPL 印表機實際出紙、牌號可讀性、分隔線與標籤內容定位仍待實機驗收；自動化 formatter 測試不等同實際出紙驗收。

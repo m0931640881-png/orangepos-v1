@@ -61,6 +61,7 @@ describe("共用印表機 formatter", () => {
     expect(receipt).toContain("\x1b@");
     expect(receipt).toContain("橘點餐廳");
     expect(receipt).toContain("桌號 A03");
+    expect(receipt).toContain("牌號 07");
     expect(receipt).toContain("電話：0912345678");
     expect(receipt).toContain("少冰");
     expect(receipt).toContain("應收：$310");
@@ -123,10 +124,20 @@ describe("共用印表機 formatter", () => {
       printFullOrder: false,
     });
     expect(kitchen).toContain("吧台機");
+    expect(kitchen).toContain("牌號 07");
     expect(kitchen).toContain("珍珠奶茶 x 2");
     expect(kitchen).toContain("少冰");
     expect(kitchen).not.toContain("$");
     expect(kitchen).not.toContain("$75");
+  });
+
+  it("外帶 ESC/POS 單保留原有牌號輸出", () => {
+    const takeaway = formatPrinterJob({
+      ...baseJob,
+      order: { ...baseJob.order, mode: "外帶", tableName: undefined },
+    });
+    expect(takeaway).toContain("外帶");
+    expect(takeaway).toContain("牌號 07");
   });
 
   it("收據與廚房單最上方以放大粗體顯示原站代印標記", () => {
@@ -178,15 +189,18 @@ describe("共用印表機 formatter", () => {
       },
     });
     expect(tspl.startsWith("SIZE 40 mm,30 mm\r\nGAP 2 mm,0 mm\r\n")).toBe(true);
-    expect(tspl).toContain("訂購電話：02-12345678");
-    expect(tspl).toContain("地址：台北市中山區");
+    expect(tspl).toContain("電話：02-12345678");
+    expect(tspl).toContain('"牌號：07"');
+    expect(tspl).toContain('"NT$75"');
+    expect(tspl).toContain("BAR ");
+    expect(tspl).not.toContain("地址：");
     expect(tspl).toContain("(1/2)");
     expect(tspl).toContain("(2/2)");
     expect(tspl.match(/PRINT 1,1\r\n/g)).toHaveLength(2);
     expect(tspl.replace(/\r\n/g, "")).not.toContain("\n");
   });
 
-  it("TSPL 的每個文字座標均以 offset mm × 8 dots 偏移，包含底部地址與序號列", () => {
+  it("TSPL 的文字與分隔線座標均以 offset mm × 8 dots 偏移，底部同列電話與序號", () => {
     const tspl = formatPrinterJob({
       ...baseJob,
       profile: {
@@ -202,13 +216,11 @@ describe("共用印表機 formatter", () => {
       },
     });
     expect(tspl).toContain('TEXT 24,0,"TST24.BF2",0,1,1,"橘點餐廳"');
-    expect(tspl).toContain('TEXT 24,52,"TST24.BF2",0,1,2,"珍珠奶茶"');
+    expect(tspl).toContain('TEXT 24,56,"TST24.BF2",0,1,2,"珍珠奶茶"');
     expect(tspl).toContain(
-      'TEXT 24,156,"TST24.BF2",0,1,1,"訂購電話：02-12345678"',
+      'TEXT 24,184,"TST24.BF2",0,1,1,"電話：02-12345678"',
     );
-    expect(tspl).toContain(
-      'TEXT 24,184,"TST24.BF2",0,1,1,"地址：台北市中山區"',
-    );
+    expect(tspl).toContain('BAR 24,180,6,1\r\n');
     expect(tspl).toContain("DIRECTION 1\r\nCODEPAGE 950\r\nCLS\r\n");
   });
 

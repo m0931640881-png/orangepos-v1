@@ -137,10 +137,13 @@ function formatEscPos(job: PrinterBatchJob): string {
   const title = cleanText(job.order.storeName || "橘點 POS");
   const number = cleanText(job.order.number);
   const phone = cleanText(job.order.phoneNumber);
+  const pickupNumber = job.order.pickupNumber
+    ? `　牌號 ${cleanText(job.order.pickupNumber)}`
+    : "";
   const tableOrPickup =
     job.order.mode === "內用"
-      ? `內用　桌號 ${cleanText(job.order.tableName || "未指定")}`
-      : `${job.order.mode}${job.order.pickupNumber ? `　牌號 ${cleanText(job.order.pickupNumber)}` : ""}`;
+      ? `內用　桌號 ${cleanText(job.order.tableName || "未指定")}${pickupNumber}`
+      : `${job.order.mode}${pickupNumber}`;
   const note = cleanText(job.order.note);
   const isReceipt = job.printFullOrder;
   if (job.delegatedFromName)
@@ -278,6 +281,20 @@ function tsplLabel(
     "CODEPAGE 950\r\n",
     "CLS\r\n",
   ];
+  const addDashedRule = (atY: number) => {
+    const drawY = y(atY);
+    const drawLeft = x(margin);
+    const drawRight = x(rightLimit);
+    if (drawY < 0 || drawY >= heightDots || drawLeft < 0 || drawRight > widthDots) {
+      throw new Error(
+        "目前貼紙尺寸或 X/Y 偏移會使分隔線超出紙張範圍；請調整貼紙尺寸或偏移量。",
+      );
+    }
+    for (let segmentX = margin; segmentX < rightLimit; segmentX += 12) {
+      const segmentWidth = Math.min(6, rightLimit - segmentX);
+      commands.push(`BAR ${x(segmentX)},${drawY},${segmentWidth},1\r\n`);
+    }
+  };
   const addText = (
     value: string,
     atX: number,
@@ -320,15 +337,16 @@ function tsplLabel(
   const [storeXScale, storeYScale] = scaleTuple(storeScale);
   const [, pickupYScale] = scaleTuple(pickupScale);
   const headerY = TSPL_LABEL_POSITIONS.headerY;
-  const verticalGap = heightDots <= 200 ? 0 : 4;
+  const verticalGap = 4;
   const headerBottom = headerY + Math.max(24 * storeYScale, 24 * pickupYScale);
-  const productY = headerBottom + verticalGap;
+  const headerRuleY = headerBottom + 2;
+  const productY = headerBottom + verticalGap + 4;
   const productScale = profile.labelProductScale ?? "1x2";
   const [, productYScale] = scaleTuple(productScale);
   const productBottom = productY + 24 * productYScale;
   const choicesY = productBottom + verticalGap;
   const choiceScale = profile.labelChoicesScale ?? "1x";
-  const [, choiceYScale] = scaleTuple(choiceScale);
+  const [choiceYScale] = scaleTuple(choiceScale);
   const choices = item.choices
     .map(
       (choice) =>
@@ -340,14 +358,15 @@ function tsplLabel(
   const footerScale = profile.labelFooterScale ?? "1x";
   const [footerXScale, footerYScale] = scaleTuple(footerScale);
   const footerLineHeight = 24 * footerYScale;
-  const footerAddressY = heightDots - margin - footerLineHeight;
-  const footerPhoneY = footerAddressY - footerLineHeight - verticalGap;
+  const footerY = heightDots - margin - footerLineHeight;
+  const footerRuleY = footerY - verticalGap;
   const contentBottom = choiceText ? choicesBottom : productBottom;
-  if (contentBottom > footerPhoneY) {
+  if (contentBottom > footerRuleY - 2) {
     throw new Error(
-      "目前貼紙高度無法容納所選字級與客製、底部兩行資訊；請降低字級或增加貼紙高度。",
+      "目前貼紙高度無法容納所選字級與客製、底部電話序號列；請降低字級或增加貼紙高度。",
     );
   }
+  addDashedRule(headerRuleY);
   const storeText = safeTsplText(job.order.storeName || "橘點 POS", 40);
   const pickupText = `牌號：${safeTsplText(job.order.pickupNumber || job.order.number, 18)}`;
   const [pickupXScale] = scaleTuple(pickupScale);
@@ -373,7 +392,7 @@ function tsplLabel(
 
   const [productXScale] = scaleTuple(productScale);
   const product = safeTsplText(item.name);
-  const price = `$${Math.round(lineUnitTotal(item))}`;
+  const price = `NT$${Math.round(lineUnitTotal(item))}`;
   const [priceXScale] = scaleTuple("1x");
   const priceWidth = tsplTextWidth(price, priceXScale);
   const productAvailable = Math.max(
@@ -386,30 +405,33 @@ function tsplLabel(
   addText(choiceText, margin, y(choicesY), choiceScale, false);
 
   const sequenceText = `(${serial}/${count})`;
-  const addressWidth = Math.max(
+  const phoneWidth = Math.max(
     12,
     rightLimit - margin - tsplTextWidth(sequenceText, footerXScale) - 4,
   );
+  const phoneNumber = safeTsplText(job.order.storePhone || "");
+  const detailedPhoneText = `訂購電話：${phoneNumber}`;
+  const phoneText =
+    tsplTextWidth(detailedPhoneText, footerXScale) <= phoneWidth
+      ? detailedPhoneText
+      : `電話：${phoneNumber}`;
+  if (tsplTextWidth(phoneText, footerXScale) > phoneWidth) {
+    throw new Error(
+      "店家電話與杯數序號無法同列；請縮小底部字級或增加貼紙寬度。",
+    );
+  }
+  addDashedRule(footerRuleY);
   addText(
-    `訂購電話：${safeTsplText(job.order.storePhone || "")}`,
+    phoneText,
     margin,
-    y(footerPhoneY),
+    y(footerY),
     footerScale,
     false,
     false,
-    true,
+    false,
+    phoneWidth,
   );
-  addText(
-    `地址：${safeTsplText(job.order.storeAddress || "")}`,
-    margin,
-    y(footerAddressY),
-    footerScale,
-    false,
-    false,
-    false,
-    addressWidth,
-  );
-  addText(sequenceText, 0, y(footerAddressY), footerScale, true, true);
+  addText(sequenceText, 0, y(footerY), footerScale, true, true);
   void now;
   return `${commands.join("")}PRINT 1,1\r\n`;
 }
