@@ -89,6 +89,7 @@ export const createDefaultProductLabelTemplate = (): ProductLabelTemplate => ({
 });
 export type PrinterMode = "escpos" | "tspl";
 export type PrinterConnection = "usb" | "bluetooth-spp" | "network";
+export type PrinterOrderSource = "桌邊掃碼" | "線上點餐" | "現場點餐";
 export type EscPosFontSize = "standard" | "doubleHeight" | "doubleWidthHeight";
 export type EscPosFontWeight = "bold" | "regular";
 export type TsplFontScale = "1x" | "1x2" | "2x2";
@@ -133,7 +134,7 @@ export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "uni
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
-  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string };
+  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: PrinterOrderSource };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
   delegatedFromName?: string;
@@ -329,6 +330,7 @@ function normalizePendingPrinterJobs(value: unknown): PendingPrinterJob[] {
         ...(typeof rawOrder.storeName === "string" ? { storeName: rawOrder.storeName.slice(0, 200) } : {}),
         ...(typeof rawOrder.storePhone === "string" ? { storePhone: rawOrder.storePhone.slice(0, 100) } : {}),
         ...(typeof rawOrder.storeAddress === "string" ? { storeAddress: rawOrder.storeAddress.slice(0, 500) } : {}),
+        ...(rawOrder.sourceLabel === "桌邊掃碼" || rawOrder.sourceLabel === "線上點餐" || rawOrder.sourceLabel === "現場點餐" ? { sourceLabel: rawOrder.sourceLabel } : {}),
       },
       lines,
       printFullOrder: rawRequest.printFullOrder === true,

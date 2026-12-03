@@ -6,6 +6,7 @@ import { emailSalesDocuments } from "@/lib/pos/sales-documents-email";
 import { filterSalesDocumentsByDateRange, getDefaultSalesDocumentDateRange, getMaximumSalesDocumentEndDate, getSalesDocumentOrders, localDateStart } from "@/lib/pos/sales-documents-query";
 import { buildSalesDocumentWorkbook, getSalesDocumentEmailBody, getSalesDocumentEmailSubject, getSalesDocumentFileName } from "@/lib/pos/sales-documents-workbook";
 import { lineTotal, money } from "@/lib/pos/types";
+import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
 
 type Filter = (typeof ORDER_FILTERS)[number];
@@ -15,6 +16,7 @@ type SalesDocumentsProps = {
   emailGroups: EmailRecipientGroups;
   onStatusChange: (orderId: string) => Promise<void>;
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
+  onReprint: (order: Order, kind: PrinterReprintKind) => Promise<void>;
 };
 
 const statusColors: Record<OrderStatus, { background: string; text: string }> = {
@@ -52,7 +54,7 @@ function ActionButton({ label, onPress, tone = "normal" }: { label: string; onPr
 const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
 
-export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemReturn }: SalesDocumentsProps) {
+export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemReturn, onReprint }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
   const [emailGroup, setEmailGroup] = useState<0 | 1>(0);
@@ -159,6 +161,20 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
     }
   };
 
+  const reprint = async (kind: PrinterReprintKind) => {
+    if (!selectedOrder || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onReprint(selectedOrder, kind);
+      setError(`${kind === "receipt" ? "收據" : kind === "kitchen" ? "廚房單" : "標籤"}補印任務已保存並派送；如設備離線，可至出單機管理重試。`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "補印任務建立失敗，請檢查出單機設定。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const backToList = () => {
     setView("list");
     setSelectedOrderId(null);
@@ -255,6 +271,9 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
         <Text style={styles.sectionTitle}>狀態歷程</Text>
         {history.map((event, index) => <View key={`${event.status}-${event.changedAt}-${index}`} style={styles.historyRow}><View style={styles.historyDot}/><Text style={styles.metaText}>{event.status}　{orderTime(event.changedAt)}</Text></View>)}
         <View style={styles.detailActions}>
+          <ActionButton label="▤　補印收據" onPress={() => void reprint("receipt")}/>
+          <ActionButton label="☷　補印廚房單" onPress={() => void reprint("kitchen")}/>
+          <ActionButton label="▧　補印標籤" onPress={() => void reprint("label")}/>
           {status === "已結帳" ? <ActionButton label="↶　反結帳" tone="danger" onPress={() => askForStatusChange("已反結帳")}/> : null}
           <ActionButton label="▣　單據預覽" onPress={() => setView("receipt")}/>
         </View>

@@ -3,7 +3,9 @@ import type { Order, PrinterProfile, Product } from "../lib/pos/types";
 import {
   createPrinterBatchJobs,
   enqueuePrinterRequests,
+  removePendingPrinterJobsForDeletedProfiles,
   preparePrinterRetry,
+  selectPrintersForReprint,
   settlePrinterRequests,
 } from "../lib/pos/printer-routing";
 
@@ -188,5 +190,31 @@ describe("結帳多機分單與補印佇列", () => {
       "2026-12-01T00:02:01.000Z",
     );
     expect(queue).toEqual([]);
+  });
+});
+
+describe("銷售單據補印與印表機刪除", () => {
+  const receipt = profile({ id: "receipt", printFullOrder: true });
+  const kitchen = profile({ id: "kitchen", printFullOrder: false, categoryIds: ["drink", "hot"] });
+  const label = profile({ id: "label", mode: "tspl" });
+  const disabledLabel = profile({ id: "disabled-label", mode: "tspl", enabled: false });
+
+  it("依收據機、廚房機及標籤機用途選取已啟用設備", () => {
+    const profiles = [receipt, kitchen, label, disabledLabel];
+    expect(selectPrintersForReprint(profiles, "receipt").map((item) => item.id)).toEqual(["receipt"]);
+    expect(selectPrintersForReprint(profiles, "kitchen").map((item) => item.id)).toEqual(["kitchen"]);
+    expect(selectPrintersForReprint(profiles, "label").map((item) => item.id)).toEqual(["label"]);
+  });
+
+  it("刪除印表機時只清除其補印任務並保留其他設備任務", () => {
+    const profiles = [receipt, kitchen];
+    const requests = createPrinterBatchJobs(order, profiles, products);
+    const queued = enqueuePrinterRequests(requests, "2026-12-03T00:00:00.000Z");
+    const remaining = removePendingPrinterJobsForDeletedProfiles(
+      profiles,
+      [kitchen],
+      queued,
+    );
+    expect(remaining.map((job) => job.request.profile.id)).toEqual(["kitchen"]);
   });
 });

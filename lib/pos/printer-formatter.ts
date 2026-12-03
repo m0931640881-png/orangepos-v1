@@ -5,6 +5,7 @@ import {
   type PrinterBatchJob,
   type TsplFontScale,
 } from "./types";
+import { encodeBig5 } from "./big5-codec";
 
 const ESC = "\x1b";
 const GS = "\x1d";
@@ -69,8 +70,8 @@ function wrapColumns(value: string, columns: number): string[] {
 }
 
 function rightAlign(left: string, right: string, width: number): string {
-  const l = fitColumns(cleanText(left), width);
   const r = fitColumns(cleanText(right), width);
+  const l = fitColumns(cleanText(left), Math.max(0, width - displayWidth(r) - 1));
   return `${l}${" ".repeat(Math.max(1, width - displayWidth(l) - displayWidth(r)))}${r}`;
 }
 
@@ -93,155 +94,163 @@ function formatTime(value: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return cleanText(value);
   const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function fitWithEllipsis(value: string, columns: number): string {
+  const text = cleanText(value);
+  if (displayWidth(text) <= columns) return text;
+  if (columns <= displayWidth("…")) return fitColumns(text, columns);
+  return `${fitColumns(text, columns - displayWidth("…"))}…`;
+}
+
+function stripChoiceAmount(value: string): string {
+  return cleanText(value)
+    .replace(/\s*\(\s*\+?\s*(?:NT\$|\$|＄)?\s*[\d,]+(?:\.\d+)?\s*\)/gi, "")
+    .replace(/\s*[+＋]\s*(?:NT\$|\$|＄)?\s*[\d,]+(?:\.\d+)?/g, "")
+    .trim();
 }
 
 function formatChoice(
   choice: PrinterBatchJob["lines"][number]["choices"][number],
+  includeAmount: boolean,
 ): string {
+  const name = stripChoiceAmount(choice.optionName);
   const quantity = choice.quantity > 1 ? ` ×${choice.quantity}` : "";
-  return `${cleanText(choice.optionName)}${quantity}`;
+  const amount = Math.round(choice.unitPrice * choice.quantity);
+  const price = includeAmount && amount > 0 ? ` (+${amount})` : includeAmount && amount < 0 ? ` (${amount})` : "";
+  return `${name}${quantity}${price}`;
 }
 
-function formatChoices(line: PrinterBatchJob["lines"][number]): string[] {
-  return line.choices.map((choice) => `  ${formatChoice(choice)}`);
+function compactReceiptChoices(
+  choices: string[],
+  maxColumns: number,
+): string[] {
+  if (!choices.length) return [];
+  const indent = "  ";
+  const expanded = `${indent}${choices.join("、")}`;
+  if (displayWidth(expanded) <= maxColumns) return [expanded];
+
+  const compact = choices.map((choice) => choice.replace(/\s+/g, ""));
+  const joined = `${indent}${compact.join(",")}`;
+  if (displayWidth(joined) <= maxColumns) return [joined];
+
+  for (let kept = compact.length - 1; kept >= 0; kept -= 1) {
+    const omitted = compact.length - kept;
+    const suffix = `...+${omitted}項`;
+    const prefix = compact.slice(0, kept).join(",");
+    const candidate = `${indent}${prefix ? `${prefix},` : ""}${suffix}`;
+    if (displayWidth(candidate) <= maxColumns) return [candidate];
+  }
+  return [`${indent}...+${choices.length}項`];
+}
+
+function formatKitchenChoiceRows(
+  choices: string[],
+  maxColumns = 46,
+): string[] {
+  return choices.flatMap((choice) =>
+    wrapColumns(choice, Math.max(1, maxColumns - 2)).map((row) => `  ${row}`),
+  );
+}
+
+function formatOrderContext(job: PrinterBatchJob): string {
+  const parts: string[] = [job.order.mode];
+  if (job.order.tableName) parts.push(`桌號 ${cleanText(job.order.tableName)}`);
+  if (job.order.pickupNumber) parts.push(`牌號 ${cleanText(job.order.pickupNumber)}`);
+  return parts.join(" ／ ");
 }
 
 function formatEscPos(job: PrinterBatchJob): string {
   const profile = job.profile;
   const columns = profile.paperWidth === 58 ? 32 : 48;
-  const margin = Math.max(
-    0,
-    Math.min(6, Math.trunc(profile.receiptLeftMarginSpaces ?? 0)),
-  );
+  const margin = Math.max(0, Math.min(6, Math.trunc(profile.receiptLeftMarginSpaces ?? 0)));
   const width = Math.max(8, columns - margin);
   const titleSize = profile.receiptTitleSize ?? "doubleWidthHeight";
   const titleBold = (profile.receiptTitleWeight ?? "bold") === "bold";
-  const titleColumns = Math.max(
-    4,
-    Math.floor(width / (titleSize === "doubleWidthHeight" ? 2 : 1)),
-  );
+  const titleColumns = Math.max(4, Math.floor(width / (titleSize === "doubleWidthHeight" ? 2 : 1)));
   const itemSize = profile.receiptItemSize ?? "standard";
   const itemBold = (profile.receiptItemWeight ?? "bold") === "bold";
   const itemWidthScale = itemSize === "doubleWidthHeight" ? 2 : 1;
   const prefix = " ".repeat(margin);
-  const lines: string[] = [
-    `${ESC}@`,
-    "\n".repeat(
-      Math.max(0, Math.min(5, Math.trunc(profile.receiptTopFeedLines ?? 0))),
-    ),
-  ];
-  const line = (value: string) => {
-    // Advance the paper while the selected font height is still active. Resetting
-    // before LF makes enlarged text overlap the following row on ESC/POS printers.
-    lines.push(prefix, value, LF, fontCommand("standard"), `${ESC}E\x00`);
+  const feedLines = Math.max(0, Math.min(5, Math.trunc(profile.receiptTopFeedLines ?? 0)));
+  const lines: string[] = [`${ESC}@`, "\x1c&", LF.repeat(feedLines)];
+  const line = (value: string, alignment: "left" | "center" = "left") => {
+    lines.push(`${ESC}a${alignment === "center" ? "\x01" : "\x00"}`, prefix, value, LF, fontCommand("standard"), `${ESC}E\x00`);
   };
   const title = cleanText(job.order.storeName || "橘點 POS");
   const number = cleanText(job.order.number);
   const phone = cleanText(job.order.phoneNumber);
-  const pickupNumber = job.order.pickupNumber
-    ? `　牌號 ${cleanText(job.order.pickupNumber)}`
-    : "";
-  const tableOrPickup =
-    job.order.mode === "內用"
-      ? `內用　桌號 ${cleanText(job.order.tableName || "未指定")}${pickupNumber}`
-      : `${job.order.mode}${pickupNumber}`;
+  const context = formatOrderContext(job);
   const note = cleanText(job.order.note);
+  const sourceLabel = job.order.sourceLabel ?? "現場點餐";
   const isReceipt = job.printFullOrder;
-  if (job.delegatedFromName)
-    line(
-      scaledLine(
-        centered(`【代印：${cleanText(job.delegatedFromName)}】`, width),
-        "doubleHeight",
-        true,
-      ),
-    );
+
+  if (job.delegatedFromName) {
+    line(scaledLine(centered(`【代印：${cleanText(job.delegatedFromName)}】`, width), "doubleHeight", true), "center");
+  }
 
   if (isReceipt) {
-    line(scaledLine(centered(title, titleColumns), titleSize, titleBold));
-    line(centered(`單號：${number}`, width));
-    line(rightAlign(tableOrPickup, "", width));
-    if (job.order.mode === "電話" && phone)
-      line(rightAlign(`電話：${phone}`, "", width));
+    line(scaledLine(centered(title, titleColumns), titleSize, titleBold), "center");
+    line(scaledLine(centered(context, width), "standard", false), "center");
+    line(`訂單來源：${sourceLabel}`);
     line(`時間：${formatTime(job.order.createdAt)}`);
-    line(rightAlign("商品名稱", "數量　小計", width));
-    line("-".repeat(width));
+    if (job.order.mode === "電話" && phone) line(`電話：${phone}`);
+    line("-".repeat(columns));
+
+    const quantityWidth = Math.max(4, ...job.lines.map((item) => String(item.quantity).length));
+    const amountWidth = Math.max(4, ...job.lines.map((item) => String(Math.round(lineTotal(item))).length));
+    const fieldGap = 2;
+    const rightWidth = quantityWidth + fieldGap + amountWidth;
+    const headerLeftWidth = Math.max(0, width - rightWidth - 1);
+    const headerRight = `${fitColumns("數量", quantityWidth)}${" ".repeat(fieldGap)}${fitColumns("小計", amountWidth)}`;
+    line(`${fitColumns("商品名稱", headerLeftWidth)}${" ".repeat(Math.max(1, width - displayWidth(fitColumns("商品名稱", headerLeftWidth)) - displayWidth(headerRight)))}${headerRight}`);
+    line("-".repeat(columns));
+
     for (const item of job.lines) {
       const amount = Math.round(lineTotal(item));
-      const right = `${item.quantity}　${amount}`;
-      const nameRows = wrapColumns(
-        cleanText(item.name),
-        Math.max(
-          4,
-          Math.floor((width - displayWidth(right) - 1) / itemWidthScale),
-        ),
-      );
-      const leftWidth = displayWidth(nameRows[0]) * itemWidthScale;
-      const gapSpaces = Math.max(
-        1,
-        Math.floor((width - leftWidth - displayWidth(right)) / itemWidthScale),
-      );
-      line(
-        `${scaledLine(nameRows[0], itemSize, itemBold)}${" ".repeat(gapSpaces)}${scaledLine(right, "doubleHeight", true)}`,
-      );
-      for (const row of nameRows.slice(1))
-        line(scaledLine(row, itemSize, itemBold));
-      for (const choice of formatChoices(item))
-        line(
-          scaledLine(
-            `  ${fitColumns(choice.trimStart(), Math.max(1, width - 2))}`,
-            "standard",
-            itemBold,
-          ),
-        );
+      const right = `${String(item.quantity).padStart(quantityWidth)}${" ".repeat(fieldGap)}${String(amount).padStart(amountWidth)}`;
+      const rightPhysicalWidth = displayWidth(right) * itemWidthScale;
+      const nameColumns = Math.max(0, Math.floor((width - rightPhysicalWidth - itemWidthScale) / itemWidthScale));
+      const name = fitWithEllipsis(item.name, nameColumns);
+      const gap = Math.max(1, Math.floor((width - displayWidth(name) * itemWidthScale - rightPhysicalWidth) / itemWidthScale));
+      line(`${scaledLine(name, itemSize, itemBold)}${" ".repeat(gap)}${scaledLine(right, itemSize, itemBold)}`);
+      const choiceNames = item.choices.map((choice) => formatChoice(choice, true));
+      for (const row of compactReceiptChoices(choiceNames, Math.min(46, width)))
+        line(scaledLine(row, "standard", itemBold));
     }
-    line("-".repeat(width));
+
+    line("-".repeat(columns));
     const totalCount = job.lines.reduce((sum, item) => sum + item.quantity, 0);
-    line(
-      scaledLine(
-        rightAlign(
-          `應收：${Math.round(job.order.totalAmount)}`,
-          `總數：${totalCount}`,
-          width,
-        ),
-        "doubleHeight",
-        true,
-      ),
-    );
-    line(
-      scaledLine(
-        rightAlign(
-          `實收：${Math.round(job.order.received)}`,
-          `找零：${Math.round(job.order.change)}`,
-          width,
-        ),
-        "doubleHeight",
-        true,
-      ),
-    );
-    if (note) line(`備註：${fitColumns(note, width - 3)}`);
+    const summarySize: EscPosFontSize = columns === 32 ? "doubleHeight" : "doubleWidthHeight";
+    const summaryColumns = Math.max(8, Math.floor(width / (summarySize === "doubleWidthHeight" ? 2 : 1)));
+    line(scaledLine(rightAlign(`應收：${Math.round(job.order.totalAmount)}`, `總數：${totalCount}`, summaryColumns), summarySize, true));
+    line(scaledLine(rightAlign(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`, summaryColumns), summarySize, true));
+    if (note) line(`備註：${fitColumns(note, Math.max(1, width - 3))}`);
   } else {
     const printerName = cleanText(profile.name || "製作單");
-    line(scaledLine(centered(printerName, width), titleSize, titleBold));
-    line(scaledLine(centered(`單號：${number}`, width), titleSize, titleBold));
-    line(`${tableOrPickup}`);
+    line(scaledLine(centered(printerName, titleColumns), titleSize, titleBold), "center");
+    line(scaledLine(centered(`【${sourceLabel}】`, width), "doubleHeight", true), "center");
+    line(scaledLine(centered(context, width), "standard", false), "center");
+    line(scaledLine(centered(formatTime(job.order.createdAt), width), "standard", false), "center");
     if (job.order.mode === "電話" && phone) line(`電話：${phone}`);
-    line(`時間：${formatTime(job.order.createdAt)}`);
-    line("-".repeat(width));
+    line("-".repeat(columns));
+
+    const itemColumns = Math.max(4, Math.floor(width / itemWidthScale));
     for (const item of job.lines) {
-      const name = `${cleanText(item.name)} x ${item.quantity}`;
-      const kitchenColumns = Math.max(8, Math.floor(width / itemWidthScale));
-      for (const row of wrapColumns(name, kitchenColumns))
+      const itemText = `${cleanText(item.name)} x ${item.quantity}`;
+      for (const row of wrapColumns(itemText, itemColumns))
         line(scaledLine(row, itemSize, itemBold));
-      for (const choice of formatChoices(item))
-        line(scaledLine(`  ${choice.trimStart()}`, itemSize, itemBold));
+      const kitchenChoices = item.choices.map((choice) => formatChoice(choice, false));
+      for (const row of formatKitchenChoiceRows(kitchenChoices, 46))
+        line(scaledLine(row, "doubleHeight", itemBold));
     }
     if (note) {
-      line("-".repeat(width));
-      line(scaledLine(`備註：${cleanText(note)}`, itemSize, itemBold));
+      line("-".repeat(columns));
+      for (const row of wrapColumns(`備註：${note}`, width)) line(row);
     }
   }
-  return `${lines.join("")}\n\n\n${GS}V\x41\x03`;
+  return `${lines.join("")}\x1b\x64\x03\x1d\x56\x42\x00`;
 }
 
 function safeTsplText(value: unknown, maxLength = 160): string {
@@ -368,7 +377,7 @@ function tsplLabel(
   const choicesY = productBottom + verticalGap;
   const choiceScale = profile.labelChoicesScale ?? "1x";
   const [choiceYScale] = scaleTuple(choiceScale);
-  const choices = item.choices.map(formatChoice).join("、");
+  const choices = item.choices.map((choice) => formatChoice(choice, false)).join("、");
   const choiceText = choices;
   const choicesBottom = choicesY + (choiceText ? 24 * choiceYScale : 0);
   const footerScale = profile.labelFooterScale ?? "1x";
@@ -477,6 +486,14 @@ export function formatPrinterJob(
 ): string {
   if (!job.lines.length) throw new Error("分單後沒有商品，已略過空白出單。");
   return job.profile.mode === "tspl" ? formatTspl(job, now) : formatEscPos(job);
+}
+
+/** The exact raw Big5 byte stream represented by formatPrinterJob's command text. */
+export function formatPrinterJobBytes(
+  job: PrinterBatchJob,
+  now = new Date(),
+): Uint8Array {
+  return encodeBig5(formatPrinterJob(job, now));
 }
 
 export type PrinterFormattingFailure = { id: string; error: string };

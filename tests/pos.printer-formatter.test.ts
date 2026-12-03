@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   formatPrinterJob,
+  formatPrinterJobBytes,
   preparePrinterBatch,
 } from "../lib/pos/printer-formatter";
+import { decodeBig5 } from "../lib/pos/big5-codec";
 import type { PrinterBatchJob } from "../lib/pos/types";
 
 const baseJob: PrinterBatchJob = {
@@ -68,9 +70,11 @@ describe("共用印表機 formatter", () => {
     expect(receipt).toContain("應收：310");
     expect(receipt).toContain("找零：190");
     expect(receipt).not.toContain("$");
-    expect(receipt).toMatch(/\x1d!\x10\x1bE\x01[^\n]*2　150/);
+    expect(receipt).toContain("\x1bE\x01珍珠奶茶");
+    expect(receipt).toContain("\x1bE\x01   2");
     expect(receipt).toMatch(/\x1d!\x10\x1bE\x01[^\n]*應收：310/);
-    expect(receipt.endsWith("\x1dV\x41\x03")).toBe(true);
+    expect(receipt.startsWith("\x1b@\x1c&")).toBe(true);
+    expect(receipt.endsWith("\x1b\x64\x03\x1d\x56\x42\x00")).toBe(true);
   });
 
   it("只在電話單的收據與廚房單顯示訂單電話", () => {
@@ -148,7 +152,8 @@ describe("共用印表機 formatter", () => {
         receiptTopFeedLines: 2,
       },
     });
-    expect(adjusted).toContain("\x1b@\n\n   \x1d!\x11");
+    expect(adjusted).toContain("\x1b@\x1c&\n\n");
+    expect(adjusted).toContain("\x1d!\x11");
     expect(adjusted).toContain("\x1d!\x10");
     expect(adjusted).toContain("   時間：");
     expect(adjusted).not.toEqual(
@@ -375,5 +380,36 @@ describe("共用印表機 formatter", () => {
     expect(prepared.failures).toEqual([
       { id: "invalid-label-job", error: expect.stringContaining("無法容納") },
     ]);
+  });
+
+  it("收據超長口味以 ...+2項 單行精簡；廚房單完整 Big5 折行並保留縮排", () => {
+    const choices = [
+      "珍珠雙倍加量",
+      "布丁加料微冰",
+      "加大份量鮮奶茶去冰",
+      "指定甜度微糖不加冰塊",
+    ].map((optionName, index) => ({
+      groupId: "custom", groupName: "客製", optionId: String(index),
+      optionName, unitPrice: 10 + index, quantity: 1,
+    }));
+    const receiptJob: PrinterBatchJob = {
+      ...baseJob,
+      profile: { ...baseJob.profile, paperWidth: 80 },
+      lines: [{ ...baseJob.lines[0]!, choices }],
+      printFullOrder: true,
+    };
+    const receipt = formatPrinterJob(receiptJob);
+    const compactLines = receipt.split("\n").filter((line) => line.includes("...+2項"));
+    expect(compactLines).toHaveLength(1);
+    expect(compactLines[0]).toContain("  ");
+
+    const kitchen = formatPrinterJob({ ...receiptJob, printFullOrder: false });
+    for (const choice of choices) expect(kitchen).toContain(choice.optionName);
+    expect(kitchen).not.toContain("(+10)");
+    expect(kitchen).toContain("  ");
+
+    const bytes = formatPrinterJobBytes(receiptJob);
+    expect(Array.from(bytes.slice(0, 4))).toEqual([0x1b, 0x40, 0x1c, 0x26]);
+    expect(decodeBig5(bytes)).toBe(receipt);
   });
 });

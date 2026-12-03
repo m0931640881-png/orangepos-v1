@@ -1,24 +1,29 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { formatPrinterJob } from "@/lib/pos/printer-formatter";
-import type { EscPosFontSize, MerchantProfile, PrinterBatchJob, PrinterProfile } from "@/lib/pos/types";
+import { formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
+import { decodeBig5 } from "@/lib/pos/big5-codec";
+import type { EscPosFontSize, MerchantProfile, PrinterBatchJob, PrinterOrderSource, PrinterProfile } from "@/lib/pos/types";
 
 const ink = "#302C28";
 const muted = "#817B74";
 const safeRed = "#D94343";
 
-const sampleJob = (profile: PrinterProfile, merchant?: MerchantProfile): PrinterBatchJob => ({
+export const createPrinterSandboxJob = (profile: PrinterProfile, merchant?: MerchantProfile, sourceLabel: PrinterOrderSource = "現場點餐"): PrinterBatchJob => ({
   id: "template-preview",
   profile,
   order: {
     id: "preview-order", number: "A-102", createdAt: "2026-11-27T12:30:00.000Z", mode: "內用", tableName: "A03",
     pickupNumber: "07", phoneNumber: "0912-345-678", note: "少冰", received: 200, change: 50,
-    totalAmount: 150, storeName: merchant?.businessName?.trim() || "橘點小館",
+    totalAmount: 150, storeName: merchant?.businessName?.trim() || "橘點小館", sourceLabel,
     storePhone: merchant?.phone?.trim() || "02-12345678", storeAddress: merchant?.address?.trim() || "台北市中正區",
   },
   lines: [{ id: "preview-line", productId: "preview-product", name: "珍珠奶茶", unitPrice: 75, quantity: 2,
-    choices: [{ groupId: "sweetness", groupName: "甜度", optionId: "less", optionName: "微糖", unitPrice: 0, quantity: 1 },
-      { groupId: "topping", groupName: "加料", optionId: "pearl", optionName: "珍珠", unitPrice: 0, quantity: 1 }] }],
+    choices: [
+      { groupId: "topping", groupName: "加料", optionId: "one", optionName: "珍珠雙倍加量", unitPrice: 10, quantity: 1 },
+      { groupId: "topping", groupName: "加料", optionId: "two", optionName: "布丁加料微冰", unitPrice: 15, quantity: 1 },
+      { groupId: "topping", groupName: "加料", optionId: "three", optionName: "加大份量鮮奶茶去冰", unitPrice: 20, quantity: 1 },
+      { groupId: "topping", groupName: "加料", optionId: "four", optionName: "指定甜度微糖不加冰塊", unitPrice: 25, quantity: 1 },
+    ] }],
   printFullOrder: profile.printFullOrder === true,
 });
 
@@ -111,11 +116,12 @@ function escScale(size: EscPosFontSize): { x: number; y: number } {
   return { x: 1, y: 1 };
 }
 
-export function PrinterLayoutPreview({ profile, merchantProfile }: { profile: PrinterProfile; merchantProfile?: MerchantProfile }) {
+export function PrinterLayoutPreview({ profile, merchantProfile, sourceLabel = "現場點餐" }: { profile: PrinterProfile; merchantProfile?: MerchantProfile; sourceLabel?: PrinterOrderSource }) {
   const [availableWidth, setAvailableWidth] = useState(0);
   let payload = "";
   try {
-    payload = formatPrinterJob(sampleJob(profile, merchantProfile), new Date("2026-11-27T12:30:00.000Z"));
+    const bytes = formatPrinterJobBytes(createPrinterSandboxJob(profile, merchantProfile, sourceLabel), new Date("2026-11-27T12:30:00.000Z"));
+    payload = decodeBig5(bytes);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return <View style={{ width: "100%", maxWidth: "100%", borderWidth: 1, borderColor: "#E8B8AE", borderRadius: 8, padding: 10, backgroundColor: "#FFF5F2" }}>

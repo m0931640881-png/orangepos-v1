@@ -17,6 +17,7 @@ import type {
   PendingPrinterJob,
   PrinterBatchJob,
   PrinterConnection,
+  PrinterOrderSource,
   PrinterProfile,
   TsplFontScale,
 } from "@/lib/pos/types";
@@ -42,8 +43,9 @@ import {
   exportPrinterProfiles,
   importPrinterProfiles,
 } from "@/lib/pos/printer-profile-files";
-import { formatPrinterJob } from "@/lib/pos/printer-formatter";
-import { PrinterLayoutPreview } from "./PrinterLayoutPreview";
+import { formatPrinterJob, formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
+import { bytesToBase64 } from "@/lib/pos/big5-codec";
+import { createPrinterSandboxJob, PrinterLayoutPreview } from "./PrinterLayoutPreview";
 
 type Props = {
   profiles: PrinterProfile[];
@@ -225,6 +227,9 @@ export function PrinterManagement({
   const [health, setHealth] = useState<Record<string, PrinterHealthResult>>({});
   const [healthRunning, setHealthRunning] = useState(false);
   const [delegatePickerId, setDelegatePickerId] = useState<string | null>(null);
+  const [sandboxSource, setSandboxSource] = useState<PrinterOrderSource>("現場點餐");
+  const [sandboxTitleScale, setSandboxTitleScale] = useState<TsplFontScale>("2x2");
+  const [sandboxItemScale, setSandboxItemScale] = useState<TsplFontScale>("1x");
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
   const [numericText, setNumericText] = useState<Record<string, string>>({});
   const patch = (p: Partial<PrinterProfile>) =>
@@ -528,11 +533,12 @@ export function PrinterManagement({
     }
   };
   const remove = (item: PrinterProfile) => {
+    const linkedPendingCount = pendingJobs.filter((job) => job.request.profile.id === item.id).length;
     const run = async () => {
       setBusy(true);
       try {
         await onSave(profiles.filter((x) => x.id !== item.id));
-        setNotice(`已刪除「${item.name}」。`);
+        setNotice(`已刪除「${item.name}」，並清除 ${linkedPendingCount} 筆該設備待補印任務。`);
       } catch (e) {
         fail(e);
       } finally {
@@ -540,9 +546,9 @@ export function PrinterManagement({
       }
     };
     if (Platform.OS === "web") {
-      if (window.confirm(`確定刪除「${item.name}」？`)) void run();
+      if (window.confirm(`確定刪除「${item.name}」？\n同時清除該設備 ${linkedPendingCount} 筆待補印任務；其他設備記錄保留。`)) void run();
     } else
-      Alert.alert("刪除出單機", `確定刪除「${item.name}」？`, [
+      Alert.alert("刪除出單機", `確定刪除「${item.name}」？\n同時清除該設備 ${linkedPendingCount} 筆待補印任務；其他設備記錄保留。`, [
         { text: "取消", style: "cancel" },
         { text: "刪除", style: "destructive", onPress: () => void run() },
       ]);
@@ -781,6 +787,35 @@ export function PrinterManagement({
         ? (draft?.categoryIds ?? []).filter((item) => item !== id)
         : [...(draft?.categoryIds ?? []), id],
     });
+  const sandboxBase: PrinterProfile = {
+    ...(profiles.find((profile) => profile.mode === "escpos") ?? initial()),
+    id: "sandbox-preview",
+    name: "沙盒預覽",
+    mode: "escpos",
+    paperWidth: 80,
+    connection: "network",
+    receiptTitleSize: SCALE_TO_ESC_POS[sandboxTitleScale],
+    receiptItemSize: SCALE_TO_ESC_POS[sandboxItemScale],
+    receiptTitleWeight: "bold",
+    receiptItemWeight: "bold",
+    receiptLeftMarginSpaces: 0,
+    receiptTopFeedLines: 0,
+  };
+  const sendSandboxRawBytes = (profile: PrinterProfile) => {
+    try {
+      if (typeof window === "undefined" || !(window as any).AndroidPrintBridge?.printRawBytes) {
+        throw new Error("目前預覽環境未提供 window.AndroidPrintBridge.printRawBytes(base64)；此介面供 Android bridge 注入。");
+      }
+      const job = createPrinterSandboxJob(profile, merchantProfile, sandboxSource);
+      const bytes = formatPrinterJobBytes(job, new Date("2026-11-27T12:30:00.000Z"));
+      (window as any).AndroidPrintBridge.printRawBytes(bytesToBase64(bytes));
+      setNotice(`已透過 AndroidPrintBridge 傳送 ${bytes.length} 個 Big5 原始位元組。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (typeof window !== "undefined") window.alert(message);
+      else setNotice(message);
+    }
+  };
 
   return (
     <View
@@ -1338,6 +1373,25 @@ export function PrinterManagement({
           </View>
         </View>
       )}
+      <View style={{ gap: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC" }}>
+        <Text style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}>雙聯 ESC/POS 沙盒預覽（實際 Big5 bytes）</Text>
+        <Text style={{ color: C.muted, fontSize: 10 }}>左側櫃檯收據、右側廚房／吧台；即時解析 formatter 產生的 Big5 Uint8Array。使用四個長客製項目驗證精簡與折行。</Text>
+        {option("訂單來源", sandboxSource, ["桌邊掃碼", "線上點餐", "現場點餐"] as const, { "桌邊掃碼": "桌邊掃碼", "線上點餐": "線上點餐", "現場點餐": "現場點餐" }, setSandboxSource)}
+        {option("標題字級", sandboxTitleScale, ["1x", "1x2", "2x2"] as const, SCALE_LABELS, setSandboxTitleScale)}
+        {option("品項字級", sandboxItemScale, ["1x", "1x2", "2x2"] as const, SCALE_LABELS, setSandboxItemScale)}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, justifyContent: "center" }}>
+          {([
+            { title: "櫃檯收據單", profile: { ...sandboxBase, printFullOrder: true } },
+            { title: "廚房／吧台製作單", profile: { ...sandboxBase, printFullOrder: false } },
+          ] as const).map(({ title, profile }) => (
+            <View key={title} style={{ flex: 1, minWidth: 270, maxWidth: 410, gap: 7, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#F8F6F2" }}>
+              <Text style={{ color: C.ink, fontWeight: "900", fontSize: 11 }}>{title}</Text>
+              <PrinterLayoutPreview profile={profile} merchantProfile={merchantProfile} sourceLabel={sandboxSource} />
+              {btn("傳送此聯原始 Big5 bytes", () => sendSandboxRawBytes(profile), false)}
+            </View>
+          ))}
+        </View>
+      </View>
       <View
         style={{
           gap: 7,

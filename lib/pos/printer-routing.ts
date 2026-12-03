@@ -2,6 +2,19 @@ import type { Order, PendingPrinterJob, PrinterBatchJob, PrinterProfile, Product
 import { lineTotal } from "./types";
 
 export type NativePrintResult = { id: string; success: boolean; bytesWritten?: number; error?: string };
+export type PrinterReprintKind = "receipt" | "kitchen" | "label";
+
+export function selectPrintersForReprint(
+  profiles: readonly PrinterProfile[],
+  kind: PrinterReprintKind,
+): PrinterProfile[] {
+  return profiles.filter((profile) => {
+    if (profile.enabled === false) return false;
+    if (kind === "receipt") return profile.mode === "escpos" && profile.printFullOrder === true;
+    if (kind === "kitchen") return profile.mode === "escpos" && profile.printFullOrder !== true;
+    return profile.mode === "tspl";
+  });
+}
 
 export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string): PrinterBatchJob[] {
   const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
@@ -37,6 +50,7 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
         received: order.received,
         change: order.change,
         totalAmount,
+        sourceLabel: order.source === "qr" ? "桌邊掃碼" : "現場點餐",
         ...(storeName?.trim() ? { storeName: storeName.trim() } : {}),
         ...(storePhone?.trim() ? { storePhone: storePhone.trim() } : {}),
         ...(storeAddress?.trim() ? { storeAddress: storeAddress.trim() } : {}),
@@ -87,4 +101,19 @@ export function upsertPrinterQueue(state: PosState, jobs: readonly PendingPrinte
   const next = new Map(existing.map((job) => [job.id, job]));
   for (const job of jobs) next.set(job.id, job);
   return { ...state, pendingPrinterJobs: [...next.values()].slice(-1000) };
+}
+
+export function removePendingPrinterJobsForDeletedProfiles(
+  previousProfiles: readonly PrinterProfile[],
+  nextProfiles: readonly PrinterProfile[],
+  pendingJobs: readonly PendingPrinterJob[],
+): PendingPrinterJob[] {
+  const nextIds = new Set(nextProfiles.map((profile) => profile.id));
+  const deletedIds = new Set(
+    previousProfiles
+      .filter((profile) => !nextIds.has(profile.id))
+      .map((profile) => profile.id),
+  );
+  if (!deletedIds.size) return [...pendingJobs];
+  return pendingJobs.filter((job) => !deletedIds.has(job.request.profile.id));
 }
