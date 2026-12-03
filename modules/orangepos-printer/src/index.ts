@@ -1,6 +1,10 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import type { PrinterBatchJob } from "@/lib/pos/types";
 import { preparePrinterBatch } from "@/lib/pos/printer-formatter";
+import {
+  toNativePrinterBatchJobs,
+  type NativePrinterBatchJob,
+} from "./bridge-payload";
 
 export type PrinterDevice = {
   id: string;
@@ -33,7 +37,7 @@ type PrinterNative = {
   requestUsbPermission(deviceId: string): Promise<boolean>;
   send(target: PrinterTarget, payloadBase64: string): Promise<SendResult>;
   printBatch(
-    jobs: (PrinterBatchJob & { payload: string })[],
+    jobs: NativePrinterBatchJob[],
   ): Promise<PrinterBatchResult[]>;
 };
 
@@ -62,7 +66,7 @@ export const printPrinterBatch = async (
   const native = getNative();
   const { formatted, failures } = preparePrinterBatch(jobs);
   const transported = formatted.length
-    ? await native.printBatch(formatted)
+    ? await native.printBatch(toNativePrinterBatchJobs(formatted))
     : [];
   const resultsById = new Map(transported.map((result) => [result.id, result]));
   const failuresById = new Map(

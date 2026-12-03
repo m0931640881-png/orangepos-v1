@@ -116,3 +116,9 @@
 - [x] 新增端到端測試矩陣 `modules/orangepos-printer/BLUETOOTH_TEST_PLAN.md`，包含已配對／未配對、fallback、長單繁中、30／60 秒心跳無可見出紙、模組 teardown、部分寫入斷線、TSPL 不送 ESC/POS 心跳及 Android 背景／process 回收情境，並區分 fake 可驗證與須實機驗收的項目。
 - [x] 驗證：JUnit XML 顯示 9 tests、0 failures／errors／skipped；`pnpm check` 通過；`pnpm test` 為 31 個測試檔通過、228 passed、1 個既有測試 skipped；`./gradlew :orangepos-printer:testDebugUnitTest :app:compileDebugKotlin --console=plain` BUILD SUCCESSFUL；`git diff --check` 通過。
 - [ ] Android 平板與實體 Bluetooth Classic SPP 印表機尚未執行 BT-E01 至 BT-E10 實機矩陣；尤其須確認特定機型接受 `10 04 01` 而不出紙、不干擾長單，以及 secure／insecure／reflection 實際相容性。JVM fake 成功不等同印表機硬體驗收；app process 被強制停止或系統回收時，CoroutineScope 心跳會中止。
+
+
+## Android `printBatch` Kotlin bridge undefined 修正（2026-12-03）
+- [x] `printBatch` 不再將完整 `PrinterProfile` 與其可能含 `undefined` 的選用欄位交給 Expo Modules；改為只傳 ID、共用 formatter payload，以及 Kotlin `profileToTarget` 所需的原始連線模式與 TCP／SPP／USB 端點欄位。
+- [x] 新增網路、Bluetooth Classic SPP 與 USB 橋接 payload 測試，確認原生輸入物件不含 undefined；`pnpm check` 通過，Vitest 32 個測試檔通過、230 passed、1 個既有測試 skipped。Expo 設定解析為 version 1.0.10／Android versionCode 10，EAS `tablet-apk` profile 解析成功。
+- [ ] 本次修正未執行 Android Gradle／Kotlin 編譯（改動限於 TypeScript 與 bridge payload）；本 Session 的 `ANDROID_HOME`／`ANDROID_SDK_ROOT` 未設定，雖存在根目錄 Gradle wrapper 與 SDK 目錄，仍不以此宣稱原生編譯通過。修正版仍需以 Dashboard 建置 APK 並在平板與實體印表機測試；單元測試不等同原生模組執行或真實出紙驗收。
