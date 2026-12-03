@@ -96,12 +96,15 @@ function formatTime(value: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+function formatChoice(
+  choice: PrinterBatchJob["lines"][number]["choices"][number],
+): string {
+  const quantity = choice.quantity > 1 ? ` ×${choice.quantity}` : "";
+  return `${cleanText(choice.optionName)}${quantity}`;
+}
+
 function formatChoices(line: PrinterBatchJob["lines"][number]): string[] {
-  return line.choices.map((choice) => {
-    const quantity = choice.quantity > 1 ? ` ×${choice.quantity}` : "";
-    const group = choice.groupName ? `${cleanText(choice.groupName)}：` : "";
-    return `  ${group}${cleanText(choice.optionName)}${quantity}`;
-  });
+  return line.choices.map((choice) => `  ${formatChoice(choice)}`);
 }
 
 function formatEscPos(job: PrinterBatchJob): string {
@@ -120,8 +123,7 @@ function formatEscPos(job: PrinterBatchJob): string {
   );
   const itemSize = profile.receiptItemSize ?? "standard";
   const itemBold = (profile.receiptItemWeight ?? "bold") === "bold";
-  const itemScale = itemSize === "standard" ? 1 : 2;
-  const itemColumns = Math.max(8, Math.floor(width / itemScale));
+  const itemWidthScale = itemSize === "doubleWidthHeight" ? 2 : 1;
   const prefix = " ".repeat(margin);
   const lines: string[] = [
     `${ESC}@`,
@@ -159,23 +161,28 @@ function formatEscPos(job: PrinterBatchJob): string {
     line(scaledLine(centered(title, titleColumns), titleSize, titleBold));
     line(centered(`單號：${number}`, width));
     line(rightAlign(tableOrPickup, "", width));
-    if (phone) line(rightAlign(`電話：${phone}`, "", width));
+    if (job.order.mode === "電話" && phone)
+      line(rightAlign(`電話：${phone}`, "", width));
     line(`時間：${formatTime(job.order.createdAt)}`);
     line(rightAlign("商品名稱", "數量　小計", width));
     line("-".repeat(width));
     for (const item of job.lines) {
       const amount = Math.round(lineTotal(item));
-      const right = `${item.quantity}　$${amount}`;
+      const right = `${item.quantity}　${amount}`;
       const nameRows = wrapColumns(
         cleanText(item.name),
-        Math.max(4, itemColumns - displayWidth(right) - 1),
+        Math.max(
+          4,
+          Math.floor((width - displayWidth(right) - 1) / itemWidthScale),
+        ),
+      );
+      const leftWidth = displayWidth(nameRows[0]) * itemWidthScale;
+      const gapSpaces = Math.max(
+        1,
+        Math.floor((width - leftWidth - displayWidth(right)) / itemWidthScale),
       );
       line(
-        scaledLine(
-          rightAlign(nameRows[0], right, itemColumns),
-          itemSize,
-          itemBold,
-        ),
+        `${scaledLine(nameRows[0], itemSize, itemBold)}${" ".repeat(gapSpaces)}${scaledLine(right, "doubleHeight", true)}`,
       );
       for (const row of nameRows.slice(1))
         line(scaledLine(row, itemSize, itemBold));
@@ -191,17 +198,25 @@ function formatEscPos(job: PrinterBatchJob): string {
     line("-".repeat(width));
     const totalCount = job.lines.reduce((sum, item) => sum + item.quantity, 0);
     line(
-      rightAlign(
-        `應收：$${Math.round(job.order.totalAmount)}`,
-        `總數：${totalCount}`,
-        width,
+      scaledLine(
+        rightAlign(
+          `應收：${Math.round(job.order.totalAmount)}`,
+          `總數：${totalCount}`,
+          width,
+        ),
+        "doubleHeight",
+        true,
       ),
     );
     line(
-      rightAlign(
-        `實收：$${Math.round(job.order.received)}`,
-        `找零：$${Math.round(job.order.change)}`,
-        width,
+      scaledLine(
+        rightAlign(
+          `實收：${Math.round(job.order.received)}`,
+          `找零：${Math.round(job.order.change)}`,
+          width,
+        ),
+        "doubleHeight",
+        true,
       ),
     );
     if (note) line(`備註：${fitColumns(note, width - 3)}`);
@@ -210,12 +225,13 @@ function formatEscPos(job: PrinterBatchJob): string {
     line(scaledLine(centered(printerName, width), titleSize, titleBold));
     line(scaledLine(centered(`單號：${number}`, width), titleSize, titleBold));
     line(`${tableOrPickup}`);
-    if (phone) line(`電話：${phone}`);
+    if (job.order.mode === "電話" && phone) line(`電話：${phone}`);
     line(`時間：${formatTime(job.order.createdAt)}`);
     line("-".repeat(width));
     for (const item of job.lines) {
       const name = `${cleanText(item.name)} x ${item.quantity}`;
-      for (const row of wrapColumns(name, itemColumns))
+      const kitchenColumns = Math.max(8, Math.floor(width / itemWidthScale));
+      for (const row of wrapColumns(name, kitchenColumns))
         line(scaledLine(row, itemSize, itemBold));
       for (const choice of formatChoices(item))
         line(scaledLine(`  ${choice.trimStart()}`, itemSize, itemBold));
@@ -343,17 +359,17 @@ function tsplLabel(
   const productY = headerBottom + verticalGap + 4;
   const productScale = profile.labelProductScale ?? "1x2";
   const [, productYScale] = scaleTuple(productScale);
-  const productBottom = productY + 24 * productYScale;
+  const priceScale: TsplFontScale = "1x2";
+  const [, priceYScale] = scaleTuple(priceScale);
+  const productBottom = Math.max(
+    productY + 24 * productYScale,
+    productY + 24 * priceYScale,
+  );
   const choicesY = productBottom + verticalGap;
   const choiceScale = profile.labelChoicesScale ?? "1x";
   const [choiceYScale] = scaleTuple(choiceScale);
-  const choices = item.choices
-    .map(
-      (choice) =>
-        `${choice.groupName ? `${safeTsplText(choice.groupName)}：` : ""}${safeTsplText(choice.optionName)}${choice.quantity > 1 ? ` ×${choice.quantity}` : ""}`,
-    )
-    .join("、");
-  const choiceText = choices ? `客製：${choices}` : "";
+  const choices = item.choices.map(formatChoice).join("、");
+  const choiceText = choices;
   const choicesBottom = choicesY + (choiceText ? 24 * choiceYScale : 0);
   const footerScale = profile.labelFooterScale ?? "1x";
   const [footerXScale, footerYScale] = scaleTuple(footerScale);
@@ -392,8 +408,8 @@ function tsplLabel(
 
   const [productXScale] = scaleTuple(productScale);
   const product = safeTsplText(item.name);
-  const price = `NT$${Math.round(lineUnitTotal(item))}`;
-  const [priceXScale] = scaleTuple("1x");
+  const price = `${Math.round(lineUnitTotal(item))}`;
+  const [priceXScale] = scaleTuple(priceScale);
   const priceWidth = tsplTextWidth(price, priceXScale);
   const productAvailable = Math.max(
     24,
@@ -401,7 +417,7 @@ function tsplLabel(
   );
   const clippedProduct = tsplFit(product, productAvailable, productXScale);
   addText(clippedProduct, margin, y(productY), productScale, true);
-  addText(price, 0, y(productY), "1x", true, true);
+  addText(price, 0, y(productY), priceScale, true, true);
   addText(choiceText, margin, y(choicesY), choiceScale, false);
 
   const sequenceText = `(${serial}/${count})`;
@@ -409,28 +425,31 @@ function tsplLabel(
     12,
     rightLimit - margin - tsplTextWidth(sequenceText, footerXScale) - 4,
   );
-  const phoneNumber = safeTsplText(job.order.storePhone || "");
-  const detailedPhoneText = `訂購電話：${phoneNumber}`;
-  const phoneText =
-    tsplTextWidth(detailedPhoneText, footerXScale) <= phoneWidth
+  const phoneNumber =
+    job.order.mode === "電話" ? safeTsplText(job.order.storePhone || "") : "";
+  const detailedPhoneText = phoneNumber ? `訂購電話：${phoneNumber}` : "";
+  const phoneText = detailedPhoneText
+    ? tsplTextWidth(detailedPhoneText, footerXScale) <= phoneWidth
       ? detailedPhoneText
-      : `電話：${phoneNumber}`;
-  if (tsplTextWidth(phoneText, footerXScale) > phoneWidth) {
+      : `電話：${phoneNumber}`
+    : "";
+  if (phoneText && tsplTextWidth(phoneText, footerXScale) > phoneWidth) {
     throw new Error(
       "店家電話與杯數序號無法同列；請縮小底部字級或增加貼紙寬度。",
     );
   }
   addDashedRule(footerRuleY);
-  addText(
-    phoneText,
-    margin,
-    y(footerY),
-    footerScale,
-    false,
-    false,
-    false,
-    phoneWidth,
-  );
+  if (phoneText)
+    addText(
+      phoneText,
+      margin,
+      y(footerY),
+      footerScale,
+      false,
+      false,
+      false,
+      phoneWidth,
+    );
   addText(sequenceText, 0, y(footerY), footerScale, true, true);
   void now;
   return `${commands.join("")}PRINT 1,1\r\n`;

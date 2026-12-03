@@ -53,7 +53,7 @@ const baseJob: PrinterBatchJob = {
 };
 
 describe("共用印表機 formatter", () => {
-  it("為 58 mm 收據輸出收款、找零、電話與縮排列印的 ESC/POS 命令", () => {
+  it("為 58 mm 收據輸出無貨幣符號的中字金額與縮排列印 ESC/POS 命令", () => {
     const receipt = formatPrinterJob(
       baseJob,
       new Date("2026-11-27T12:30:00.000Z"),
@@ -62,11 +62,78 @@ describe("共用印表機 formatter", () => {
     expect(receipt).toContain("橘點餐廳");
     expect(receipt).toContain("桌號 A03");
     expect(receipt).toContain("牌號 07");
-    expect(receipt).toContain("電話：0912345678");
+    expect(receipt).not.toContain("電話：0912345678");
     expect(receipt).toContain("少冰");
-    expect(receipt).toContain("應收：$310");
-    expect(receipt).toContain("找零：$190");
+    expect(receipt).not.toContain("冰量");
+    expect(receipt).toContain("應收：310");
+    expect(receipt).toContain("找零：190");
+    expect(receipt).not.toContain("$");
+    expect(receipt).toMatch(/\x1d!\x10\x1bE\x01[^\n]*2　150/);
+    expect(receipt).toMatch(/\x1d!\x10\x1bE\x01[^\n]*應收：310/);
     expect(receipt.endsWith("\x1dV\x41\x03")).toBe(true);
+  });
+
+  it("只在電話單的收據與廚房單顯示訂單電話", () => {
+    const phoneOrder = {
+      ...baseJob,
+      order: { ...baseJob.order, mode: "電話" as const },
+    };
+    expect(formatPrinterJob(phoneOrder)).toContain("電話：0912345678");
+    expect(
+      formatPrinterJob({ ...phoneOrder, printFullOrder: false }),
+    ).toContain("電話：0912345678");
+    expect(formatPrinterJob(baseJob)).not.toContain("電話：0912345678");
+  });
+
+  it("所有客製只列印選項文字，不列印客製群組名稱", () => {
+    const spicyJob: PrinterBatchJob = {
+      ...baseJob,
+      lines: [
+        {
+          ...baseJob.lines[0],
+          choices: [
+            {
+              ...baseJob.lines[0].choices[0],
+              groupName: "辣度",
+              optionName: "微辣",
+            },
+          ],
+        },
+      ],
+    };
+    const receipt = formatPrinterJob(spicyJob);
+    expect(receipt).toContain("微辣");
+    expect(receipt).not.toContain("辣度");
+    expect(formatPrinterJob(baseJob)).not.toContain("冰量");
+
+    const label = formatPrinterJob({
+      ...spicyJob,
+      profile: {
+        id: "spicy-label",
+        name: "貼紙機",
+        mode: "tspl",
+        connection: "usb",
+        labelWidthMm: 40,
+        labelHeightMm: 30,
+        labelGapMm: 2,
+      },
+    });
+    expect(label).toContain('"微辣"');
+    expect(label).not.toContain("辣度");
+    expect(
+      formatPrinterJob({
+        ...baseJob,
+        profile: {
+          id: "choices-label",
+          name: "貼紙機",
+          mode: "tspl",
+          connection: "usb",
+          labelWidthMm: 40,
+          labelHeightMm: 30,
+          labelGapMm: 2,
+        },
+      }),
+    ).not.toContain("冰量");
   });
 
   it("ESC/POS 紙寬、放大字級、左邊距與上方進紙會改變同一 formatter 指令", () => {
@@ -189,9 +256,11 @@ describe("共用印表機 formatter", () => {
       },
     });
     expect(tspl.startsWith("SIZE 40 mm,30 mm\r\nGAP 2 mm,0 mm\r\n")).toBe(true);
-    expect(tspl).toContain("電話：02-12345678");
+    expect(tspl).not.toContain("電話：02-12345678");
     expect(tspl).toContain('"牌號：07"');
-    expect(tspl).toContain('"NT$75"');
+    expect(tspl).toContain(',1,2,"75"');
+    expect(tspl).not.toContain("$");
+    expect(tspl).not.toContain("NT$");
     expect(tspl).toContain("BAR ");
     expect(tspl).not.toContain("地址：");
     expect(tspl).toContain("(1/2)");
@@ -203,6 +272,7 @@ describe("共用印表機 formatter", () => {
   it("TSPL 的文字與分隔線座標均以 offset mm × 8 dots 偏移，底部同列電話與序號", () => {
     const tspl = formatPrinterJob({
       ...baseJob,
+      order: { ...baseJob.order, mode: "電話" },
       profile: {
         id: "label-offset",
         name: "貼紙機",
@@ -217,9 +287,7 @@ describe("共用印表機 formatter", () => {
     });
     expect(tspl).toContain('TEXT 24,0,"TST24.BF2",0,1,1,"橘點餐廳"');
     expect(tspl).toContain('TEXT 24,56,"TST24.BF2",0,1,2,"珍珠奶茶"');
-    expect(tspl).toContain(
-      'TEXT 24,184,"TST24.BF2",0,1,1,"電話：02-12345678"',
-    );
+    expect(tspl).toContain('TEXT 24,184,"TST24.BF2",0,1,1,"電話：02-12345678"');
     expect(tspl).toContain('BAR 24,180,6,1\r\n');
     expect(tspl).toContain("DIRECTION 1\r\nCODEPAGE 950\r\nCLS\r\n");
   });

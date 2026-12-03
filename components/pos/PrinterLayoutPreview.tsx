@@ -22,18 +22,34 @@ const sampleJob = (profile: PrinterProfile, merchant?: MerchantProfile): Printer
   printFullOrder: profile.printFullOrder === true,
 });
 
-type EscLine = { text: string; size: EscPosFontSize; bold: boolean };
+type EscRun = { text: string; size: EscPosFontSize; bold: boolean };
+type EscLine = { runs: EscRun[] };
 function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
   const output: EscLine[] = [];
+  let runs: EscRun[] = [];
   let text = "";
   let size: EscPosFontSize = "standard";
   let bold = false;
-  const push = () => { output.push({ text, size, bold }); text = ""; };
+  const flushText = () => {
+    if (text) runs.push({ text, size, bold });
+    text = "";
+  };
+  const push = () => {
+    flushText();
+    output.push({ runs });
+    runs = [];
+  };
   for (let i = 0; i < payload.length; i++) {
     const char = payload[i];
     if (char === "\x1b" && payload[i + 1] === "@") { i++; continue; }
-    if (char === "\x1b" && payload[i + 1] === "E") { bold = payload.charCodeAt(i + 2) === 1; i += 2; continue; }
+    if (char === "\x1b" && payload[i + 1] === "E") {
+      flushText();
+      bold = payload.charCodeAt(i + 2) === 1;
+      i += 2;
+      continue;
+    }
     if (char === "\x1d" && payload[i + 1] === "!") {
+      flushText();
       const mode = payload.charCodeAt(i + 2);
       size = mode === 0x11 ? "doubleWidthHeight" : mode === 0x10 ? "doubleHeight" : "standard";
       i += 2;
@@ -45,12 +61,19 @@ function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
     text += char;
   }
   if (text || !output.length) push();
-  while (output.length && !output[output.length - 1].text.trim()) output.pop();
-  while (output.length && !output[0].text.trim()) output.shift();
-  return output.map((line) => ({
-    ...line,
-    text: line.text.startsWith(" ".repeat(marginSpaces)) ? line.text.slice(marginSpaces) : line.text,
-  }));
+  const isBlank = (line: EscLine) => !line.runs.map((run) => run.text).join("").trim();
+  while (output.length && isBlank(output[output.length - 1])) output.pop();
+  while (output.length && isBlank(output[0])) output.shift();
+  return output.map((line) => {
+    const runs = line.runs.map((run, index) => ({
+      ...run,
+      text:
+        index === 0 && run.text.startsWith(" ".repeat(marginSpaces))
+          ? run.text.slice(marginSpaces)
+          : run.text,
+    })).filter((run) => run.text.length > 0);
+    return { runs };
+  });
 }
 
 type TsplText = { x: number; y: number; sx: number; sy: number; text: string; bold: boolean };
@@ -114,9 +137,14 @@ export function PrinterLayoutPreview({ profile, merchantProfile }: { profile: Pr
     return <View onLayout={(event) => setAvailableWidth(event.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: "100%", alignItems: "center", gap: 7, overflow: "hidden" }}>
       <View style={{ width: paper === 58 ? "73.33%" : "100%", maxWidth: maxPaperWidth, minHeight: 210, borderWidth: 1, borderColor: "#DED9D1", borderRadius: 4, backgroundColor: "#FFF", paddingTop: 10 * paperScale + feedLines * 14 * paperScale, paddingBottom: 42 * paperScale, paddingLeft: 12 * paperScale + marginSpaces * columnWidth, paddingRight: 12 * paperScale, overflow: "hidden", elevation: 1 }}>
         {lines.map((line, index) => {
-          const scale = escScale(line.size);
-          return <View key={`${index}-${line.text}`} style={{ minHeight: 14 * scale.y * paperScale, justifyContent: "center", overflow: "visible" }}>
-            <Text numberOfLines={1} style={{ alignSelf: "flex-start", color: ink, fontFamily: "monospace", fontSize: 10 * paperScale, lineHeight: 14 * scale.y * paperScale, fontWeight: line.bold || line.size !== "standard" ? "800" : "500", includeFontPadding: false, transform: [{ scaleX: scale.x }, { scaleY: scale.y }] }}>{line.text || " "}</Text>
+          const lineScaleY = Math.max(1, ...line.runs.map((run) => escScale(run.size).y));
+          return <View key={`${index}-${line.runs.map((run) => run.text).join("")}`} style={{ minHeight: 14 * lineScaleY * paperScale, justifyContent: "center", overflow: "visible" }}>
+            <Text numberOfLines={1} style={{ alignSelf: "flex-start", color: ink, fontFamily: "monospace", fontSize: 10 * paperScale, lineHeight: 14 * lineScaleY * paperScale, fontWeight: "500", includeFontPadding: false }}>
+              {line.runs.map((run, runIndex) => {
+                const scale = escScale(run.size);
+                return <Text key={`${runIndex}-${run.text}`} style={{ color: ink, fontFamily: "monospace", fontSize: 10 * paperScale, lineHeight: 14 * scale.y * paperScale, fontWeight: run.bold || run.size !== "standard" ? "800" : "500", includeFontPadding: false, transform: [{ scaleX: scale.x }, { scaleY: scale.y }] }}>{run.text}</Text>;
+              })}
+            </Text>
           </View>;
         })}
       </View>
