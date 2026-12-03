@@ -98,6 +98,24 @@ describe("共用印表機 formatter", () => {
     );
   });
 
+  it("放大標題與品項先依放大高度換行，再復原字級以推移後續 Y 位置", () => {
+    const receipt = formatPrinterJob({
+      ...baseJob,
+      profile: {
+        ...baseJob.profile,
+        receiptTitleSize: "doubleWidthHeight",
+        receiptItemSize: "doubleHeight",
+      },
+    });
+
+    expect(receipt).toMatch(
+      /\x1d!\x11\x1bE\x01[^\n]*橘點餐廳\n\x1d!\x00\x1bE\x00/,
+    );
+    expect(receipt).toMatch(
+      /\x1d!\x10\x1bE\x01[^\n]*珍珠奶茶[^\n]*\n\x1d!\x00\x1bE\x00/,
+    );
+  });
+
   it("廚房單隱藏價格並保留客製內容與數量", () => {
     const kitchen = formatPrinterJob({
       ...baseJob,

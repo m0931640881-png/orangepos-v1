@@ -86,7 +86,7 @@ function fontCommand(size: EscPosFontSize): string {
 }
 
 function scaledLine(text: string, size: EscPosFontSize, bold = false): string {
-  return `${fontCommand(size)}${ESC}E${bold ? "\x01" : "\x00"}${text}${fontCommand("standard")}${ESC}E\x00`;
+  return `${fontCommand(size)}${ESC}E${bold ? "\x01" : "\x00"}${text}`;
 }
 
 function formatTime(value: string): string {
@@ -130,7 +130,9 @@ function formatEscPos(job: PrinterBatchJob): string {
     ),
   ];
   const line = (value: string) => {
-    lines.push(prefix, value, LF);
+    // Advance the paper while the selected font height is still active. Resetting
+    // before LF makes enlarged text overlap the following row on ESC/POS printers.
+    lines.push(prefix, value, LF, fontCommand("standard"), `${ESC}E\x00`);
   };
   const title = cleanText(job.order.storeName || "橘點 POS");
   const number = cleanText(job.order.number);
