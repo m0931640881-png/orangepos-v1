@@ -12,26 +12,28 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.IOException
-import java.io.ByteArrayOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.Charset
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 class OrangePosPrinterModule : Module() {
   private val sppUuid = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -39,6 +41,13 @@ class OrangePosPrinterModule : Module() {
   private val usbPermissionAction: String get() = "${appContext.reactContext?.packageName}.ORANGEPOS_USB_PERMISSION"
   private val maxPayload = 4 * 1024 * 1024
   private val big5 = Charset.forName("Big5")
+  private val endpointLocks = ConcurrentHashMap<String, Mutex>()
+  private val endpointNextSendAt = ConcurrentHashMap<String, Long>()
+  private val endpointCooldownMs = 600L
+  private val bluetoothPolicy = BluetoothReliabilityPolicy()
+  private val bluetoothSockets = ConcurrentHashMap<String, BluetoothSocket>()
+  private val bluetoothHeartbeatJobs = ConcurrentHashMap<String, Job>()
+  private val bluetoothSessionLocks = ConcurrentHashMap<String, Any>()
 
   override fun definition() = ModuleDefinition {
     Name("OrangePosPrinter")
@@ -89,29 +98,30 @@ class OrangePosPrinterModule : Module() {
       manager.requestPermission(device, pending)
     }
 
+    AsyncFunction("checkTcp") { host: String, port: Int, promise: Promise ->
+      ioScope.launch {
+        val startedAt = SystemClock.elapsedRealtime()
+        try {
+          if (!isPrivateAddress(host)) throw IllegalArgumentException("僅允許私有區網 IPv4 位址。")
+          if (port !in 1..65535) throw IllegalArgumentException("TCP Port 必須介於 1–65535。")
+          val socket = Socket()
+          try { socket.connect(InetSocketAddress(host, port), 2000) } finally { try { socket.close() } catch (_: Exception) {} }
+          promise.resolve(mapOf("success" to true, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt)))
+        } catch (e: Exception) {
+          promise.resolve(mapOf("success" to false, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt), "error" to (e.message ?: e.toString())))
+        }
+      }
+    }
+
     AsyncFunction("send") { target: Map<String, Any>, payloadBase64: String, promise: Promise ->
       if (payloadBase64.length > ((maxPayload + 2) / 3) * 4 + 8) { promise.reject("E_PAYLOAD_TOO_LARGE", "列印資料超過 4 MiB 上限。", null); return@AsyncFunction }
       val bytes = try { Base64.decode(payloadBase64, Base64.DEFAULT) } catch (e: Exception) { promise.reject("E_PAYLOAD_INVALID", "列印資料不是有效 Base64。", e); return@AsyncFunction }
       if (bytes.isEmpty() || bytes.size > maxPayload) { promise.reject("E_PAYLOAD_TOO_LARGE", "列印資料不可為空且不得超過 4 MiB。", null); return@AsyncFunction }
       ioScope.launch {
         try {
-          val written = sendToPrinter(target, bytes)
+          val written = sendQueued(target, bytes)
           promise.resolve(mapOf("bytesWritten" to written, "message" to "資料已寫入傳輸通道；不代表印表機已實際出紙。"))
         } catch (e: Exception) { promise.reject("E_PRINT_TRANSPORT", e.message ?: "列印傳輸失敗。", e) }
-      }
-    }
-
-    AsyncFunction("testPrint") { target: Map<String, Any>, mode: String, printerName: String, promise: Promise ->
-      ioScope.launch {
-        try {
-          val payload = when (mode) {
-            "escpos" -> byteArrayOf(0x1B, 0x40) + ("$printerName ESC/POS 測試成功\n\n\n\n\n").toByteArray(big5) + byteArrayOf(0x1D, 0x56, 0x41, 0x03)
-            "tspl" -> "SIZE 40 mm,30 mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1\r\nCLS\r\nTEXT 20,20,\"TST24.BF2\",0,1,1,\"TSPL 貼紙測試成功\"\r\nPRINT 1,1\r\n".toByteArray(big5)
-            else -> throw IllegalArgumentException("不支援的測試列印模式：$mode")
-          }
-          val written = sendToPrinter(target, payload)
-          promise.resolve(mapOf("bytesWritten" to written, "message" to "測試資料已寫入傳輸通道；請確認印表機是否實際出紙。"))
-        } catch (e: Exception) { promise.reject("E_TEST_PRINT", e.toString(), e) }
       }
     }
 
@@ -121,19 +131,32 @@ class OrangePosPrinterModule : Module() {
         try {
           val results = coroutineScope {
             val channel = Channel<Map<String, Any>>(capacity = jobs.size.coerceAtLeast(1))
-            jobs.forEachIndexed { index, job ->
+            val endpointGroups = jobs.withIndex().groupBy { indexedJob ->
+              try {
+                val profile = indexedJob.value["profile"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少出單機設定。")
+                printerTargetKey(profileToTarget(profile))
+              } catch (_: Exception) {
+                "invalid-job-${indexedJob.index}"
+              }
+            }
+            val networkSkewIndexes = endpointGroups.keys.filter { it.startsWith("network:") }.withIndex().associate { it.value to it.index }
+            endpointGroups.forEach { (endpointKey, endpointJobs) ->
               launch(Dispatchers.IO) {
-                val id = job["id"] as? String ?: "unknown-$index"
-                val result = try {
-                  val bytes = buildOrderPayload(job)
-                  if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
-                  val profile = job["profile"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少出單機設定。")
-                  val written = sendToPrinter(profileToTarget(profile), bytes)
-                  mapOf("index" to index, "id" to id, "success" to true, "bytesWritten" to written)
-                } catch (e: Exception) {
-                  mapOf("index" to index, "id" to id, "success" to false, "error" to e.toString())
+                networkSkewIndexes[endpointKey]?.let { index -> if (index > 0) delay(80L * index) }
+                for ((index, job) in endpointJobs) {
+                  val id = job["id"] as? String ?: "unknown-$index"
+                  val result = try {
+                    val formattedPayload = job["payload"] as? String ?: throw IllegalArgumentException("列印任務缺少共用 formatter 產生的 payload。")
+                    val bytes = formattedPayload.toByteArray(big5)
+                    if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
+                    val profile = job["profile"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少出單機設定。")
+                    val written = sendQueued(profileToTarget(profile), bytes)
+                    mapOf("index" to index, "id" to id, "success" to true, "bytesWritten" to written)
+                  } catch (e: Exception) {
+                    mapOf("index" to index, "id" to id, "success" to false, "error" to e.toString())
+                  }
+                  channel.send(result)
                 }
-                channel.send(result)
               }
             }
             (jobs.indices).map { channel.receive() }.sortedBy { (it["index"] as Number).toInt() }
@@ -145,13 +168,20 @@ class OrangePosPrinterModule : Module() {
       }
     }
 
-    OnDestroy { ioScope.cancel() }
+    OnDestroy {
+      bluetoothHeartbeatJobs.values.forEach { it.cancel() }
+      bluetoothHeartbeatJobs.clear()
+      bluetoothSockets.values.forEach { try { it.close() } catch (_: Exception) {} }
+      bluetoothSockets.clear()
+      ioScope.cancel()
+    }
   }
 
   private fun profileToTarget(profile: Map<String, Any>): Map<String, Any> {
     val target = mutableMapOf<String, Any>()
     val connection = profile["connection"] as? String ?: throw IllegalArgumentException("缺少傳輸方式。")
     target["connection"] = connection
+    (profile["mode"] as? String)?.let { target["mode"] = it }
     when (connection) {
       "network" -> {
         (profile["host"] as? String)?.let { target["host"] = it } ?: throw IllegalArgumentException("缺少印表機 IP。")
@@ -164,157 +194,43 @@ class OrangePosPrinterModule : Module() {
     return target
   }
 
-  private fun buildOrderPayload(job: Map<String, Any>): ByteArray {
-    val profile = job["profile"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少出單機設定。")
-    val order = job["order"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少訂單資料。")
-    val lines = job["lines"] as? List<*> ?: throw IllegalArgumentException("列印任務缺少商品明細。")
-    if (lines.isEmpty()) throw IllegalArgumentException("分單後沒有商品，已略過空白出單。")
-    return when (profile["mode"] as? String) {
-      "escpos" -> buildEscPosOrder(profile, order, lines, job["printFullOrder"] == true)
-      "tspl" -> buildTsplOrder(profile, order, lines)
-      else -> throw IllegalArgumentException("不支援的印表機模式。")
-    }
-  }
-
-  private fun buildEscPosOrder(profile: Map<String, Any>, order: Map<String, Any>, rawLines: List<*>, fullOrder: Boolean): ByteArray {
-    val paperWidth = (profile["paperWidth"] as? Number)?.toInt() ?: 80
-    val columns = if (paperWidth == 58) 32 else 48
-    val lines = rawLines.mapNotNull { it as? Map<*, *> }
-    val output = ByteArrayOutputStream()
-    output.write(byteArrayOf(0x1B, 0x40))
-    val storeName = safeReceiptText(order["storeName"]?.toString()?.takeIf { it.isNotBlank() } ?: "橘點 POS")
-    val number = safeReceiptText(order["number"]?.toString().orEmpty())
-    val timestamp = formatReceiptTime(order["createdAt"]?.toString())
-    val table = safeReceiptText(order["tableName"]?.toString()?.takeIf { it.isNotBlank() } ?: "")
-    val pickup = safeReceiptText(order["pickupNumber"]?.toString()?.takeIf { it.isNotBlank() } ?: "")
-    val service = safeReceiptText(order["mode"]?.toString().orEmpty())
-    writeReceiptLine(output, centerReceipt(storeName, columns))
-    if (fullOrder) {
-      writeReceiptLine(output, alignReceipt("單號 $number", "", columns))
-      writeReceiptLine(output, alignReceipt("$timestamp", "", columns))
-      writeReceiptLine(output, alignReceipt(if (table.isNotBlank()) "$service 桌號 $table" else service + if (pickup.isNotBlank()) " $pickup" else "", "", columns))
-      writeReceiptLine(output, "-".repeat(columns))
-      writeReceiptLine(output, alignReceipt("品項", "數量/單價/小計", columns))
-      lines.forEach { line ->
-        val name = safeReceiptText(line["name"]?.toString().orEmpty())
-        val quantity = (line["quantity"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
-        val choices = (line["choices"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-        val unit = ((line["unitPrice"] as? Number)?.toDouble() ?: 0.0) + choices.sumOf { c -> ((c["unitPrice"] as? Number)?.toDouble() ?: 0.0) * ((c["quantity"] as? Number)?.toDouble() ?: 1.0) }
-        val subtotal = kotlin.math.round(unit * quantity).toLong()
-        wrapReceipt(name, columns).forEach { writeReceiptLine(output, it) }
-        val amounts = "$quantity x ${unit.toLong()} = $subtotal"
-        writeReceiptLine(output, alignReceipt("", amounts, columns))
-        choices.forEach { c ->
-          val choiceName = safeReceiptText(c["optionName"]?.toString().orEmpty())
-          val choiceQty = (c["quantity"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
-          writeReceiptLine(output, "  +$choiceName${if (choiceQty > 1) " x$choiceQty" else ""}")
-        }
-      }
-      val note = safeReceiptText(order["note"]?.toString().orEmpty())
-      if (note.isNotBlank()) { writeReceiptLine(output, "-".repeat(columns)); wrapReceipt("備註：$note", columns).forEach { writeReceiptLine(output, it) } }
-      writeReceiptLine(output, "-".repeat(columns))
-      writeReceiptLine(output, alignReceipt("總金額", money(order["totalAmount"]), columns))
-      writeReceiptLine(output, alignReceipt("實收", money(order["received"]), columns))
-      writeReceiptLine(output, alignReceipt("找零", money(order["change"]), columns))
-    } else {
-      // Kitchen/bar tickets are deliberately price-free and use the requested double-width/double-height mode.
-      writeReceiptLine(output, alignReceipt("單號 $number", timestamp, columns))
-      writeReceiptLine(output, alignReceipt(if (table.isNotBlank()) "$service 桌號 $table" else service + if (pickup.isNotBlank()) " $pickup" else "", "", columns))
-      writeReceiptLine(output, "-".repeat(columns))
-      lines.forEach { line ->
-        val name = safeReceiptText(line["name"]?.toString().orEmpty())
-        val quantity = (line["quantity"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
-        output.write(byteArrayOf(0x1D, 0x21, 0x11))
-        wrapReceipt("${name} x$quantity", (columns / 2).coerceAtLeast(8)).forEach { writeReceiptLine(output, it) }
-        (line["choices"] as? List<*>)?.mapNotNull { it as? Map<*, *> }?.forEach { c ->
-          val groupName = safeReceiptText(c["groupName"]?.toString().orEmpty())
-          val choiceName = safeReceiptText(c["optionName"]?.toString().orEmpty())
-          val choiceQty = (c["quantity"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
-          val choiceText = "  ${if (groupName.isNotBlank()) "$groupName：" else ""}$choiceName${if (choiceQty > 1) " x$choiceQty" else ""}"
-          wrapReceipt(choiceText, (columns / 2).coerceAtLeast(8)).forEach { writeReceiptLine(output, it) }
-        }
-        output.write(byteArrayOf(0x1D, 0x21, 0x00))
-      }
-      val note = safeReceiptText(order["note"]?.toString().orEmpty())
-      if (note.isNotBlank()) { output.write(byteArrayOf(0x1D, 0x21, 0x11)); writeReceiptLine(output, "備註 $note"); output.write(byteArrayOf(0x1D, 0x21, 0x00)) }
-    }
-    output.write("\n\n\n".toByteArray(big5))
-    output.write(byteArrayOf(0x1D, 0x56, 0x41, 0x03))
-    return output.toByteArray()
-  }
-
-  private fun writeReceiptLine(output: ByteArrayOutputStream, value: String) { output.write(value.toByteArray(big5)); output.write(0x0A) }
-  private fun receiptWidth(value: String): Int = value.sumOf { if (it.code <= 0x00FF) 1 else 2 }
-  private fun centerReceipt(value: String, columns: Int): String {
-    val text = fitReceipt(value, columns)
-    return " ".repeat(((columns - receiptWidth(text)).coerceAtLeast(0)) / 2) + text
-  }
-  private fun alignReceipt(left: String, right: String, columns: Int): String {
-    val l = fitReceipt(left, columns)
-    val r = fitReceipt(right, columns)
-    return l + " ".repeat((columns - receiptWidth(l) - receiptWidth(r)).coerceAtLeast(1)) + r
-  }
-  private fun fitReceipt(value: String, columns: Int): String {
-    val out = StringBuilder(); var width = 0
-    for (char in value) { val w = if (char.code <= 0x00FF) 1 else 2; if (width + w > columns) break; out.append(char); width += w }
-    return out.toString()
-  }
-  private fun formatReceiptTime(value: String?): String = try {
-    val parsed = java.time.Instant.parse(value)
-    SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.TAIWAN).format(Date.from(parsed))
-  } catch (_: Exception) { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.TAIWAN).format(Date()) }
-
-  private fun buildTsplOrder(profile: Map<String, Any>, order: Map<String, Any>, rawLines: List<*>): ByteArray {
-    val width = (profile["labelWidthMm"] as? Number)?.toInt() ?: 40
-    val height = (profile["labelHeightMm"] as? Number)?.toInt() ?: 30
-    val gap = (profile["labelGapMm"] as? Number)?.toInt() ?: 2
-    if (width !in 1..250 || height !in 1..500 || gap !in 0..50) throw IllegalArgumentException("TSPL 標籤尺寸或間距設定無效。")
-    val lines = rawLines.mapNotNull { it as? Map<*, *> }
-    val totalLabels = lines.sumOf { (it["quantity"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1 }
-    if (totalLabels !in 1..500) throw IllegalArgumentException("單次 TSPL 列印最多 500 張標籤。")
-    val orderNumber = safeTsplText(order["number"]?.toString().orEmpty()).take(22)
-    val printTime = SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date())
-    val output = StringBuilder()
-    lines.forEach { line ->
-      val name = safeTsplText(line["name"]?.toString().orEmpty()).take(24)
-      val quantity = (line["quantity"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
-      val choices = (line["choices"] as? List<*>)?.mapNotNull { it as? Map<*, *> }
-        ?.map { safeTsplText((it["groupName"]?.toString()?.takeIf(String::isNotBlank)?.plus("：") ?: "") + it["optionName"]?.toString().orEmpty()) + if (((it["quantity"] as? Number)?.toInt() ?: 1) > 1) "×${it["quantity"]}" else "" }
-        ?.joinToString("、")?.take(24).orEmpty()
-      for (copy in 1..quantity) {
-        output.append("SIZE ${width} mm,${height} mm\r\nGAP ${gap} mm,0 mm\r\nDIRECTION 1\r\nCLS\r\n")
-        output.append("TEXT 12,10,\"TST24.BF2\",0,1,1,\"$orderNumber ${copy}/$quantity\"\r\n")
-        output.append("TEXT 12,48,\"TST24.BF2\",0,1,1,\"$name\"\r\n")
-        if (choices.isNotBlank()) output.append("TEXT 12,90,\"TST24.BF2\",0,1,1,\"${choices}\"\r\n")
-        output.append("TEXT 12,136,\"TST24.BF2\",0,1,1,\"列印 $printTime\"\r\nPRINT 1,1\r\n")
-      }
-    }
-    return output.toString().toByteArray(big5)
-  }
-
-  private fun safeReceiptText(value: String): String = value.replace(Regex("[\\r\\n\\t]+"), " ").take(500)
-  private fun safeTsplText(value: String): String = value.replace(Regex("[\\r\\n\\t]+"), " ").replace('"', '\'').take(160)
-  private fun money(value: Any?): String = "NT$ ${((value as? Number)?.toDouble() ?: 0.0).toLong()}"
-
-  private fun wrapReceipt(value: String, maxColumns: Int): List<String> {
-    val rows = mutableListOf<String>()
-    var row = StringBuilder()
-    var width = 0
-    for (char in value) {
-      val charWidth = if (char.code <= 0x00FF) 1 else 2
-      if (row.isNotEmpty() && width + charWidth > maxColumns) { rows.add(row.toString()); row = StringBuilder(); width = 0 }
-      row.append(char)
-      width += charWidth
-    }
-    if (row.isNotEmpty()) rows.add(row.toString())
-    return rows.ifEmpty { listOf("") }
-  }
-
   private fun sendToPrinter(target: Map<String, Any>, bytes: ByteArray): Int = when (target["connection"] as? String) {
     "network" -> sendTcp(target, bytes)
     "bluetooth-spp" -> sendBluetooth(target, bytes)
     "usb" -> sendUsb(target, bytes)
     else -> throw IllegalArgumentException("不支援的傳輸方式：${target["connection"]}")
+  }
+
+  private fun printerTargetKey(target: Map<String, Any>): String = when (target["connection"] as? String) {
+    "network" -> {
+      val host = target["host"] as? String ?: throw IllegalArgumentException("缺少印表機 IP。")
+      val normalizedHost = host.trim().split(".").joinToString(".") { it.toIntOrNull()?.toString() ?: it.lowercase() }
+      "network:$normalizedHost:${(target["port"] as? Number)?.toInt() ?: 9100}"
+    }
+    "bluetooth-spp" -> {
+      val address = target["address"] as? String ?: throw IllegalArgumentException("請先選擇已配對藍牙設備。")
+      "bluetooth:${address.trim().replace('-', ':').uppercase()}"
+    }
+    "usb" -> {
+      val deviceId = target["deviceId"] as? String ?: throw IllegalArgumentException("請先選擇 USB 設備。")
+      "usb:${deviceId.trim()}"
+    }
+    else -> throw IllegalArgumentException("不支援的傳輸方式：${target["connection"]}")
+  }
+
+  private suspend fun sendQueued(target: Map<String, Any>, bytes: ByteArray): Int {
+    val key = printerTargetKey(target)
+    val lock = endpointLocks.computeIfAbsent(key) { Mutex() }
+    return lock.withLock {
+      val remaining = (endpointNextSendAt[key] ?: 0L) - SystemClock.elapsedRealtime()
+      if (remaining > 0) delay(remaining)
+      try {
+        sendToPrinter(target, bytes)
+      } finally {
+        // TCP/USB transports close in their own finally blocks; Bluetooth SPP remains connected for 30s status-query heartbeats until disconnect/module teardown.
+        endpointNextSendAt[key] = SystemClock.elapsedRealtime() + endpointCooldownMs
+      }
+    }
   }
 
   @Suppress("DEPRECATION", "MissingPermission")
@@ -350,18 +266,94 @@ class OrangePosPrinterModule : Module() {
     val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
     if (Build.VERSION.SDK_INT >= 31 && (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED)) throw SecurityException("缺少 Bluetooth Connect／Scan 權限，請重新掃描已配對裝置並允許附近裝置權限。")
     val address = target["address"] as? String ?: throw IllegalArgumentException("請先選擇已配對藍牙設備。")
-    val device = BluetoothAdapter.getDefaultAdapter()?.getRemoteDevice(address) ?: throw IllegalStateException("找不到藍牙設備。")
-    var socket: BluetoothSocket? = null
-    try {
-      BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
-      socket = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
-      socket.connect()
-      val output = socket.outputStream
-      output.write(bytes)
-      output.flush()
-      Thread.sleep(300)
-      return bytes.size
-    } finally { try { socket?.close() } catch (_: Exception) {} }
+    val adapter = BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("此 Android 裝置沒有 Bluetooth Adapter。")
+    val device = adapter.getRemoteDevice(address)
+    val key = address.trim().replace('-', ':').uppercase()
+    val lock = bluetoothSessionLocks.computeIfAbsent(key) { Any() }
+    synchronized(lock) {
+      var socket = bluetoothSockets[key]?.takeIf { it.isConnected }
+      if (socket == null) {
+        bluetoothSockets.remove(key)?.let { try { it.close() } catch (_: Exception) {} }
+        socket = connectBluetoothWithFallback(adapter, device)
+        bluetoothSockets[key] = socket
+      }
+      try {
+        writeBluetoothChunks(socket, bytes)
+        socket.outputStream.flush()
+        Thread.sleep(300)
+        if (target["mode"] == "tspl") {
+          bluetoothHeartbeatJobs.remove(key)?.cancel()
+          bluetoothSockets.remove(key, socket)
+          try { socket.close() } catch (_: Exception) {}
+        } else {
+          startBluetoothHeartbeat(key, socket)
+        }
+        return bytes.size
+      } catch (e: Exception) {
+        if (bluetoothSockets.remove(key, socket)) try { socket.close() } catch (_: Exception) {}
+        bluetoothHeartbeatJobs.remove(key)?.cancel()
+        throw IOException("Bluetooth SPP 傳輸失敗；此筆工作不會自動重送，避免部分寫入後整筆重送造成重複列印。", e)
+      }
+    }
+  }
+
+  @Suppress("MissingPermission", "DEPRECATION")
+  private fun connectBluetoothWithFallback(adapter: BluetoothAdapter, device: BluetoothDevice): BluetoothSocket {
+    adapter.cancelDiscovery()
+    var connected: BluetoothSocket? = null
+    var candidate: BluetoothSocket? = null
+    bluetoothPolicy.connectWithFallback(
+      connect = { strategy ->
+        candidate = when (strategy) {
+          BluetoothReliabilityPolicy.ConnectStrategy.SECURE -> device.createRfcommSocketToServiceRecord(sppUuid)
+          BluetoothReliabilityPolicy.ConnectStrategy.INSECURE -> device.createInsecureRfcommSocketToServiceRecord(sppUuid)
+          BluetoothReliabilityPolicy.ConnectStrategy.REFLECTION -> BluetoothDevice::class.java
+            .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+            .invoke(device, 1) as BluetoothSocket
+        }
+        candidate!!.connect()
+        connected = candidate
+      },
+      onAttemptFailure = { _, _ ->
+        try { candidate?.close() } catch (_: Exception) {}
+        candidate = null
+      },
+      pause = { milliseconds -> Thread.sleep(milliseconds) },
+    )
+    return connected ?: throw IOException("Bluetooth SPP 連線策略未回傳有效 socket。")
+  }
+
+  private fun writeBluetoothChunks(socket: BluetoothSocket, bytes: ByteArray) {
+    bluetoothPolicy.writeInChunks(
+      payload = bytes,
+      write = { payload, offset, count -> socket.outputStream.write(payload, offset, count) },
+      flush = { socket.outputStream.flush() },
+      pause = { milliseconds -> Thread.sleep(milliseconds) },
+    )
+  }
+
+  private fun startBluetoothHeartbeat(key: String, socket: BluetoothSocket) {
+    if (bluetoothHeartbeatJobs[key]?.isActive == true) return
+    bluetoothHeartbeatJobs[key] = ioScope.launch {
+      try {
+        bluetoothPolicy.runHeartbeats(
+          shouldContinue = { bluetoothSockets[key] === socket },
+          wait = { milliseconds -> delay(milliseconds) },
+          sendQuery = { query ->
+            val lock = bluetoothSessionLocks.computeIfAbsent(key) { Any() }
+            synchronized(lock) {
+              if (!socket.isConnected) throw IOException("Bluetooth socket 已關閉。")
+              // DLE EOT 1 is an ESC/POS real-time status query. It contains no printable text.
+              socket.outputStream.write(query)
+              socket.outputStream.flush()
+            }
+          },
+        )
+      } catch (_: Exception) {
+        if (bluetoothSockets.remove(key, socket)) try { socket.close() } catch (_: Exception) {}
+        bluetoothHeartbeatJobs.remove(key)
+      }
+    }
   }
 
   private fun sendUsb(target: Map<String, Any>, bytes: ByteArray): Int {

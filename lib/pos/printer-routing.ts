@@ -3,8 +3,9 @@ import { lineTotal } from "./types";
 
 export type NativePrintResult = { id: string; success: boolean; bytesWritten?: number; error?: string };
 
-export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string): PrinterBatchJob[] {
+export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string): PrinterBatchJob[] {
   const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
+  const profileById = new Map(profiles.map((item) => [item.id, item]));
   return profiles.flatMap((profile): PrinterBatchJob[] => {
     if (profile.enabled === false) return [];
     const printFullOrder = profile.printFullOrder === true;
@@ -13,9 +14,17 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
     if (lines.length === 0) return [];
     const copiedLines = lines.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) }));
     const totalAmount = printFullOrder ? order.subtotal : copiedLines.reduce((sum, line) => sum + lineTotal(line), 0);
+    const delegate = profile.temporaryDelegateToId ? profileById.get(profile.temporaryDelegateToId) : undefined;
+    const isDelegated = Boolean(delegate && delegate.id !== profile.id && delegate.enabled !== false && delegate.mode === profile.mode);
+    const routedProfile: PrinterProfile = isDelegated && delegate ? {
+      ...profile, connection: delegate.connection, host: delegate.host, port: delegate.port,
+      bluetoothName: delegate.bluetoothName, bluetoothAddress: delegate.bluetoothAddress,
+      usbDeviceId: delegate.usbDeviceId, usbDeviceName: delegate.usbDeviceName,
+      usbVendorId: delegate.usbVendorId, usbProductId: delegate.usbProductId,
+    } : profile;
     const request: PrinterBatchJob = {
       id: `print:${order.id}:${profile.id}`,
-      profile: { ...profile, categoryIds: [...(profile.categoryIds ?? [])] },
+      profile: { ...routedProfile, categoryIds: [...(profile.categoryIds ?? [])] },
       order: {
         id: order.id,
         number: order.number,
@@ -23,14 +32,18 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
         mode: order.mode,
         ...(order.tableName ? { tableName: order.tableName } : {}),
         ...(order.pickupNumber ? { pickupNumber: order.pickupNumber } : {}),
+        ...(order.phoneNumber ? { phoneNumber: order.phoneNumber } : {}),
         note: order.note,
         received: order.received,
         change: order.change,
         totalAmount,
         ...(storeName?.trim() ? { storeName: storeName.trim() } : {}),
+        ...(storePhone?.trim() ? { storePhone: storePhone.trim() } : {}),
+        ...(storeAddress?.trim() ? { storeAddress: storeAddress.trim() } : {}),
       },
       lines: copiedLines,
       printFullOrder,
+      ...(isDelegated ? { delegatedFromName: profile.name } : {}),
     };
     return [request];
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePosBackup, serializePosBackup } from "../lib/pos/backup";
+import { POS_BACKUP_VERSION, parsePosBackup, serializePosBackup } from "../lib/pos/backup";
 import { prepareQrOrder, acceptQrOrderInState, settleQrOrderInState } from "../lib/pos/qr-order";
 import { normalizePosState, type CartLine, type PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
@@ -203,7 +203,7 @@ describe("QR orders in local JSON backups", () => {
     const { state, order } = createPendingOrder();
     const accepted = acceptQrOrderInState(state, order.id, [], null, changed);
     const parsed = parsePosBackup(serializePosBackup(accepted.state, {}));
-    expect(parsed.version).toBe(27);
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state.orders[0].source).toBe("qr");
     expect(parsed.state.orders[0].clientRequestId).toBe("qr-request-0001");
     expect(parsed.state.activeQrOrderId).toBe(order.id);

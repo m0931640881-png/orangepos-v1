@@ -89,6 +89,9 @@ export const createDefaultProductLabelTemplate = (): ProductLabelTemplate => ({
 });
 export type PrinterMode = "escpos" | "tspl";
 export type PrinterConnection = "usb" | "bluetooth-spp" | "network";
+export type EscPosFontSize = "standard" | "doubleHeight" | "doubleWidthHeight";
+export type EscPosFontWeight = "bold" | "regular";
+export type TsplFontScale = "1x" | "1x2" | "2x2";
 export type PrinterProfile = {
   id: string;
   name: string;
@@ -106,18 +109,34 @@ export type PrinterProfile = {
   usbVendorId?: number;
   usbProductId?: number;
   paperWidth?: 58 | 80;
+  receiptTitleSize?: EscPosFontSize;
+  receiptItemSize?: EscPosFontSize;
+  receiptTitleWeight?: EscPosFontWeight;
+  receiptItemWeight?: EscPosFontWeight;
+  receiptLeftMarginSpaces?: number;
+  receiptTopFeedLines?: number;
   labelWidthMm?: number;
   labelHeightMm?: number;
   labelGapMm?: number;
+  labelXOffsetMm?: number;
+  labelYOffsetMm?: number;
+  labelStoreNameScale?: TsplFontScale;
+  labelPickupScale?: TsplFontScale;
+  labelProductScale?: TsplFontScale;
+  labelChoicesScale?: TsplFontScale;
+  labelFooterScale?: TsplFontScale;
+  /** Temporary reroute destination profile ID; undefined restores the original endpoint. */
+  temporaryDelegateToId?: string;
 };
 
 export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "unitPrice" | "quantity" | "choices">;
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
-  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string };
+  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
+  delegatedFromName?: string;
 };
 export type PendingPrinterJob = {
   id: string;
@@ -133,6 +152,7 @@ export type ElectronicInvoiceSettings = {
   integrationMode: "none" | "turnkey" | "service-center";
   providerName: string;
   environment: "test" | "production";
+  donationCodes?: { label: string; code: string }[];
 };
 
 export type PosState = {
@@ -165,6 +185,10 @@ export type PosState = {
   printerProfiles?: PrinterProfile[];
   /** Per-printer checkout routes and durable tasks awaiting a manual reprint. */
   pendingPrinterJobs?: PendingPrinterJob[];
+  /** Historical successful drawer commands retained from older local data; new events live in auditEvents. */
+  cashDrawerCommandCount?: number;
+  /** Persistent local preference; defaults to enabled for existing installations. */
+  autoPrintReceipt?: boolean;
   /** Electronic-invoice preferences, migrated from legacy printer settings when loading older local data. */
   einvoiceSettings?: ElectronicInvoiceSettings;
 };
@@ -181,6 +205,7 @@ export const createDefaultElectronicInvoiceSettings = (): ElectronicInvoiceSetti
   integrationMode: "none",
   providerName: "",
   environment: "test",
+  donationCodes: [],
 });
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -190,10 +215,20 @@ const safeText = (value: unknown, fallback = "", maxLength = 200) =>
 
 function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSettings {
   const source = asRecord(value);
+  const seenCodes = new Set<string>();
+  const donationCodes = Array.isArray(source.donationCodes) ? source.donationCodes.flatMap((entry): { label: string; code: string }[] => {
+    const item = asRecord(entry);
+    const label = safeText(item.label, "", 80).trim();
+    const code = safeText(item.code, "", 16).trim();
+    if (!label || !/^\d{1,16}$/.test(code) || seenCodes.has(code)) return [];
+    seenCodes.add(code);
+    return [{ label, code }];
+  }).slice(0, 100) : [];
   return {
     integrationMode: source.integrationMode === "turnkey" || source.integrationMode === "service-center" ? source.integrationMode : "none",
     providerName: safeText(source.providerName),
     environment: source.environment === "production" ? "production" : "test",
+    donationCodes,
   };
 }
 
@@ -211,10 +246,15 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
     const legacyLabelSize = typeof source.labelSize === "string" ? source.labelSize.match(/^(\d{1,3})x(\d{1,3})$/) : null;
     const boundedMm = (candidate: unknown, fallback: number, max: number) =>
       typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 1 && candidate <= max ? candidate : fallback;
+    const boundedOffset = (candidate: unknown) =>
+      typeof candidate === "number" && Number.isInteger(candidate) && candidate >= -2 && candidate <= 5 ? candidate : 0;
+    const scale = (candidate: unknown, fallback: TsplFontScale): TsplFontScale =>
+      candidate === "1x" || candidate === "1x2" || candidate === "2x2" ? candidate : fallback;
     return [{
       id: source.id.slice(0, 200),
       name: source.name.slice(0, 200),
       enabled: typeof source.enabled === "boolean" ? source.enabled : true,
+      ...(typeof source.temporaryDelegateToId === "string" && source.temporaryDelegateToId.length <= 200 ? { temporaryDelegateToId: source.temporaryDelegateToId } : {}),
       printFullOrder: source.printFullOrder === true,
       categoryIds: Array.isArray(source.categoryIds) ? [...new Set(source.categoryIds.filter((categoryId): categoryId is string => typeof categoryId === "string" && categoryId.length > 0))].slice(0, 500) : [],
       mode,
@@ -224,12 +264,28 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       ...(typeof source.bluetoothName === "string" ? { bluetoothName: source.bluetoothName.slice(0, 200) } : {}),
       ...(typeof source.bluetoothAddress === "string" ? { bluetoothAddress: source.bluetoothAddress.slice(0, 100) } : {}),
       ...(typeof source.usbDeviceName === "string" ? { usbDeviceName: source.usbDeviceName.slice(0, 300) } : {}),
+      ...(typeof source.usbDeviceId === "string" ? { usbDeviceId: source.usbDeviceId.slice(0, 300) } : {}),
       ...(typeof source.usbVendorId === "number" && Number.isInteger(source.usbVendorId) ? { usbVendorId: source.usbVendorId } : {}),
       ...(typeof source.usbProductId === "number" && Number.isInteger(source.usbProductId) ? { usbProductId: source.usbProductId } : {}),
-      ...(mode === "escpos" ? { paperWidth } : {
-        labelWidthMm: boundedMm(source.labelWidthMm ?? (legacyLabelSize ? Number(legacyLabelSize[1]) : undefined), 40, 250),
-        labelHeightMm: boundedMm(source.labelHeightMm ?? (legacyLabelSize ? Number(legacyLabelSize[2]) : undefined), 30, 500),
+      ...(mode === "escpos" ? {
+        paperWidth,
+        receiptTitleSize: source.receiptTitleSize === "standard" || source.receiptTitleSize === "doubleHeight" || source.receiptTitleSize === "doubleWidthHeight" ? source.receiptTitleSize : "doubleWidthHeight",
+        receiptItemSize: source.receiptItemSize === "standard" || source.receiptItemSize === "doubleHeight" || source.receiptItemSize === "doubleWidthHeight" ? source.receiptItemSize : "standard",
+        receiptTitleWeight: source.receiptTitleWeight === "regular" ? "regular" : "bold",
+        receiptItemWeight: source.receiptItemWeight === "regular" ? "regular" : "bold",
+        receiptLeftMarginSpaces: typeof source.receiptLeftMarginSpaces === "number" && Number.isInteger(source.receiptLeftMarginSpaces) ? Math.max(0, Math.min(6, source.receiptLeftMarginSpaces)) : 0,
+        receiptTopFeedLines: typeof source.receiptTopFeedLines === "number" && Number.isInteger(source.receiptTopFeedLines) ? Math.max(0, Math.min(5, source.receiptTopFeedLines)) : 0,
+      } : {
+        labelWidthMm: boundedMm(source.labelWidthMm ?? (legacyLabelSize ? Number(legacyLabelSize[1]) : undefined), 35, 250),
+        labelHeightMm: boundedMm(source.labelHeightMm ?? (legacyLabelSize ? Number(legacyLabelSize[2]) : undefined), 25, 500),
         labelGapMm: typeof source.labelGapMm === "number" && Number.isInteger(source.labelGapMm) && source.labelGapMm >= 0 && source.labelGapMm <= 50 ? source.labelGapMm : 2,
+        labelXOffsetMm: boundedOffset(source.labelXOffsetMm),
+        labelYOffsetMm: boundedOffset(source.labelYOffsetMm),
+        labelStoreNameScale: scale(source.labelStoreNameScale, "1x"),
+        labelPickupScale: scale(source.labelPickupScale, "1x2"),
+        labelProductScale: scale(source.labelProductScale, "1x2"),
+        labelChoicesScale: scale(source.labelChoicesScale, "1x"),
+        labelFooterScale: scale(source.labelFooterScale, "1x"),
       }),
     }];
   }).slice(0, 100);
@@ -267,11 +323,16 @@ function normalizePendingPrinterJobs(value: unknown): PendingPrinterJob[] {
         mode,
         ...(typeof rawOrder.tableName === "string" ? { tableName: rawOrder.tableName.slice(0, 200) } : {}),
         ...(typeof rawOrder.pickupNumber === "string" ? { pickupNumber: rawOrder.pickupNumber.slice(0, 100) } : {}),
+        ...(typeof rawOrder.phoneNumber === "string" ? { phoneNumber: rawOrder.phoneNumber.slice(0, 100) } : {}),
         note: typeof rawOrder.note === "string" ? rawOrder.note.slice(0, 2000) : "",
         received: finite(rawOrder.received), change: finite(rawOrder.change), totalAmount: finite(rawOrder.totalAmount),
+        ...(typeof rawOrder.storeName === "string" ? { storeName: rawOrder.storeName.slice(0, 200) } : {}),
+        ...(typeof rawOrder.storePhone === "string" ? { storePhone: rawOrder.storePhone.slice(0, 100) } : {}),
+        ...(typeof rawOrder.storeAddress === "string" ? { storeAddress: rawOrder.storeAddress.slice(0, 500) } : {}),
       },
       lines,
       printFullOrder: rawRequest.printFullOrder === true,
+      ...(typeof rawRequest.delegatedFromName === "string" ? { delegatedFromName: rawRequest.delegatedFromName.slice(0, 200) } : {}),
     };
     return [{ id: source.id.slice(0, 200), request, status: "pending", queuedAt, attempts: Number.isInteger(source.attempts) && Number(source.attempts) >= 0 ? Number(source.attempts) : 0, lastAttemptAt, ...(typeof source.lastError === "string" ? { lastError: source.lastError.slice(0, 2000) } : {}) }];
   }).slice(0, 1000);
@@ -282,7 +343,6 @@ export function normalizePosState(state: PosState): PosState {
   const legacyPrinterSettings = asRecord(legacy.printerSettings);
   const cleanState = { ...state } as PosState & Record<string, unknown>;
   delete cleanState.printerSettings;
-  delete cleanState.cashDrawerCommandCount;
   delete cleanState.cashDrawerOperations;
   const products = state.products.map((product) => {
     const cleanProduct = { ...product } as Product & Record<string, unknown>;
@@ -294,6 +354,8 @@ export function normalizePosState(state: PosState): PosState {
   const display = state.productDisplay;
   const pickupStart = Number.isInteger(legacy.pickupNumberStart) && Number(legacy.pickupNumberStart) >= 1 && Number(legacy.pickupNumberStart) <= 999999
     ? Number(legacy.pickupNumberStart) : 1;
+  const cashDrawerCommandCount = Number.isSafeInteger(legacy.cashDrawerCommandCount) && Number(legacy.cashDrawerCommandCount) >= 0
+    ? Number(legacy.cashDrawerCommandCount) : 0;
   const savedPickupNext = asRecord(legacy.pickupNumberNext);
   const pickupNext = (mode: DiningMode) => {
     const saved = savedPickupNext[mode];
@@ -314,6 +376,7 @@ export function normalizePosState(state: PosState): PosState {
     auditEvents: Array.isArray(state.auditEvents) ? state.auditEvents.filter((event) => event && typeof event.id === "string" && typeof event.occurredAt === "string" && typeof event.employeeId === "string" && typeof event.employeeName === "string" && typeof event.action === "string" && typeof event.summary === "string") : [],
     activeQrOrderId: activeQrOrder?.id,
     pickupNumberStart: pickupStart,
+    cashDrawerCommandCount,
     pickupNumberNext: { "內用": pickupNext("內用"), "外帶": pickupNext("外帶"), "電話": pickupNext("電話") },
     merchantProfile: {
       businessName: String(profile?.businessName ?? ""),
@@ -334,6 +397,7 @@ export function normalizePosState(state: PosState): PosState {
     },
     printerProfiles: normalizePrinterProfiles(legacy.printerProfiles),
     pendingPrinterJobs: normalizePendingPrinterJobs(legacy.pendingPrinterJobs),
+    autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
     einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
   };
 }
@@ -351,11 +415,13 @@ export const emptyPosState: PosState = {
   auditEvents: [],
   pickupNumberStart: 1,
   pickupNumberNext: { "內用": 1, "外帶": 1, "電話": 1 },
+  cashDrawerCommandCount: 0,
   merchantProfile: createDefaultMerchantProfile(),
   productDisplay: createDefaultProductDisplayPreferences(),
   screenDisplay: createDefaultScreenDisplayPreferences(),
   printerProfiles: [],
   pendingPrinterJobs: [],
+  autoPrintReceipt: true,
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),
 };
 export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);

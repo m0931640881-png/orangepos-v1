@@ -113,8 +113,17 @@ describe("POS 牌號起始號設定", () => {
   });
 });
 
+describe("收據自動列印偏好", () => {
+  it("舊本機狀態預設開啟，並保留店家關閉設定", () => {
+    const legacy = structuredClone(seedState);
+    delete legacy.autoPrintReceipt;
+    expect(normalizePosState(legacy).autoPrintReceipt).toBe(true);
+    expect(normalizePosState({ ...legacy, autoPrintReceipt: false }).autoPrintReceipt).toBe(false);
+  });
+});
+
 describe("舊版打印狀態移除與電子發票遷移", () => {
-  it("移除舊設備、標籤與錢箱設定，並保留可獨立使用的電子發票偏好", () => {
+  it("移除舊設備與錢箱操作清單、保留開箱計數，並遷移電子發票偏好", () => {
     const legacy = {
       ...structuredClone(seedState),
       printerSettings: {
@@ -127,16 +136,35 @@ describe("舊版打印狀態移除與電子發票遷移", () => {
     (legacy.products[0] as typeof legacy.products[number] & { printLabel?: boolean }).printLabel = true;
 
     const normalized = normalizePosState(legacy);
-    expect(normalized.einvoiceSettings).toEqual({ integrationMode: "service-center", providerName: "舊服務商", environment: "production" });
+    expect(normalized.einvoiceSettings).toEqual({ integrationMode: "service-center", providerName: "舊服務商", environment: "production", donationCodes: [] });
     expect(normalized).not.toHaveProperty("printerSettings");
-    expect(normalized).not.toHaveProperty("cashDrawerCommandCount");
+    expect(normalized.cashDrawerCommandCount).toBe(4);
     expect(normalized).not.toHaveProperty("cashDrawerOperations");
     expect(normalized.products[0]).not.toHaveProperty("printLabel");
   });
 
+  it("非法舊開箱計數正規化為零", () => {
+    const legacy = { ...structuredClone(seedState), cashDrawerCommandCount: -1 };
+    expect(normalizePosState(legacy).cashDrawerCommandCount).toBe(0);
+  });
+
   it("缺少電子發票偏好時使用未設定預設", () => {
     expect(normalizePosState(structuredClone(seedState)).einvoiceSettings).toEqual({
-      integrationMode: "none", providerName: "", environment: "test",
+      integrationMode: "none", providerName: "", environment: "test", donationCodes: [],
     });
+  });
+});
+
+describe("出單機版型設定正規化", () => {
+  it("舊出單機預設為 35×25 mm，並限制偏移與 ESC/POS 邊距", () => {
+    const state = { ...structuredClone(seedState), printerProfiles: [
+      { id: "label", name: "標籤機", mode: "tspl" as const, connection: "usb" as const, labelWidthMm: 40, labelHeightMm: 30, labelXOffsetMm: 99, labelYOffsetMm: -9 },
+      { id: "receipt", name: "收據機", mode: "escpos" as const, connection: "network" as const, receiptTitleWeight: "regular" as const, receiptLeftMarginSpaces: 20, receiptTopFeedLines: -2 },
+      { id: "old-label", name: "舊標籤機", mode: "tspl" as const, connection: "usb" as const },
+    ] };
+    const profiles = normalizePosState(state).printerProfiles ?? [];
+    expect(profiles[0]).toMatchObject({ labelWidthMm: 40, labelHeightMm: 30, labelXOffsetMm: 0, labelYOffsetMm: 0 });
+    expect(profiles[1]).toMatchObject({ receiptTitleWeight: "regular", receiptItemWeight: "bold", receiptLeftMarginSpaces: 6, receiptTopFeedLines: 0 });
+    expect(profiles[2]).toMatchObject({ labelWidthMm: 35, labelHeightMm: 25, labelGapMm: 2, labelPickupScale: "1x2" });
   });
 });

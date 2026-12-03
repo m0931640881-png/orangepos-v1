@@ -21,7 +21,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(27);
+    expect(parsed.version).toBe(29);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -33,9 +33,32 @@ describe("POS local JSON backup", () => {
     const jsonBackup = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
     const parsed = parsePosBackupWorkbook(buildPosBackupWorkbook(jsonBackup));
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(27);
+    expect(parsed.version).toBe(29);
     expect(parsed.state).toEqual(jsonBackup.state);
     expect(parsed.images).toEqual(jsonBackup.images);
+  });
+
+  it("round-trips store-configured common electronic-invoice donation codes", () => {
+    const state = structuredClone(seedState);
+    state.einvoiceSettings = {
+      integrationMode: "none",
+      providerName: "",
+      environment: "test",
+      donationCodes: [{ label: "店家常用公益團體", code: "1234567" }],
+    };
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.einvoiceSettings?.donationCodes).toEqual([{ label: "店家常用公益團體", code: "1234567" }]);
+  });
+
+  it("保存收據自動列印開關並將 v28 舊備份的缺省偏好設為開啟", () => {
+    const state = structuredClone(seedState);
+    state.autoPrintReceipt = false;
+    expect(parsePosBackup(serializePosBackup(state, {})).state.autoPrintReceipt).toBe(false);
+
+    const legacy = createBackup();
+    legacy.version = 28;
+    delete legacy.state.autoPrintReceipt;
+    expect(parsePosBackup(JSON.stringify(legacy)).state.autoPrintReceipt).toBe(true);
   });
 
   it("reads v20 printer state for compatibility, migrates e-invoice settings, and discards device/drawer data", () => {
@@ -55,16 +78,16 @@ describe("POS local JSON backup", () => {
     backup.state.products[0].printLabel = true;
 
     const restored = parsePosBackup(JSON.stringify(backup));
-    expect(restored.state.einvoiceSettings).toEqual({ integrationMode: "turnkey", providerName: "舊服務商", environment: "production" });
+    expect(restored.state.einvoiceSettings).toEqual({ integrationMode: "turnkey", providerName: "舊服務商", environment: "production", donationCodes: [] });
     expect(restored.state).not.toHaveProperty("printerSettings");
-    expect(restored.state).not.toHaveProperty("cashDrawerCommandCount");
+    expect(restored.state.cashDrawerCommandCount).toBe(2);
     expect(restored.state).not.toHaveProperty("cashDrawerOperations");
     expect(restored.state.products[0]).not.toHaveProperty("printLabel");
 
     const exported = JSON.parse(serializePosBackup(restored.state as unknown as PosState, {}));
-    expect(exported.version).toBe(27);
+    expect(exported.version).toBe(29);
     expect(exported.state).not.toHaveProperty("printerSettings");
-    expect(exported.state).not.toHaveProperty("cashDrawerCommandCount");
+    expect(exported.state.cashDrawerCommandCount).toBe(2);
     expect(exported.state).not.toHaveProperty("cashDrawerOperations");
     expect(exported.state.products[0]).not.toHaveProperty("printLabel");
   });
@@ -204,7 +227,7 @@ describe("POS local JSON backup", () => {
     state.pickupNumberStart = 120;
     state.pickupNumberNext = { "內用": 120, "外帶": 124, "電話": 121 };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(27);
+    expect(parsed.version).toBe(29);
     expect(parsed.state.pickupNumberStart).toBe(120);
     expect(parsed.state.pickupNumberNext).toEqual({ "內用": 120, "外帶": 124, "電話": 121 });
   });
@@ -219,7 +242,7 @@ describe("POS local JSON backup", () => {
     const state = structuredClone(seedState);
     state.screenDisplay = { density: "comfortable", orientation: "portrait", cashierFontSize: "medium" };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(27);
+    expect(parsed.version).toBe(29);
     expect(parsed.state.screenDisplay).toEqual(state.screenDisplay);
   });
 
@@ -236,7 +259,7 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(27);
+    expect(parsed.version).toBe(29);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);
@@ -252,10 +275,11 @@ describe("POS local JSON backup", () => {
       categoryIds: ["drink"], mode: "tspl", connection: "usb", labelWidthMm: 40, labelHeightMm: 30, labelGapMm: 2,
     }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.state.printerProfiles).toEqual(state.printerProfiles);
-    expect(normalizePosState(parsed.state as PosState).printerProfiles).toEqual(state.printerProfiles);
+    const normalizedProfiles = normalizePosState(state).printerProfiles;
+    expect(parsed.state.printerProfiles).toEqual(normalizedProfiles);
+    expect(normalizePosState(parsed.state as PosState).printerProfiles).toEqual(normalizedProfiles);
     const workbook = parsePosBackupWorkbook(buildPosBackupWorkbook(parsed));
-    expect(workbook.state.printerProfiles).toEqual(state.printerProfiles);
+    expect(workbook.state.printerProfiles).toEqual(normalizedProfiles);
 
     const legacy = createBackup();
     legacy.version = 22;

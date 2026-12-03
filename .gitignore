@@ -43,6 +43,7 @@ app-example
 # generated native folders
 /ios
 /android
+modules/orangepos-printer/android/build/
 
 # IDE
 .vscode/

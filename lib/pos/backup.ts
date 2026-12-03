@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 27;
+export const POS_BACKUP_VERSION = 29;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -102,6 +102,7 @@ const printerProfileSchema = z.object({
   id,
   name: z.string().max(200),
   enabled: z.boolean().optional(),
+  temporaryDelegateToId: id.optional(),
   printFullOrder: z.boolean().optional(),
   categoryIds: z.array(id).max(500).optional(),
   mode: z.enum(["escpos", "tspl"]),
@@ -115,9 +116,22 @@ const printerProfileSchema = z.object({
   usbVendorId: z.number().int().min(0).max(65535).optional(),
   usbProductId: z.number().int().min(0).max(65535).optional(),
   paperWidth: z.union([z.literal(58), z.literal(80)]).optional(),
+  receiptTitleSize: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]).optional(),
+  receiptItemSize: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]).optional(),
+  receiptTitleWeight: z.enum(["bold", "regular"]).optional(),
+  receiptItemWeight: z.enum(["bold", "regular"]).optional(),
+  receiptLeftMarginSpaces: z.number().int().min(0).max(6).optional(),
+  receiptTopFeedLines: z.number().int().min(0).max(5).optional(),
   labelWidthMm: z.number().int().min(1).max(250).optional(),
   labelHeightMm: z.number().int().min(1).max(500).optional(),
   labelGapMm: z.number().int().min(0).max(50).optional(),
+  labelXOffsetMm: z.number().int().min(-2).max(5).optional(),
+  labelYOffsetMm: z.number().int().min(-2).max(5).optional(),
+  labelStoreNameScale: z.enum(["1x", "1x2", "2x2"]).optional(),
+  labelPickupScale: z.enum(["1x", "1x2", "2x2"]).optional(),
+  labelProductScale: z.enum(["1x", "1x2", "2x2"]).optional(),
+  labelChoicesScale: z.enum(["1x", "1x2", "2x2"]).optional(),
+  labelFooterScale: z.enum(["1x", "1x2", "2x2"]).optional(),
 }).strict();
 const printerBatchJobSchema = z.object({
   id,
@@ -129,14 +143,18 @@ const printerBatchJobSchema = z.object({
     mode: z.enum(["內用", "外帶", "電話"]),
     tableName: z.string().max(200).optional(),
     pickupNumber: z.string().max(100).optional(),
+    phoneNumber: z.string().max(100).optional(),
     note: z.string().max(2000),
     received: amount,
     change: amount,
     totalAmount: amount,
     storeName: z.string().max(200).optional(),
+    storePhone: z.string().max(100).optional(),
+    storeAddress: z.string().max(500).optional(),
   }).strict(),
   lines: z.array(lineSchema).min(1).max(1000),
   printFullOrder: z.boolean(),
+  delegatedFromName: z.string().max(200).optional(),
 }).strict();
 const pendingPrinterJobSchema = z.object({
   id,
@@ -227,7 +245,13 @@ const stateSchema = z.object({
   pickupNumberNext: z.object({ "內用": z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), "外帶": z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), "電話": z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict().optional(),
   printerProfiles: z.array(z.union([printerProfileSchema, legacyPrinterProfileSchema])).max(100).optional(),
   pendingPrinterJobs: z.array(pendingPrinterJobSchema).max(1000).optional(),
-  einvoiceSettings: z.object({ integrationMode: z.enum(["none", "turnkey", "service-center"]), providerName: z.string().max(200), environment: z.enum(["test", "production"]) }).strict().optional(),
+  autoPrintReceipt: z.boolean().optional(),
+  einvoiceSettings: z.object({
+    integrationMode: z.enum(["none", "turnkey", "service-center"]),
+    providerName: z.string().max(200),
+    environment: z.enum(["test", "production"]),
+    donationCodes: z.array(z.object({ label: z.string().min(1).max(80), code: z.string().regex(/^\d{1,16}$/) }).strict()).max(100).optional(),
+  }).strict().optional(),
   printerSettings: printerSettingsSchema.optional(),
   cashDrawerCommandCount: z.number().int().nonnegative().optional(),
   cashDrawerOperations: z.array(cashDrawerOperationSchema).max(1000).optional(),
@@ -270,7 +294,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(27), z.literal(28), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
+import { EInvoicePrintView } from "@/components/pos/EInvoicePrintView";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", red: "#A9472A", green: "#3B8D65" };
 
@@ -16,11 +17,17 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
   const [savedProfile, setSavedProfile] = useState(merchantProfile);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState("");
+  const [donationCodesText, setDonationCodesText] = useState("");
+  const [donationCodeNotice, setDonationCodeNotice] = useState("");
 
   useEffect(() => {
     setProfileDraft(merchantProfile);
     setSavedProfile(merchantProfile);
   }, [merchantProfile]);
+
+  useEffect(() => {
+    setDonationCodesText((settings.donationCodes ?? []).map(({ label, code }) => `${label},${code}`).join("\n"));
+  }, [settings.donationCodes]);
 
   const updateInvoice = (patch: Partial<ElectronicInvoiceSettings>) => onSettingsChange({ ...settings, ...patch });
   const saveProfile = async () => {
@@ -35,6 +42,20 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     } finally {
       setSavingProfile(false);
     }
+  };
+
+  const saveDonationCodes = () => {
+    const rows = donationCodesText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const donationCodes = rows.flatMap((line) => {
+      const separator = line.lastIndexOf(",");
+      if (separator < 1) return [];
+      const label = line.slice(0, separator).trim();
+      const code = line.slice(separator + 1).trim();
+      return label && /^\d{1,16}$/.test(code) ? [{ label, code }] : [];
+    }).filter((item, index, values) => values.findIndex((candidate) => candidate.code === item.code) === index).slice(0, 100);
+    const skipped = rows.length - donationCodes.length;
+    onSettingsChange({ ...settings, donationCodes });
+    setDonationCodeNotice(skipped ? `已保存 ${donationCodes.length} 組；${skipped} 行格式錯誤或重複，已略過。` : `已保存 ${donationCodes.length} 組常用愛心碼。請使用服務商核可的代碼。`);
   };
 
   const missing = [
@@ -67,6 +88,24 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
       </View>
     </Section>
 
+    <Section title="常用愛心碼清單" detail="每行輸入「名稱,代碼」，例如：公益團體,實際核可碼；代碼須由店家向服務商核對。">
+      <TextInput
+        value={donationCodesText}
+        onChangeText={setDonationCodesText}
+        placeholder={'請逐行輸入名稱,代碼\n尚未設定時可留空，結帳仍可手動輸入'}
+        placeholderTextColor="#AAA39B"
+        autoCorrect={false}
+        style={[styles.input, styles.donationCodesInput]}
+        multiline
+        textAlignVertical="top"
+        accessibilityLabel="常用愛心碼清單，每行名稱與數字代碼"
+      />
+      <Pressable onPress={saveDonationCodes} style={styles.secondaryButton}>
+        <Text style={styles.secondaryText}>保存常用愛心碼</Text>
+      </Pressable>
+      {!!donationCodeNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{donationCodeNotice}</Text>}
+    </Section>
+
     <Section title="商家開票資料" detail="沿用「帳號管理」的同一份本機商家資料。">
       <Field label="商家／店家名稱" value={profileDraft.businessName} onChangeText={(businessName) => setProfileDraft((current) => ({ ...current, businessName }))} placeholder="請輸入商家名稱" />
       <Field label="統一編號" value={profileDraft.taxId} onChangeText={(taxId) => setProfileDraft((current) => ({ ...current, taxId }))} placeholder="請輸入商家統編" keyboardType="numeric" />
@@ -80,6 +119,25 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
         <Text style={styles.primaryText}>{savingProfile ? "保存中…" : "保存商家開票資料"}</Text>
       </Pressable>
       {!!profileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{profileNotice}</Text>}
+    </Section>
+
+    <Section title="57mm 熱感應版面預覽" detail="此預覽使用示意發票號碼與 QR 字串，不是正式發票，不會送出開立請求。">
+      <EInvoicePrintView
+        preview
+        invoice={{
+          sellerName: profileDraft.businessName.trim() || "示意營業人",
+          invoiceNumber: "AB12345678",
+          issuedAt: new Date().toISOString(),
+          randomCode: "4821",
+          totalAmount: 280,
+          sellerTaxId: profileDraft.taxId.trim() || "00000000",
+          buyerTaxId: "12345678",
+          barcodeString: "AB12345678",
+          leftQrString: "DEMO-LEFT-QR-NOT-AN-INVOICE",
+          rightQrString: "DEMO-RIGHT-QR-NOT-AN-INVOICE",
+          lines: [{ name: "示意餐點", quantity: 2, amount: 280 }],
+        }}
+      />
     </Section>
 
   </View>;
@@ -132,4 +190,5 @@ const styles = StyleSheet.create({
   notice: { color: C.green, fontSize: 10, lineHeight: 15, fontWeight: "700" },
   secondaryButton: { minHeight: 38, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, alignItems: "center", justifyContent: "center", paddingHorizontal: 9 },
   secondaryText: { color: C.orangeDark, fontSize: 10, fontWeight: "900", textAlign: "center" },
+  donationCodesInput: { minHeight: 84, textAlignVertical: "top" },
 });

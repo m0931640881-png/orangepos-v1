@@ -1,0 +1,133 @@
+import { useState } from "react";
+import { Text, View } from "react-native";
+import { formatPrinterJob } from "@/lib/pos/printer-formatter";
+import type { EscPosFontSize, MerchantProfile, PrinterBatchJob, PrinterProfile } from "@/lib/pos/types";
+
+const ink = "#302C28";
+const muted = "#817B74";
+const safeRed = "#D94343";
+
+const sampleJob = (profile: PrinterProfile, merchant?: MerchantProfile): PrinterBatchJob => ({
+  id: "template-preview",
+  profile,
+  order: {
+    id: "preview-order", number: "A-102", createdAt: "2026-11-27T12:30:00.000Z", mode: "內用", tableName: "A03",
+    pickupNumber: "07", phoneNumber: "0912-345-678", note: "少冰", received: 200, change: 50,
+    totalAmount: 150, storeName: merchant?.businessName?.trim() || "橘點小館",
+    storePhone: merchant?.phone?.trim() || "02-12345678", storeAddress: merchant?.address?.trim() || "台北市中正區",
+  },
+  lines: [{ id: "preview-line", productId: "preview-product", name: "珍珠奶茶", unitPrice: 75, quantity: 2,
+    choices: [{ groupId: "sweetness", groupName: "甜度", optionId: "less", optionName: "微糖", unitPrice: 0, quantity: 1 },
+      { groupId: "topping", groupName: "加料", optionId: "pearl", optionName: "珍珠", unitPrice: 0, quantity: 1 }] }],
+  printFullOrder: profile.printFullOrder === true,
+});
+
+type EscLine = { text: string; size: EscPosFontSize; bold: boolean };
+function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
+  const output: EscLine[] = [];
+  let text = "";
+  let size: EscPosFontSize = "standard";
+  let bold = false;
+  const push = () => { output.push({ text, size, bold }); text = ""; };
+  for (let i = 0; i < payload.length; i++) {
+    const char = payload[i];
+    if (char === "\x1b" && payload[i + 1] === "@") { i++; continue; }
+    if (char === "\x1b" && payload[i + 1] === "E") { bold = payload.charCodeAt(i + 2) === 1; i += 2; continue; }
+    if (char === "\x1d" && payload[i + 1] === "!") {
+      const mode = payload.charCodeAt(i + 2);
+      size = mode === 0x11 ? "doubleWidthHeight" : mode === 0x10 ? "doubleHeight" : "standard";
+      i += 2;
+      continue;
+    }
+    if (char === "\x1d" && payload[i + 1] === "V") break;
+    if (char === "\n") { push(); continue; }
+    if (char === "\r" || char.charCodeAt(0) < 0x20) continue;
+    text += char;
+  }
+  if (text || !output.length) push();
+  while (output.length && !output[output.length - 1].text.trim()) output.pop();
+  while (output.length && !output[0].text.trim()) output.shift();
+  return output.map((line) => ({
+    ...line,
+    text: line.text.startsWith(" ".repeat(marginSpaces)) ? line.text.slice(marginSpaces) : line.text,
+  }));
+}
+
+type TsplText = { x: number; y: number; sx: number; sy: number; text: string; bold: boolean };
+function parseTspl(payload: string): TsplText[] {
+  const parsed: TsplText[] = [];
+  for (const command of payload.split("\r\n")) {
+    const match = command.match(/^TEXT (-?\d+),(-?\d+),"[^"]+",0,(\d+),(\d+),"([^"]*)"$/);
+    if (!match) continue;
+    const entry: TsplText = { x: Number(match[1]), y: Number(match[2]), sx: Number(match[3]), sy: Number(match[4]), text: match[5], bold: false };
+    const duplicate = parsed.find((item) => item.text === entry.text && item.y === entry.y && item.sx === entry.sx && item.sy === entry.sy && Math.abs(item.x - entry.x) <= 1);
+    if (duplicate) duplicate.bold = true;
+    else parsed.push(entry);
+  }
+  return parsed;
+}
+
+function escScale(size: EscPosFontSize): { x: number; y: number } {
+  if (size === "doubleWidthHeight") return { x: 2, y: 2 };
+  if (size === "doubleHeight") return { x: 1, y: 2 };
+  return { x: 1, y: 1 };
+}
+
+export function PrinterLayoutPreview({ profile, merchantProfile }: { profile: PrinterProfile; merchantProfile?: MerchantProfile }) {
+  const [availableWidth, setAvailableWidth] = useState(0);
+  let payload = "";
+  try {
+    payload = formatPrinterJob(sampleJob(profile, merchantProfile), new Date("2026-11-27T12:30:00.000Z"));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return <View style={{ width: "100%", maxWidth: "100%", borderWidth: 1, borderColor: "#E8B8AE", borderRadius: 8, padding: 10, backgroundColor: "#FFF5F2" }}>
+      <Text style={{ color: "#A33A2F", fontSize: 10, fontWeight: "800" }}>目前字級與貼紙高度無法排入所有區塊</Text>
+      <Text style={{ color: "#7B514A", fontSize: 9, marginTop: 4 }}>{message}</Text>
+    </View>;
+  }
+
+  if (profile.mode === "escpos") {
+    const paper = profile.paperWidth === 58 ? 58 : 80;
+    const maxPaperWidth = paper === 58 ? 220 : 300;
+    const displayedPaperWidth = availableWidth ? Math.min(maxPaperWidth, availableWidth * (paper === 58 ? 0.7333 : 1)) : maxPaperWidth;
+    const paperScale = displayedPaperWidth / maxPaperWidth;
+    const marginSpaces = Math.max(0, Math.min(6, profile.receiptLeftMarginSpaces ?? 0));
+    const feedLines = Math.max(0, Math.min(5, profile.receiptTopFeedLines ?? 0));
+    const columns = paper === 58 ? 32 : 48;
+    const columnWidth = ((maxPaperWidth - 24) / columns) * paperScale;
+    const lines = parseEscPos(payload, marginSpaces);
+    return <View onLayout={(event) => setAvailableWidth(event.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: "100%", alignItems: "center", gap: 7, overflow: "hidden" }}>
+      <View style={{ width: paper === 58 ? "73.33%" : "100%", maxWidth: maxPaperWidth, minHeight: 210, borderWidth: 1, borderColor: "#DED9D1", borderRadius: 4, backgroundColor: "#FFF", paddingTop: 10 * paperScale + feedLines * 14 * paperScale, paddingBottom: 42 * paperScale, paddingLeft: 12 * paperScale + marginSpaces * columnWidth, paddingRight: 12 * paperScale, overflow: "hidden", elevation: 1 }}>
+        {lines.map((line, index) => {
+          const scale = escScale(line.size);
+          return <View key={`${index}-${line.text}`} style={{ minHeight: 14 * scale.y * paperScale, justifyContent: "center", overflow: "visible" }}>
+            <Text numberOfLines={1} style={{ alignSelf: "flex-start", color: ink, fontFamily: "monospace", fontSize: 10 * paperScale, lineHeight: 14 * scale.y * paperScale, fontWeight: line.bold || line.size !== "standard" ? "800" : "500", includeFontPadding: false, transform: [{ scaleX: scale.x }, { scaleY: scale.y }] }}>{line.text || " "}</Text>
+          </View>;
+        })}
+      </View>
+      <Text style={{ color: muted, fontSize: 9, textAlign: "center" }}>共用 formatter 視覺預覽 · ESC/POS {paper} mm · 標題／品項字級與紙邊距即時更新</Text>
+    </View>;
+  }
+
+  const width = Math.max(1, profile.labelWidthMm ?? 35);
+  const height = Math.max(1, profile.labelHeightMm ?? 25);
+  const widthDots = width * 8;
+  const heightDots = height * 8;
+  const displayedWidth = availableWidth ? Math.min(widthDots, availableWidth) : widthDots;
+  const displayScale = displayedWidth / widthDots;
+  const safeMargin = 16;
+  const texts = parseTspl(payload);
+  return <View onLayout={(event) => setAvailableWidth(event.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: "100%", alignItems: "center", gap: 7, overflow: "hidden" }}>
+    <View style={{ width: "100%", maxWidth: widthDots, aspectRatio: width / height, borderWidth: 1, borderColor: "#BDB6AC", borderRadius: 4, backgroundColor: "#FFF", overflow: "hidden", position: "relative", elevation: 1 }}>
+      {texts.map((item, index) => {
+        const horizontalPosition = (item.x / widthDots) * 100;
+        const verticalPosition = (item.y / heightDots) * 100;
+        const remainingWidth = Math.max(0, Math.min(100, ((widthDots - item.x) / widthDots) * 100));
+        return <Text key={`${index}-${item.x}-${item.y}-${item.text}`} numberOfLines={1} ellipsizeMode="clip" style={{ position: "absolute", left: `${horizontalPosition}%`, top: `${verticalPosition}%`, maxWidth: `${remainingWidth}%`, color: ink, fontFamily: "monospace", fontWeight: item.bold || item.sx > 1 || item.sy > 1 ? "800" : "600", fontSize: 18 * item.sx * displayScale, lineHeight: 24 * item.sx * displayScale, includeFontPadding: false, transform: [{ scaleY: item.sy / item.sx }] }}>{item.text}</Text>;
+      })}
+      <View pointerEvents="none" style={{ position: "absolute", left: `${(safeMargin / widthDots) * 100}%`, top: `${(safeMargin / heightDots) * 100}%`, right: `${(safeMargin / widthDots) * 100}%`, bottom: `${(safeMargin / heightDots) * 100}%`, borderWidth: 1, borderStyle: "dashed", borderColor: safeRed }} />
+    </View>
+    <Text style={{ color: muted, fontSize: 9, textAlign: "center" }}>共用 formatter 視覺預覽 · {width} × {height} mm · 1 mm = 8 dots · 間距 {profile.labelGapMm ?? 2} mm · X {profile.labelXOffsetMm ?? 0} / Y {profile.labelYOffsetMm ?? 0} mm</Text>
+    <Text style={{ color: safeRed, fontSize: 9 }}>紅色虛線為安全邊界；偏移或放大可能使內容接近邊界</Text>
+  </View>;
+}
