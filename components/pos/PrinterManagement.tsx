@@ -26,6 +26,11 @@ import {
   type PrinterRole,
 } from "@/lib/pos/printer-role";
 import {
+  getPrinterHealthPresentation,
+  type PrinterHealthResult,
+  type PrinterHealthTone,
+} from "@/lib/pos/printer-health-status";
+import {
   checkTcpPrinter,
   getPairedBluetoothDevices,
   printPrinterBatch,
@@ -82,6 +87,45 @@ const PRINTER_ROLE_LABELS: Record<PrinterRole, string> = {
   kitchen: "廚房機",
   label: "標籤機",
 };
+const HEALTH_TONE_COLORS: Record<PrinterHealthTone, string> = {
+  healthy: C.green,
+  disconnected: "#C33",
+  checking: C.orange,
+  unknown: C.muted,
+};
+function PrinterHealthIndicator({
+  connection,
+  result,
+}: {
+  connection: PrinterConnection;
+  result?: PrinterHealthResult;
+}) {
+  const status = getPrinterHealthPresentation(connection, result);
+  const color = HEALTH_TONE_COLORS[status.tone];
+  return (
+    <View
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={status.accessibilityLabel}
+      style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }}
+    >
+      <View
+        style={{
+          width: 10,
+          height: 10,
+          borderRadius: 5,
+          backgroundColor: color,
+        }}
+      />
+      <Text style={{ color, fontWeight: "900", fontSize: 10 }}>
+        {status.label}
+      </Text>
+      {status.detail ? (
+        <Text style={{ color: C.muted, fontSize: 10 }}>{status.detail}</Text>
+      ) : null}
+    </View>
+  );
+}
 const initial = (): PrinterProfile => ({
   id: uid(),
   name: "",
@@ -178,9 +222,7 @@ export function PrinterManagement({
   const [busy, setBusy] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [health, setHealth] = useState<
-    Record<string, { success: boolean; elapsedMs: number; error?: string }>
-  >({});
+  const [health, setHealth] = useState<Record<string, PrinterHealthResult>>({});
   const [healthRunning, setHealthRunning] = useState(false);
   const [delegatePickerId, setDelegatePickerId] = useState<string | null>(null);
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
@@ -811,28 +853,10 @@ export function PrinterManagement({
                 : `TSPL ${p.labelWidthMm ?? 40} × ${p.labelHeightMm ?? 30} mm / 間距 ${p.labelGapMm ?? 2} mm`}
               　·　{p.enabled === false ? "停用" : "啟用"}
             </Text>
-            <Text
-              style={{
-                color:
-                  p.connection !== "network"
-                    ? C.muted
-                    : health[p.id]?.success
-                      ? C.green
-                      : health[p.id]
-                        ? "#C33"
-                        : C.muted,
-                fontWeight: "800",
-                fontSize: 10,
-              }}
-            >
-              {p.connection !== "network"
-                ? "TCP 不適用（USB／藍牙）"
-                : health[p.id]?.success
-                  ? `● TCP 正常 · ${health[p.id].elapsedMs}ms`
-                  : health[p.id]
-                    ? `● TCP 異常 · ${health[p.id].error ?? "連線失敗"}`
-                    : "○ 尚未檢查 TCP 狀態"}
-            </Text>
+            <PrinterHealthIndicator
+              connection={p.connection}
+              result={health[p.id]}
+            />
             <Text style={{ color: C.muted, fontSize: 10 }}>
               {p.connection === "network"
                 ? `${p.host ?? "未設定 IP"}:${p.port ?? 9100}`

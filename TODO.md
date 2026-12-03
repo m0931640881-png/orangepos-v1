@@ -96,9 +96,10 @@
 ## 多機列印錯峰、臨時代印與 TCP 健康檢查（2026-12-03）
 - [x] 原生 `printBatch` 對每個不同 TCP IP＋Port 端點群組依首次出現順序套用 `delay(80L * index)`，延遲發生在建立 Socket 前；第 7 個不同端點最多等待 480ms。相同實體端點仍由原 Mutex 排隊與傳輸結束後 600ms 冷卻處理，組內第二張不再額外累加錯峰。
 - [x] 每台 profile 新增可保存的 `temporaryDelegateToId`，管理頁列表可選同列印模式且啟用中的代印機，並可選「不轉派」復原。分單仍使用原站分類與版型，只把實體連線欄位換成目標設備；補印 job 快照保留轉派目標與原站名稱。ESC/POS 代印單最上方使用粗體倍高 `【代印：原站名稱】`；TSPL 使用標頭下方緊湊標記。
-- [x] 管理頁新增「一鍵檢測全部出單機狀態」：同時對已啟用網路設備呼叫 Android 原生 TCP connect，2 秒 timeout、不寫入任何列印資料、關閉 socket；每台顯示正常／異常與耗時或錯誤。USB／Bluetooth 顯示 TCP 不適用。UI 文案明示 TCP 埠可連不代表印表機有紙或確實出紙。
+- [x] 管理頁新增「一鍵檢測全部出單機狀態」：同時對已啟用網路設備呼叫 Android 原生 TCP connect，2 秒 timeout、不寫入任何列印資料、關閉 socket；正常顯示綠燈「正常」及耗時，連線失敗顯示紅燈「斷線」及原因；未檢查／檢查中以中性／橘色區分，USB／Bluetooth 顯示 TCP 不適用。UI 文案明示 TCP 埠可連不代表印表機有紙或確實出紙。
 - [x] 本機狀態、嚴格 POS 備份 schema 及印表機 Excel 設定檔 v4 已保存轉派欄位，仍可讀 v1／v2／v3 Excel 舊檔；新增分單、代印 formatter 與 Excel round-trip 測試。
 - [x] 驗證：`pnpm check` 通過；全套 `pnpm test` 為 31 個測試檔通過、228 個測試通過、1 個既有測試跳過；JDK 17 執行 `./gradlew :app:compileDebugKotlin --console=plain` 成功（包含 `:orangepos-printer:compileDebugKotlin`）；`git diff --check` 通過。
+- [x] 狀態燈呈現回歸測試涵蓋綠燈正常、紅燈斷線、檢查中、尚未檢查及 USB／藍牙不適用；本次 `pnpm check` 通過、全套 `pnpm test` 為 34 個測試檔通過、243 passed／1 個既有測試 skipped，`git diff --check` 通過。
 - [ ] 尚未用真實七台網路印表機量測發送／出紙時序，也未在 Android 平板實測 2 秒連線檢查、斷線回報、臨時代印與 TSPL 版面；TCP 握手成功不表示有紙、機械可用或實際列印成功。開店檢查目前由管理頁按鈕手動啟動，沒有背景自動排程。
 
 
