@@ -17,10 +17,14 @@ import type {
   PendingPrinterJob,
   PrinterBatchJob,
   PrinterConnection,
-  PrinterMode,
   PrinterProfile,
   TsplFontScale,
 } from "@/lib/pos/types";
+import {
+  getPrinterRole,
+  getPrinterRoleSettings,
+  type PrinterRole,
+} from "@/lib/pos/printer-role";
 import {
   checkTcpPrinter,
   getPairedBluetoothDevices,
@@ -72,6 +76,11 @@ const SCALE_LABELS: Record<TsplFontScale, string> = {
 const WEIGHT_LABELS: Record<EscPosFontWeight, string> = {
   bold: "粗體",
   regular: "細體",
+};
+const PRINTER_ROLE_LABELS: Record<PrinterRole, string> = {
+  receipt: "收據機",
+  kitchen: "廚房機",
+  label: "標籤機",
 };
 const initial = (): PrinterProfile => ({
   id: uid(),
@@ -758,7 +767,7 @@ export function PrinterManagement({
             出單機管理 · {profiles.length} 台
           </Text>
           <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>
-            ESC/POS 收據機與 TSPL 間距貼紙機；設定儲存於本機 SQLite。
+            收據機／廚房機自動使用 ESC/POS，標籤機自動使用 TSPL；設定儲存於本機 SQLite。
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
@@ -796,7 +805,7 @@ export function PrinterManagement({
             }}
           >
             <Text style={{ color: C.ink, fontWeight: "900" }}>
-              {p.name} ·{" "}
+              {p.name} · {PRINTER_ROLE_LABELS[getPrinterRole(p)]} ·{" "}
               {p.mode === "escpos"
                 ? `ESC/POS ${p.paperWidth ?? 80} mm`
                 : `TSPL ${p.labelWidthMm ?? 40} × ${p.labelHeightMm ?? 30} mm / 間距 ${p.labelGapMm ?? 2} mm`}
@@ -987,11 +996,11 @@ export function PrinterManagement({
           </View>
           {field("出單機名稱", draft.name, (name) => patch({ name }))}
           {option(
-            "印表機模式",
-            draft.mode,
-            ["escpos", "tspl"] as const,
-            { escpos: "ESC/POS 連續收據機", tspl: "TSPL 間距貼紙機" },
-            (mode: PrinterMode) => patch({ mode }),
+            "出單機類型",
+            getPrinterRole(draft),
+            ["receipt", "kitchen", "label"] as const,
+            PRINTER_ROLE_LABELS,
+            (role: PrinterRole) => patch(getPrinterRoleSettings(role)),
           )}
           {draft.mode === "escpos" &&
             option(
