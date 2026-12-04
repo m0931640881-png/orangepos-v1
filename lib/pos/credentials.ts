@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { getRandomBytesAsync } from "expo-crypto";
-import { pbkdf2 } from "@noble/hashes/pbkdf2";
+import { pbkdf2Async } from "@noble/hashes/pbkdf2";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils";
 
@@ -50,8 +50,32 @@ export async function hasEmployeeCredential(employeeId: string): Promise<boolean
   return (await getEmployeeCredential(employeeId)) !== null;
 }
 
-function derive(password: string, saltHex: string, iterations = ITERATIONS): Uint8Array {
-  return pbkdf2(sha256, utf8ToBytes(password), hexToBytes(saltHex), { c: iterations, dkLen: KEY_BYTES });
+async function derive(password: string, saltHex: string, iterations = ITERATIONS): Promise<Uint8Array> {
+  const salt = Uint8Array.from(hexToBytes(saltHex));
+  if (Platform.OS === "web" && typeof globalThis.crypto?.subtle !== "undefined") {
+    try {
+      const key = await globalThis.crypto.subtle.importKey(
+        "raw",
+        Uint8Array.from(utf8ToBytes(password)),
+        "PBKDF2",
+        false,
+        ["deriveBits"],
+      );
+      const bits = await globalThis.crypto.subtle.deriveBits(
+        { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+        key,
+        KEY_BYTES * 8,
+      );
+      return new Uint8Array(bits);
+    } catch {
+      // Fall back to the same algorithm when a browser crypto provider is unavailable.
+    }
+  }
+  return pbkdf2Async(sha256, utf8ToBytes(password), salt, {
+    c: iterations,
+    dkLen: KEY_BYTES,
+    asyncTick: 10,
+  });
 }
 
 function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -69,7 +93,7 @@ export async function setEmployeePin(employeeId: string, pin: string): Promise<v
   const error = validateOwnerPin(pin);
   if (error) throw new Error(error);
   const salt = bytesToHex(await getRandomBytesAsync(SALT_BYTES));
-  const credential: EmployeeCredential = { version: 1, kind: "pin", iterations: ITERATIONS, salt, verifier: bytesToHex(derive(pin, salt)) };
+  const credential: EmployeeCredential = { version: 1, kind: "pin", iterations: ITERATIONS, salt, verifier: bytesToHex(await derive(pin, salt)) };
   await writeValue(storageKey(employeeId), JSON.stringify(credential));
 }
 
@@ -77,7 +101,7 @@ export async function verifyOwnerPin(employeeId: string, pin: string): Promise<b
   const credential = await getEmployeeCredential(employeeId);
   if (!credential) return false;
   try {
-    const actual = derive(pin, credential.salt, credential.iterations);
+    const actual = await derive(pin, credential.salt, credential.iterations);
     return constantTimeEqual(actual, hexToBytes(credential.verifier));
   } catch {
     return false;
