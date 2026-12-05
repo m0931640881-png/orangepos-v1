@@ -27,7 +27,7 @@ async function withStorage<T>(storage: Storage, task: () => Promise<T>): Promise
 
 describe("多分店本機帳號與模式路由", () => {
   it("builds customer QR URLs from the configured Cloudflare base domain", () => {
-    expect(buildPeerCustomerUrl("op-a-001")).toBe("https://workers.dev/?host=op-a-001");
+    expect(buildPeerCustomerUrl("op-a-001")).toBe("https://orangepos.m0931640881.workers.dev/?host=op-a-001");
     expect(() => buildPeerCustomerUrl("op-a-001+test")).toThrow();
   });
 

@@ -383,8 +383,8 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
 
   useEffect(() => { if (settings.enabled && hostState === "online") shareMenu(); }, [state, identity?.displayName, settings.enabled, hostState, shareMenu]);
 
-  const link = peerId && identity && typeof window !== "undefined"
-    ? `${window.location.origin}/?host=${encodeURIComponent(identity.branchId)}`
+  const link = peerId && identity
+    ? buildPeerCustomerUrl(identity.branchId)
     : "";
   useEffect(() => {
     let cancelled = false;

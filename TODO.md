@@ -257,7 +257,7 @@
 - [x] `withOrangePosPrinter` config plugin 在 Expo／EAS 原生預建置明確保留／加入 `INTERNET`、`ACCESS_NETWORK_STATE`、`MODIFY_AUDIO_SETTINGS`、`BLUETOOTH`、`BLUETOOTH_ADMIN`、`BLUETOOTH_CONNECT`、`BLUETOOTH_SCAN` 及 Android 12 以下的 `ACCESS_FINE_LOCATION`；藍牙掃描／連線執行時權限流程沿用既有原生模組。
 - [x] Expo config introspection 確認上述 Manifest 權限均會輸出；`pnpm check`、完整 `pnpm test`（49 個檔案通過、353 passed／1 skipped）及 `git diff --check` 通過。
 - [ ] 原生 Android host 需使用 `react-native-peer`／`react-native-webrtc` 建立與 PeerJS 1.5.5 相容的 DataConnection，並設置 WebRTC Expo config plugin；SDK 58.1.0／RN 0.88.1 不在官方相容矩陣列出的 Expo SDK 範圍，需用 Dashboard build 與實機驗收確認，不可只憑 config 或 Web export 宣稱 APK 原生可用。
-- [x] 客人點餐 QR URL 基底已由使用者最新指定為 `https://workers.dev`；共用 URL helper 產生 `https://workers.dev/?host=<分店ID>`，相關單元測試已加入。Android 原生 host 仍未完成，不能宣稱 APK 內已能產生此 QR。
+- [x] 客人點餐 QR URL 基底已由使用者最新指定為 `https://orangepos.m0931640881.workers.dev`；共用 URL helper 產生 `https://orangepos.m0931640881.workers.dev/?host=<分店ID>`，Web 主機 QR 已改用此 helper。Android 原生 host 仍未完成，不能宣稱 APK 內已能產生此 QR。
 - [ ] Android APK 須由 Manus Dashboard 的 Mobile build UI 啟動；Sandbox 不執行 EAS／Android release build。新 APK build 尚未啟動，不能提供 APK 檔或宣稱已完成實機驗收。
 
 
@@ -265,5 +265,12 @@
 - [ ] HQ 卡片只在該分店目前 PeerJS 連線狀態為 online 時開放「遠端改菜單」；透過已驗證連線的 `GET_MENU` 讀取完整分類、商品與客製群組／選項 JSON，包含停用商品，不傳訂單或付款資料。HQ 視窗可新增／刪除商品、調整商品名稱／價格／分類／啟用狀態／客製群組關聯，並新增／刪除或修改客製群組與選項及價格。
 - [ ] `GET_MENU`／`UPDATE_MENU` 必須驗證協定版本、分店 ID、HQ 配對金鑰、request ID、JSON 形狀與 1 MB 訊息上限；商品、分類、群組與選項 ID 唯一，所有分類及群組關聯必須存在，價格為有限非負金額，欄位長度與陣列數量有界。拒絕錯誤 payload、未授權連線、超限資料和不相容版本，回傳對應成功 ACK／錯誤，不部分套用。
 - [ ] Web 與 Android host 僅接受先通過 `HQ_HELLO` 配對驗證之 PeerJS DataConnection。分店完整驗證並成功保存後，只替換 POS 最新狀態內的 categories／products／groups；其他設定、分店付款資訊及既有訂單快照保持不變。保存成功才更新 `dataRef`／POS React 狀態，立即刷新商品畫面並顯示「總部已更新本店菜單」；保存失敗不得改變畫面或持久化資料。
-- [ ] Android host 使用原生 PeerJS/WebRTC adapter，QR 預設網址為 `https://workers.dev/?host=<分店ID>`；Web QR 亦使用該正式基底。HQ Web dashboard 可使用瀏覽器 PeerJS 連入 APK host。Expo config 需包含 WebRTC plugin 與依賴；官方 Expo plugin 版本矩陣未列 SDK 58，需把 Dashboard APK build／實機連線列為尚未驗證限制，不得在 Sandbox 執行 APK release build。
+- [ ] Android host 使用原生 PeerJS/WebRTC adapter，QR 預設網址為 `https://orangepos.m0931640881.workers.dev/?host=<分店ID>`；Web QR 亦使用該正式基底。HQ Web dashboard 可使用瀏覽器 PeerJS 連入 APK host。Expo config 需包含 WebRTC plugin 與依賴；官方 Expo plugin 版本矩陣未列 SDK 58，需把 Dashboard APK build／實機連線列為尚未驗證限制，不得在 Sandbox 執行 APK release build。
 - [ ] 為 schema validator、訊息大小／協定版本／配對金鑰拒絕、讀取回覆、保存成功／失敗 ACK、其他 state 欄位及訂單快照不變等新增測試；執行 `pnpm check`、`pnpm test`、`git diff --check`、Expo Web export，重建 Web 靜態 ZIP。不得發布正式網站。
+
+
+## HQ 遠端菜單 Excel／CSV 批次匯入（2026-12-05）
+- [x] HQ「遠端改菜單」支援下載含 UTF-8 BOM、兩筆範例資料的 CSV 範本；SheetJS 讀取 `.xlsx`、`.xls`、`.csv`，以分類、商品名稱、價格、客製化規格欄位解析商品與客製群組／選項。
+- [x] 顯示匯入列預覽、新增／更新數量及紅字列號錯誤；格式錯誤或重複商品列時不套用部分菜單。支援覆蓋整份菜單與保留並追加／更新兩種模式；確認套用後沿用既有「推送更新至分店」與 `UPDATE_MENU`／`PeerEditableMenu` payload，沒有變更協定版本或需重裝 APK 的資料結構。
+- [x] 客人 QR 預設網域改為 `https://orangepos.m0931640881.workers.dev`，Web 主機 QR 確實使用共用 URL helper 產生連結。
+- [x] 已完成 TypeScript 檢查、全套測試（364 passed、1 skipped）、`git diff --check` 與 Expo Web export；靜態網站 ZIP 已重建為 `/home/ubuntu/orangepos-cloudflare-web-2026-12-05.zip`（42 個檔案、`index.html` 位於 ZIP 根目錄，bundle 含完整指定網域），供使用者自行更新 Cloudflare。此工作僅產生可下載檔案，並未部署正式網站。

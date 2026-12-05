@@ -290,7 +290,7 @@ P2P 訂單履約狀態獨立於付款／銷售狀態。POS 保存成功後由 Pe
 
 ## Android APK 權限與外部客人點餐網址（2026-12-05）
 
-Android printer Expo config plugin 於每次原生預建置保證網路（INTERNET、ACCESS_NETWORK_STATE）、音訊路由（MODIFY_AUDIO_SETTINGS）、Bluetooth Classic（BLUETOOTH／BLUETOOTH_ADMIN 僅至 API 30；BLUETOOTH_CONNECT／BLUETOOTH_SCAN 用於 API 31+）及舊版掃描所需 ACCESS_FINE_LOCATION（僅至 API 30）。使用者最新指定客人 QR 網址基底為 `https://workers.dev`；共用 helper 產生 `/?host=<分店ID>` 並透過 PeerJS signaling 與 DataConnection 連線。來源設定更新不會發布 Cloudflare 網站。原生 host 採 `react-native-peer`／`react-native-webrtc`，但目前 Expo 官方 config-plugin 相容表只列至 SDK 56，專案 Expo SDK 58.1.0／RN 0.88.1 組合未列其中；須由 Dashboard APK build 與真機連線確認，不得將 config／Web export 當作原生驗收。Android APK release 只由 Mobile Dashboard build UI 啟動。
+Android printer Expo config plugin 於每次原生預建置保證網路（INTERNET、ACCESS_NETWORK_STATE）、音訊路由（MODIFY_AUDIO_SETTINGS）、Bluetooth Classic（BLUETOOTH／BLUETOOTH_ADMIN 僅至 API 30；BLUETOOTH_CONNECT／BLUETOOTH_SCAN 用於 API 31+）及舊版掃描所需 ACCESS_FINE_LOCATION（僅至 API 30）。使用者最新指定客人 QR 網址基底為 `https://orangepos.m0931640881.workers.dev`；共用 helper 產生 `/?host=<分店ID>` 並透過 PeerJS signaling 與 DataConnection 連線。Web 主機 QR 直接使用此正式基底；來源設定更新不會發布 Cloudflare 網站。原生 host 採 `react-native-peer`／`react-native-webrtc`，但目前 Expo 官方 config-plugin 相容表只列至 SDK 56，專案 Expo SDK 58.1.0／RN 0.88.1 組合未列其中；須由 Dashboard APK build 與真機連線確認，不得將 config／Web export 當作原生驗收。Android APK release 只由 Mobile Dashboard build UI 啟動。
 
 ## HQ P2P 遠端讀取、編輯與推送菜單（2026-12-05）
 
