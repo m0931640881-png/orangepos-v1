@@ -206,7 +206,7 @@
 - [ ] 本次未建置 APK、未啟動 Preview／截圖、未提交／推送／發布；自測僅覆蓋列示的純邏輯，不代表完整 UI、外部服務、POS 授權或實機列印驗收。
 
 ## 獨立 PeerJS P2P 客人點餐（Android Chrome Web；2026-12-05）
-- [x] 保留既有 POS、SQLite／Web localStorage、LAN 點餐及原生列印流程；新增 PeerJS host 管理模組與客人 Web route，Android Chrome 可使用客人端頁面，原生端提供清楚的不可用提示。
+- [x] 保留既有 POS、SQLite／Web localStorage、LAN 點餐及原生列印流程；新增 PeerJS host 管理模組與客人 Web route，Android Chrome 可使用客人端頁面；原生 Android PeerJS host 正在以隱藏 WebView bridge 實作，尚待原生建置與真機驗證。
 - [x] Host 同步目前分類／商品／客製群組；客人可選規格、即時計價並在購物車查看明細；Host 以現有 POS 菜單重算價格、驗證客製／桌號、去重並將有效訂單寫入同一份本機 POS 狀態；P2P 與同 Wi‑Fi QR 未收款單共用掃碼訂單列表，並由店員明確接單。
 - [x] 付款設定支援現場收款、銀行轉帳（銀行代碼／帳號／戶名）、LINE Pay QR 圖與金額門檻；上傳時以瀏覽器 canvas 壓縮至最大 300×300 px。
 - [x] 客人端驗證轉帳末五碼、LINE Pay 完成付款勾選及外帶稱呼／電話／取餐時間；Host 顯示紅色現場待收、黃色待核帳及綠色已收款狀態，並以核帳 callback 更新本機訂單／付款資料。
@@ -288,3 +288,11 @@
 - [ ] Peer 初始化明確設定 signaling pingInterval 10000；HQ 與分店建立的開啟中 PeerJS 資料通道兩端每 15 秒互送 `{ type: 'HEARTBEAT' }`，接收端忽略該控制封包不視為非法訂單。
 - [ ] 分店 host 每 5 秒檢查 peer disconnected/destroyed；disconnected 時 peer.reconnect，三次仍失敗或 destroyed 時清理舊 peer、以原 branch ID 重建並重新註冊；component 卸載時清除 watchdog/heartbeat timers、連線及 listeners。
 - [ ] 原生分店 APK 目前沒有 PeerJS host，前景服務現有用途是 LAN 訂單；須把此限制列入交付，除非完成 Native PeerJS host、通知服務整合及 Android 真機背景驗收，不可稱 APK 已具 WebRTC 背景保活。
+
+
+## 原生 Android PeerJS WebView host 與總部授權同步（2026-12-05）
+- [x] 新增 1×1 隱藏 `react-native-webview` PeerJS 1.5.5 host bridge，採固定開通 branch ID；包含菜單／授權同步、訂單交回既有 POS 驗證儲存流程、HQ `PING_STATUS`／`UPDATE_AUTH`／`GET_MENU`／`UPDATE_MENU` 訊息處理，以及 PeerJS server reconnect 與資料通道心跳 watchdog。Android 已登入後面板常駐掛載，Web 版本採可見時才掛載。
+- [x] HQ 授權開關在線時送 `UPDATE_AUTH`；離線狀態保存在 HQ browser，下一次掃店先補送當前授權再查詢狀態。Android branch 身分／授權使用 SecureStore 非同步保存；客人 QR／複製連結採正式 workers.dev 網域並帶店名。
+- [x] 驗證：`pnpm check` 通過；`pnpm test` 50 個測試檔通過、366 passed、1 skipped；`pnpm build:web` 靜態匯出成功；`git diff --check` 通過。
+- [ ] 原生 `./gradlew :app:assembleDebug` 未通過：`react-native-webview` Gradle plugin 套用 `kotlin-android` 時與 AGP 9 built-in Kotlin extension 衝突，並報告 module 未設定 `compileSdk`；尚未取得可安裝 APK。需修正相容設定並於 Dashboard Mobile workflow 建置 APK。
+- [ ] 隱藏 WebView PeerJS CDN／WebRTC host、真實 HQ 授權交換、Android 背景存活、連線狀態、QR、收單提醒與實際 POS 訂單處理均未在實體 Android 平板驗收；Web export 成功不代表原生連線或背景服務驗收。沒有量測登入端到端用時，不宣稱達成 0.1 秒登入目標。

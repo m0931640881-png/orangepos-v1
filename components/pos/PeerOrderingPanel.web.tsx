@@ -33,12 +33,13 @@ import {
 import { formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { getWebPrinterSupport, requestWebSerialPrinter, requestWebUsbPrinter, type WebPrinterSession } from "@/lib/pos/web-printer";
 import { buildPeerCustomerUrl, createBranchBindingCode, formatPeerRegistrationError, type BranchIdentity } from "@/lib/pos/branch-identity";
-import { getActiveBranchIdentity, saveBranchIdentity } from "@/lib/pos/branch-identity-store";
+import { getActiveBranchIdentity, saveBranchIdentityAsync } from "@/lib/pos/branch-identity-store";
 import { createPeerBranchStatus } from "@/lib/pos/peer-ordering";
 import { createPeerRtcConfig, splitPeerMenuSnapshot } from "@/lib/pos/peer-network";
 
 export type PeerOrderingPanelProps = {
   state: PosState;
+  visible?: boolean;
   onSaveSettings(settings: PeerOrderingSettings): Promise<void>;
   onSubmitOrder(submission: PeerCustomerOrderSubmission): Promise<Order>;
   onConfirmPayment(orderId: string): Promise<void>;
@@ -481,10 +482,10 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     }
   }, [onSaveSettings]);
 
-  const saveBranchDisplayName = () => {
+  const saveBranchDisplayName = async () => {
     if (!identity) return;
     try {
-      const next = saveBranchIdentity({ ...identity, displayName: branchNameDraft });
+      const next = await saveBranchIdentityAsync({ ...identity, displayName: branchNameDraft });
       setIdentity(next);
       setNotice("分店名稱已保存至此裝置，客人菜單與 HQ 狀態將使用新名稱。");
       setError("");

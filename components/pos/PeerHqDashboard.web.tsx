@@ -41,6 +41,46 @@ function persistBindings(branches: BranchIdentity[]): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(branches));
 }
 
+function pushBranchAuthorization(branch: BranchIdentity, authorized: boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let peer: Peer | null = null;
+    let connection: DataConnection | null = null;
+    let finished = false;
+    const timeout = window.setTimeout(() => finish(new Error("分店未在時限內確認授權同步。")), 8_000);
+    const finish = (error?: Error) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      try { connection?.close(); } catch { /* best-effort */ }
+      try { peer?.destroy(); } catch { /* best-effort */ }
+      if (error) reject(error); else resolve();
+    };
+    try {
+      peer = new Peer({ config: createPeerRtcConfig(), pingInterval: 10_000 } as never);
+      peer.once("open", () => {
+        try {
+          connection = peer!.connect(branch.branchId, { reliable: true });
+          connection.on("open", () => {
+            const message: PeerProtocolMessage = { type: "UPDATE_AUTH", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey: branch.hqKey ?? "", authorized };
+            try { assertPeerMessageSize(message); connection?.send(message); }
+            catch (error) { finish(error instanceof Error ? error : new Error("無法送出授權同步。")); }
+          });
+          connection.on("data", (raw) => {
+            try {
+              const packet = (typeof raw === "string" ? JSON.parse(raw) : raw) as Record<string, unknown>;
+              if (packet?.type === "AUTH_UPDATED" && packet.branchId === branch.branchId && packet.authorized === authorized) finish();
+              else if (packet?.type === "HOST_STATUS") finish(new Error(typeof packet.message === "string" ? packet.message : "分店拒絕授權同步。"));
+            } catch { /* ignore unrelated or malformed responses */ }
+          });
+          connection.on("error", () => finish(new Error("與分店的授權資料通道已中斷。")));
+          connection.on("close", () => { if (!finished) finish(new Error("分店提早關閉授權資料通道。")); });
+        } catch (error) { finish(error instanceof Error ? error : new Error("無法建立分店授權連線。")); }
+      });
+      peer.once("error", (error) => finish(error instanceof Error ? error : new Error("無法連上 PeerJS 訊號服務。")));
+    } catch (error) { finish(error instanceof Error ? error : new Error("無法初始化 PeerJS。")); }
+  });
+}
+
 function asStatus(value: unknown, expectedId: string): PeerBranchStatus | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
@@ -237,7 +277,12 @@ export function PeerHqDashboard() {
         try {
           dataConnection = connection.connect(branch.branchId, { reliable: true });
           dataConnection.on("open", () => {
-            try { dataConnection?.send({ type: "PING_STATUS", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey: branch.hqKey }); }
+            try {
+              const authMessage: PeerProtocolMessage = { type: "UPDATE_AUTH", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey: branch.hqKey ?? "", authorized: accountCards[branch.branchId]?.authorized === true };
+              assertPeerMessageSize(authMessage);
+              dataConnection?.send(authMessage);
+              dataConnection?.send({ type: "PING_STATUS", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey: branch.hqKey });
+            }
             catch { finish({ state: "offline", checkedAt: new Date().toISOString() }); }
           });
           dataConnection.on("data", (raw) => {
@@ -271,7 +316,7 @@ export function PeerHqDashboard() {
       try { peer?.destroy(); } catch { /* already closed */ }
       if (generation === scanGeneration.current) setBusy(false);
     }
-  }, [branches, busy]);
+  }, [accountCards, branches, busy]);
 
   const closeMenuSession = () => {
     const session = menuSessionRef.current;
@@ -424,8 +469,8 @@ export function PeerHqDashboard() {
         <Text style={s.branchId}>開通驗證碼：{account.code}</Text>
         <View style={s.actions}><Pressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.code)}><Text style={s.buttonText}>複製開通碼</Text></Pressable><Pressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.qr)}><Text style={s.buttonText}>複製 QR 資料</Text></Pressable></View>
         <QRCode value={account.qr} size={150}/>
-        <Pressable style={s.button} onPress={()=>{const next={...accountCards,[branch.branchId]:{...account,authorized:!account.authorized}};setAccountCards(next);localStorage.setItem("orangepos-hq-activation-accounts-v1",JSON.stringify(next));}}><Text style={s.buttonText}>線上掃碼點餐授權：{account.authorized?"開啟":"關閉（預設）"}</Text></Pressable>
-        <Text style={s.hint}>授權狀態目前保存於總部此瀏覽器。分店 Native PeerJS host 尚未整合；未完成分店端 UPDATE_AUTH 接收前，勿視為 APK 即時授權已生效。</Text>
+        <Pressable style={s.button} onPress={()=>{const authorized=!account.authorized;const next={...accountCards,[branch.branchId]:{...account,authorized}};setAccountCards(next);localStorage.setItem("orangepos-hq-activation-accounts-v1",JSON.stringify(next));if(connectionState[branch.branchId]?.state==="online"){void pushBranchAuthorization(branch,authorized).then(()=>setNotice(`${branch.displayName} 掃碼點餐授權已即時同步。`)).catch(cause=>setNotice(`授權已保存；即時同步失敗，分店下次巡店連線時會補送：${cause instanceof Error?cause.message:"連線失敗"}`));}else setNotice("授權已保存；分店下次巡店連線時會自動同步。");}}><Text style={s.buttonText}>線上掃碼點餐授權：{account.authorized?"開啟":"關閉（預設）"}</Text></Pressable>
+        <Text style={s.hint}>授權狀態保存在總部此瀏覽器；分店離線時會於下次巡店連線同步。</Text>
       </View>})}
     </View>
 

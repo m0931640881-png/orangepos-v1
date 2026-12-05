@@ -85,6 +85,7 @@ export type PeerProtocolMessage =
   | { type: "HEARTBEAT" }
   | { type: "HELLO"; protocolVersion: number }
   | { type: "PING_STATUS"; protocolVersion: number; branchId: string; hqKey: string }
+  | { type: "UPDATE_AUTH"; protocolVersion: number; branchId: string; hqKey: string; authorized: boolean }
   | { type: "ORDER_STATUS_QUERY"; clientRequestId: string }
   | { type: "ORDER_STATUS"; clientRequestId: string; orderId: string; number: string; pickupNumber?: string; fulfillmentStatus: import("./types").PeerFulfillmentStatus }
   | { type: "HQ_HELLO"; protocolVersion: number; branchId: string; hqKey: string }
