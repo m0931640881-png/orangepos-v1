@@ -2,8 +2,10 @@ import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
-import type { Category, Product } from "./types";
+import type { Category, ModifierGroup, Product } from "./types";
 import { buildProductWorkbook, parseProductWorkbook } from "./product-catalog-spreadsheet";
+import { parseSharedMenuWorkbook } from "./shared-menu-spreadsheet";
+import type { FirebaseSharedMenu } from "./firebase-realtime-model";
 
 const PRODUCT_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -12,9 +14,9 @@ export function productWorkbookFileName(date = new Date()): string {
   return `orangepos-products-${datePart}.xlsx`;
 }
 
-export async function exportProductWorkbook(products: Product[], categories: Category[]): Promise<string> {
+export async function exportProductWorkbook(products: Product[], categories: Category[], groups: ModifierGroup[] = []): Promise<string> {
   const fileName = productWorkbookFileName();
-  const bytes = buildProductWorkbook(products, categories);
+  const bytes = buildProductWorkbook(products, categories, groups);
   if (Platform.OS === "web") {
     const buffer = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(buffer).set(bytes);
@@ -35,7 +37,7 @@ export async function exportProductWorkbook(products: Product[], categories: Cat
   return "商品 Excel 已保存於 App 文件區並開啟系統分享。";
 }
 
-export async function selectProductWorkbook(): Promise<{ fileName: string; rows: ReturnType<typeof parseProductWorkbook> } | null> {
+export async function selectProductWorkbook(current?: Pick<FirebaseSharedMenu, "categories" | "products" | "groups">): Promise<{ fileName: string; rows: ReturnType<typeof parseProductWorkbook>; menu: FirebaseSharedMenu } | null> {
   const result = await DocumentPicker.getDocumentAsync({
     type: [PRODUCT_XLSX_MIME, "application/vnd.ms-excel", "application/octet-stream"],
     copyToCacheDirectory: true,
@@ -47,5 +49,5 @@ export async function selectProductWorkbook(): Promise<{ fileName: string; rows:
   const bytes = asset.file
     ? new Uint8Array(await asset.file.arrayBuffer())
     : await new File(asset.uri).bytes();
-  return { fileName: asset.name, rows: parseProductWorkbook(bytes) };
+  return { fileName: asset.name, rows: parseProductWorkbook(bytes), menu: parseSharedMenuWorkbook(bytes, current) };
 }

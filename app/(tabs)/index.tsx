@@ -41,7 +41,7 @@ import { applyCashKeypadInput } from "@/lib/pos/payment-input";
 import { findOpenAttendanceRecord, generateEmployeeCardNumber } from "@/lib/pos/attendance";
 import { CASH_DRAWER_OPEN_PULSE, countSuccessfulCashDrawerCommands, filterPrinterJobsByReceiptPreference, findSuccessfullyDispatchedReceipt, selectCashDrawerPrinter } from "@/lib/pos/cash-drawer";
 import { getPosLayoutMetrics } from "@/lib/pos/screen-layout";
-import { getLocalOrderById, initLocalDatabase, loadLocalAccessState, recordLocalAttendanceClockIn, saveLocalState, type LocalAccessState } from "@/lib/pos/database";
+import { getLocalOrderById, initLocalDatabase, loadLocalAccessState, recordLocalAttendanceClockIn, saveLocalAccessState, saveLocalState, type LocalAccessState } from "@/lib/pos/database";
 import { exportPosBackupJson, restorePosBackup, savePosBackupToLocalFolder, selectPosBackup } from "@/lib/pos/backup-files";
 import { emailPosBackup } from "@/lib/pos/backup-email";
 import { SalesDocuments } from "@/components/pos/SalesDocuments";
@@ -60,6 +60,9 @@ import { EngineerQaTestCenter } from "@/components/pos/EngineerQaTestCenter";
 import { POS_QA_MODE_ENABLED } from "@/lib/pos/qa-mode";
 import { EmployeeAttendancePanel } from "@/components/pos/EmployeeAttendancePanel";
 import { useFirebaseStoreSession } from "@/components/pos/FirebaseStoreGate";
+import { mergeRemoteMenuPreservingLocalImages } from "@/lib/pos/firebase-realtime-model";
+import { writeStoreOwnerSummary } from "@/lib/pos/firebase-realtime.web";
+import { withTimeout } from "@/lib/pos/timeout";
 import { getFeatureAuthorizationForPanel, type FeatureAuthorizationId } from "@/lib/pos/feature-authorization";
 import { hasLocalFeatureActivation } from "@/lib/pos/feature-license";
 import { QrOrders } from "@/components/pos/QrOrders";
@@ -263,13 +266,31 @@ export default function HomeScreen() {
   }, []);
   useEffect(() => {
     const remoteMenu = firebaseSession?.menu;
+    if (!remoteMenu || !dataRef.current) return;
     const current = dataRef.current;
-    if (!remoteMenu || !current) return;
     const sameMenu = JSON.stringify([current.categories, current.products, current.groups]) === JSON.stringify([remoteMenu.categories, remoteMenu.products, remoteMenu.groups]);
     if (sameMenu) return;
-    const updated: PosState = { ...current, categories: remoteMenu.categories, products: remoteMenu.products, groups: remoteMenu.groups };
-    commitData(updated);
-  }, [firebaseSession?.menu, data, commitData]);
+    let active = true;
+    const sessionRevision = firebaseSession?.getSessionRevision();
+    void (async () => {
+      try {
+        if (firebaseSession && !(await firebaseSession.ensureStoreActive(sessionRevision))) return;
+        if (!active || (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!))) return;
+        const latest = dataRef.current;
+        if (!latest) return;
+        const unchanged = JSON.stringify([latest.categories, latest.products, latest.groups]) === JSON.stringify([remoteMenu.categories, remoteMenu.products, remoteMenu.groups]);
+        if (unchanged) return;
+        const productsWithLocalImages = mergeRemoteMenuPreservingLocalImages(latest.products, remoteMenu.products, latest.categories, remoteMenu.categories);
+        const updated: PosState = { ...latest, categories: remoteMenu.categories, products: productsWithLocalImages, groups: remoteMenu.groups };
+        if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) return;
+        await saveLocalState(updated, firebaseSession ? { shouldCommit: () => firebaseSession.isSessionRevisionCurrent(sessionRevision!) } : undefined);
+        if (active && (!firebaseSession || firebaseSession.isSessionRevisionCurrent(sessionRevision!))) commitData(updated);
+      } catch (error) {
+        if (active) setLoadError(`商家狀態檢查或菜單同步失敗：${error instanceof Error ? error.message : "未知錯誤"}`);
+      }
+    })();
+    return () => { active = false; };
+  }, [firebaseSession?.menu, firebaseSession?.ensureStoreActive, data, commitData]);
   useEffect(() => { if (data) saveLocalState(data).catch((e) => setLoadError(String(e))); }, [data]);
   useEffect(() => {
     if (!requestedOrientation || Platform.OS === "web") return;
@@ -346,6 +367,36 @@ export default function HomeScreen() {
   const modifierAssignmentAllSelected = modifierAssignmentProducts.length > 0
     && modifierAssignmentProducts.every(product => formProductIds.includes(product.id));
   const patchData = useCallback((fn: (s: PosState) => PosState) => { const current = dataRef.current; if (current) commitData(fn(current)); }, [commitData]);
+  const createFirstOwnerLocally = async (name: string, pin: string): Promise<{ id: string; employeeNumber: string }> => {
+    if (!name.trim() || !/^\d{4}$/.test(pin)) throw new Error("請輸入店主姓名與四位數 PIN。");
+    const existingAccess = loginAccessState ?? await loadLocalAccessState();
+    if (existingAccess.employees.length) throw new Error("本機已有員工資料，請以店主工號登入或聯絡管理者。");
+    const employee = { id: uid(), name: name.trim(), employeeNumber: "0000", active: true, role: "owner" as const };
+    await setEmployeePin(employee.id, pin);
+    let updatedAccess: LocalAccessState;
+    try {
+      updatedAccess = await saveLocalAccessState({ employees: [employee], attendanceRecords: existingAccess.attendanceRecords });
+      setLoginAccessState(updatedAccess);
+    } catch (cause) {
+      await removeEmployeeCredential(employee.id).catch(() => undefined);
+      throw cause;
+    }
+    const store = firebaseSession?.store;
+    if (store) {
+      void withTimeout(writeStoreOwnerSummary(store.storeId, { employeeNumber: "0000", name: employee.name, role: "owner" }), 5000, "同步店主基本資料至 Firebase")
+        .catch((cause: unknown) => {
+          const reason = cause instanceof Error ? cause.message : "未知 Firebase 錯誤";
+          const message = `店主已先保存於本機並進入 POS，但 Firebase 店主基本資料同步失敗：${reason}。員工 PIN 未上傳。`;
+          setAccessNotice(message);
+          if (Platform.OS === "web") {
+            if (typeof window !== "undefined") window.alert(message);
+          } else {
+            Alert.alert("雲端同步失敗", message);
+          }
+        });
+    }
+    return { id: employee.id, employeeNumber: employee.employeeNumber };
+  };
   const addEmployee = async (name: string, password: string, role: EmployeeRole = "cashier", pay?: EmployeePaySettings): Promise<{ id: string; employeeNumber: string }> => {
     const currentData = dataRef.current;
     if (!currentData) throw new Error("本機資料庫尚未就緒。");
@@ -552,13 +603,18 @@ export default function HomeScreen() {
       return queued;
   }, [firebaseScanAllowed]);
   const applyRemotePeerMenu = useCallback(async (menu: PeerEditableMenu) => {
+    const sessionRevision = firebaseSession?.getSessionRevision();
+    if (firebaseSession && !(await firebaseSession.ensureStoreActive(sessionRevision))) throw new Error("商家帳號已失效，已阻擋菜單同步。");
+    if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) throw new Error("商家登入狀態已變更，已阻擋菜單同步。");
     const current = dataRef.current;
     if (!current) throw new Error("POS 本機資料尚未就緒，無法套用 HQ 菜單。");
     const updated = applyPeerEditableMenuToState(current, menu);
-    await saveLocalState(updated);
+    if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) throw new Error("商家登入狀態已變更，已阻擋菜單同步。");
+    await saveLocalState(updated, firebaseSession ? { shouldCommit: () => firebaseSession.isSessionRevisionCurrent(sessionRevision!) } : undefined);
+    if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) throw new Error("同步期間商家登入狀態已變更，請確認本機菜單後重試。");
     dataRef.current = updated;
     commitData(updated);
-  }, [commitData]);
+  }, [commitData, firebaseSession?.ensureStoreActive]);
   const stopLanService = useCallback(async (reason: QrOrderingStatus = "stopped") => {
     const activeServer = lanServerRef.current;
     lanServerRef.current = null;
@@ -857,8 +913,12 @@ export default function HomeScreen() {
     const autoPrintReceipt = current.autoPrintReceipt !== false;
     const printerRequests = filterPrinterJobsByReceiptPreference(allPrinterRequests, autoPrintReceipt);
     setBusy(true);
+    const sessionRevision = firebaseSession?.getSessionRevision();
     try {
-      await saveLocalState(updatedData);
+      if (firebaseSession && !(await firebaseSession.ensureStoreActive(sessionRevision))) return;
+      if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) return;
+      await saveLocalState(updatedData, firebaseSession ? { shouldCommit: () => firebaseSession.isSessionRevisionCurrent(sessionRevision!) } : undefined);
+      if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) return;
       dataRef.current = updatedData;
       commitData(updatedData);
       setCart([]);
@@ -870,6 +930,8 @@ export default function HomeScreen() {
       setPanel(null);
       setCompletedOrder(order);
       dispatchNativePrinterBatch(printerRequests, autoPrintReceipt);
+    } catch (error) {
+      if (!firebaseSession || firebaseSession.isSessionRevisionCurrent(sessionRevision!)) Alert.alert("結帳未完成", error instanceof Error ? error.message : "保存訂單失敗，請確認商家狀態與本機資料後重試。");
     } finally { setBusy(false); }
   };
 
@@ -1214,7 +1276,7 @@ export default function HomeScreen() {
   };
   if (!loggedInEmployeeId || (data !== null && !currentEmployee)) {
     if (!data && !loginAccessState) return <View style={s.loading}><Text style={{color:C.orange,fontSize:20,fontWeight:"800"}}>橘點 POS</Text><Text style={{color:C.muted}}>正在準備員工登入資料…</Text></View>;
-    return <EmployeeAccessGate employees={gateEmployees} attendanceRecords={gateAttendanceRecords} notice={accessNotice} onLogin={handleEmployeeLogin} onClockIn={clockInEmployee} onCreateFirstEmployee={async(name,pin)=>{await ensureFullDataLoaded();return addEmployee(name,pin,"owner");}} onSetOwnerPassword={async(employeeId,pin)=>{await ensureFullDataLoaded();await setOwnerPin(employeeId,pin);}} />;
+    return <EmployeeAccessGate employees={gateEmployees} attendanceRecords={gateAttendanceRecords} notice={accessNotice} onLogin={handleEmployeeLogin} onClockIn={clockInEmployee} onCreateFirstEmployee={createFirstOwnerLocally} onSetOwnerPassword={async(employeeId,pin)=>{await withTimeout((async()=>{await ensureFullDataLoaded();await setOwnerPin(employeeId,pin);})(),5000,"設定店主 PIN");}} />;
   }
   if (!data) return <View style={s.loading}><Text style={{color:C.orange,fontSize:20,fontWeight:"800"}}>橘點 POS</Text><Text style={{color:C.muted}}>登入驗證完成，正在載入點餐資料…</Text></View>;
   if (!currentEmployee) return <View style={s.loading}><Text style={s.error}>找不到目前登入的員工，請返回登入畫面。</Text></View>;
@@ -1379,7 +1441,7 @@ export default function HomeScreen() {
   const handleProductExcelExport = async () => {
     if (!data || catalogBusy) return;
     setCatalogBusy(true); setCatalogNotice("");
-    try { setCatalogNotice(await exportProductWorkbook(data.products, data.categories)); }
+    try { setCatalogNotice(await exportProductWorkbook(data.products, data.categories, data.groups)); }
     catch (error) { setCatalogNotice(`商品 Excel 匯出失敗：${error instanceof Error ? error.message : "未知錯誤"}`); }
     finally { setCatalogBusy(false); }
   };
@@ -1395,11 +1457,20 @@ export default function HomeScreen() {
     if (!data || catalogBusy) return;
     setCatalogBusy(true); setCatalogNotice("");
     try {
-      const selected = await selectProductWorkbook();
+      const selected = await selectProductWorkbook(data);
       if (!selected || !(await confirmProductExcelImport(selected.fileName, selected.rows.length))) return;
       const imported = mergeProductSpreadsheet(data, selected.rows, uid);
-      await saveLocalState(imported.state);
-      commitData(imported.state);
+      const categoryName = new Map(selected.menu.categories.map((category) => [category.id, category.name.toLocaleLowerCase()]));
+      const importedProductByIdentity = new Map(selected.menu.products.map((product) => [`${categoryName.get(product.categoryId) ?? ""}\u0000${product.name.toLocaleLowerCase()}`, product]));
+      const products = imported.state.products.map((product) => {
+        const category = imported.state.categories.find((item) => item.id === product.categoryId);
+        const shared = category ? importedProductByIdentity.get(`${category.name.toLocaleLowerCase()}\u0000${product.name.toLocaleLowerCase()}`) : undefined;
+        return shared ? { ...product, groupIds: shared.groupIds } : product;
+      });
+      const mergedGroups = [...imported.state.groups.filter((group) => !selected.menu.groups.some((item) => item.name.toLocaleLowerCase() === group.name.toLocaleLowerCase())), ...selected.menu.groups];
+      const nextState = { ...imported.state, products, groups: mergedGroups };
+      await saveLocalState(nextState);
+      commitData(nextState);
       setCatalogNotice(`匯入完成：新增 ${imported.createdCount} 項、更新 ${imported.updatedCount} 項；未列於 Excel 的商品保留不變。`);
     } catch (error) {
       setCatalogNotice(`商品 Excel 匯入失敗，本機商品未套用：${error instanceof Error ? error.message : "未知錯誤"}`);

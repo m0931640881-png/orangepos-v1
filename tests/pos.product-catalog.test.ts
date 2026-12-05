@@ -23,13 +23,14 @@ function workbookBytes(rows: unknown[][]): Uint8Array {
 }
 
 describe("商品 Excel 匯入與匯出", () => {
-  it("匯出分類、商品及金額三欄且可重新讀取", () => {
+  it("匯出精簡共用菜單商品與客製工作表", () => {
     const bytes = buildProductWorkbook([existing], categories);
     const workbook = XLSX.read(bytes, { type: "array" });
-    expect(workbook.SheetNames).toEqual(["商品清單"]);
+    expect(workbook.SheetNames).toEqual(["商品清單", "客製選項"]);
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets["商品清單"], { header: 1 }) as unknown[][];
-    expect(rows[0]).toEqual(["分類", "商品", "金額"]);
-    expect(rows[1]).toEqual(["飲料", "冬瓜茶", 45]);
+    expect(rows[0]).toEqual(["分類", "品項名稱", "售價", "客製群組"]);
+    expect(rows[1]).toEqual(["飲料", "冬瓜茶", 45, ""]);
+    expect(workbook.Sheets["客製選項"]).toBeDefined();
   });
 
   it("解析所需欄位、金額文字與空白列，拒絕缺漏和重複資料", () => {

@@ -1,25 +1,21 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { buildSharedMenuWorkbook, parseSharedMenuWorkbook } from "@/lib/pos/shared-menu-spreadsheet";
 import {
   createStoreAccount,
-  listenSharedMenu,
   listenStores,
-  readSharedMenuForExport,
-  seedSharedMenuIfEmpty,
+  removeStoreDevice,
+  resetStoreDeviceBinding,
+  readStoreMenuForExport,
+  writeStoreMenu,
+  updateStoreAuthorization,
+  updateStoreDeviceName,
   updateStoreFlags,
-  writeSharedMenu,
-  type FirebaseSharedMenu,
   type FirebaseStoreRecord,
 } from "@/lib/pos/firebase-realtime.web";
-import { isValidSharedMenu, MAX_SHARED_MENU_JSON_BYTES, parseSharedMenuJson, projectMenuOnly } from "@/lib/pos/firebase-realtime-model";
-import { seedState } from "@/lib/pos/seed";
+import { withTimeout } from "@/lib/pos/timeout";
 
-const seedMenu: FirebaseSharedMenu = {
-  categories: seedState.categories,
-  products: seedState.products,
-  groups: seedState.groups,
-};
 const C = {
   ink: "#292724",
   muted: "#716B64",
@@ -35,124 +31,47 @@ const idFromName = (name: string) =>
   name.trim().toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48)
   || `category-${Date.now().toString(36)}`;
 
-type MenuLoadState = "loading" | "ready" | "error";
-type CategoryDraft = { name: string };
-type ProductDraft = { name: string; price: string; categoryId: string };
-type PendingMenuWrite = { menu: FirebaseSharedMenu; success: string; force: boolean };
-
 function errorMessage(cause: unknown, fallback: string) {
   return cause instanceof Error && cause.message ? cause.message : fallback;
 }
 
 export function FirebaseHqManagement() {
   const [stores, setStores] = useState<FirebaseStoreRecord[]>([]);
-  const [menu, setMenu] = useState<FirebaseSharedMenu | null>(null);
-  const [menuLoadState, setMenuLoadState] = useState<MenuLoadState>("loading");
-  const [menuLoadError, setMenuLoadError] = useState("");
-  const [menuRetryVersion, setMenuRetryVersion] = useState(0);
-  const [storeId, setStoreId] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [storeName, setStoreName] = useState("");
-  const [newCategory, setNewCategory] = useState("");
-  const [newProduct, setNewProduct] = useState("");
-  const [newPrice, setNewPrice] = useState("");
-  const [newProductCategory, setNewProductCategory] = useState("");
-  const [categoryDrafts, setCategoryDrafts] = useState<Record<string, CategoryDraft>>({});
-  const [productDrafts, setProductDrafts] = useState<Record<string, ProductDraft>>({});
-  const [menuImportText, setMenuImportText] = useState("");
-  const [pendingMenuWrite, setPendingMenuWrite] = useState<PendingMenuWrite | null>(null);
+  const [maxDevices, setMaxDevices] = useState("1");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [licenseDrafts, setLicenseDrafts] = useState<Record<string, { maxDevices: string; expiryDate: string }>>({});
+  const [menuActionStoreId, setMenuActionStoreId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [resettingStoreId, setResettingStoreId] = useState("");
+  const [savingAuthorizationStoreId, setSavingAuthorizationStoreId] = useState("");
+  const [deviceNameDrafts, setDeviceNameDrafts] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    let active = true;
-    let loadTimerSettled = false;
-    const loadTimer = window.setTimeout(() => {
-      if (!active || loadTimerSettled) return;
-      loadTimerSettled = true;
-      setMenuLoadState("error");
-      setMenuLoadError("Firebase 共用菜單初始化逾時（15 秒）；請確認網路與資料庫規則後按「重試同步」。");
-    }, 15_000);
-    const settleLoadTimer = () => {
-      if (loadTimerSettled) return;
-      loadTimerSettled = true;
-      window.clearTimeout(loadTimer);
-    };
-    setMenuLoadState("loading");
-    setMenuLoadError("");
-    const stopStores = listenStores(
-      (value) => { if (active) setStores(value); },
-      (cause) => { if (active) setError(`讀取 Firebase 分店資料失敗：${cause.message}`); },
-    );
-    const stopMenu = listenSharedMenu(
-      (value) => {
-        if (!active || !value) return;
-        settleLoadTimer();
-        setMenu(value);
-        setMenuLoadState("ready");
-        setMenuLoadError("");
-      },
-      (cause) => {
-        if (!active) return;
-        setMenuLoadState("error");
-        setMenuLoadError(`Firebase 共用菜單讀取失敗：${cause.message}`);
-      },
-    );
-
-    // The transaction returns its resulting snapshot so the UI can become ready even if
-    // the initial value event is empty or the listener does not emit a second value.
-    void seedSharedMenuIfEmpty(seedMenu)
-      .then((value) => {
-        if (!active) return;
-        settleLoadTimer();
-        setMenu(value);
-        setMenuLoadState("ready");
-        setMenuLoadError("");
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        settleLoadTimer();
-        setMenuLoadState("error");
-        setMenuLoadError(`共用菜單初始化／讀取失敗：${errorMessage(cause, "請檢查 Firebase 讀寫規則與網路後重試。")}`);
-      });
-
-    return () => {
-      active = false;
-      settleLoadTimer();
-      stopStores();
-      stopMenu();
-    };
-  }, [menuRetryVersion]);
-
-  useEffect(() => {
-    if (!menu) return;
-    setCategoryDrafts(Object.fromEntries(menu.categories.map((category) => [category.id, { name: category.name }])));
-    setProductDrafts(Object.fromEntries(menu.products.map((product) => [product.id, {
-      name: product.name,
-      price: String(product.price),
-      categoryId: product.categoryId,
-    }])));
-  }, [menu]);
+  useEffect(() => listenStores(
+    (value) => setStores(value),
+    (cause) => setError(`讀取 Firebase 分店資料失敗：${cause.message}`),
+  ), []);
 
   const sortedStores = useMemo(
     () => [...stores].sort((a, b) => a.storeName.localeCompare(b.storeName, "zh-Hant")),
     [stores],
   );
-  const menuReady = menuLoadState === "ready" && !!menu;
-
   const createAccount = async () => {
     if (busy) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await createStoreAccount({ storeId, username, password, storeName });
-      setStoreId("");
+      await withTimeout(createStoreAccount({ username, password, storeName, maxDevices: Number(maxDevices), expiryDate }), 5000, "建立分店 Firebase 帳號");
       setUsername("");
       setPassword("");
       setStoreName("");
+      setMaxDevices("1");
+      setExpiryDate("");
       setNotice("分店帳號已建立於 Firebase stores 節點。");
     } catch (cause) {
       setError(errorMessage(cause, "建立分店帳號失敗。"));
@@ -161,34 +80,18 @@ export function FirebaseHqManagement() {
     }
   };
 
-  const saveMenu = async (next: FirebaseSharedMenu, success: string, options: { force?: boolean } = {}): Promise<boolean> => {
-    const force = options.force === true;
-    if (!menuReady && !force) {
-      setError("共用菜單尚未完成同步；請先重試載入，避免覆蓋未讀取的雲端資料。");
-      return false;
-    }
-    setBusy(true);
+  const saveAuthorization = async (store: FirebaseStoreRecord) => {
+    const draft = licenseDrafts[store.storeId] ?? { maxDevices: String(store.maxDevices), expiryDate: store.expiryDate ?? "" };
+    setSavingAuthorizationStoreId(store.storeId);
     setError("");
     setNotice("");
-    let sanitized = next;
     try {
-      sanitized = projectMenuOnly(next);
-      if (!isValidSharedMenu(sanitized)) throw new Error("菜單資料結構無效，尚未寫入雲端。");
-      const saved = await writeSharedMenu(sanitized, { force });
-      setMenu(saved);
-      setMenuLoadState("ready");
-      setMenuLoadError("");
-      setPendingMenuWrite(null);
-      setNotice(success);
-      return true;
+      await withTimeout(updateStoreAuthorization(store.storeId, Number(draft.maxDevices), draft.expiryDate), 5000, "儲存分店台數與到期日");
+      setNotice(`${store.storeName} 的台數上限與授權到期日已更新。`);
     } catch (cause) {
-      const message = errorMessage(cause, "請檢查資料庫規則與網路。");
-      if (message.includes("其他總店分頁更新")) setPendingMenuWrite(null);
-      else setPendingMenuWrite({ menu: sanitized, success, force });
-      setError(`菜單寫入 Firebase 失敗：${message}`);
-      return false;
+      setError(errorMessage(cause, "更新分店授權失敗。"));
     } finally {
-      setBusy(false);
+      setSavingAuthorizationStoreId("");
     }
   };
 
@@ -196,202 +99,144 @@ export function FirebaseHqManagement() {
     setError("");
     setNotice("");
     try {
-      await updateStoreFlags(store.storeId, { [field]: value });
+      await withTimeout(updateStoreFlags(store.storeId, { [field]: value }), 5000, "更新分店 Firebase 權限");
       setNotice(`${store.storeName} 的${field === "isActive" ? "帳號狀態" : "掃碼權限"}已更新。`);
     } catch (cause) {
       setError(errorMessage(cause, "分店設定更新失敗。"));
     }
   };
 
-  const addCategory = () => {
-    if (!menu || !newCategory.trim()) return;
-    const name = newCategory.trim();
-    if (menu.categories.some((category) => category.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      setError("已有相同分類名稱，請更換名稱。");
-      return;
-    }
-    const baseId = idFromName(name);
-    const id = menu.categories.some((category) => category.id === baseId)
-      ? `${baseId}-${Date.now().toString(36)}`
-      : baseId;
-    setNewCategory("");
-    void saveMenu({
-      ...menu,
-      categories: [...menu.categories, { id, name, color: "#E9C9AF", sort: menu.categories.length }],
-    }, "分類已新增並同步至共用菜單。");
-  };
-
-  const saveCategory = (categoryId: string) => {
-    if (!menu) return;
-    const name = categoryDrafts[categoryId]?.name.trim() ?? "";
-    if (!name) {
-      setError("分類名稱不得空白。");
-      return;
-    }
-    if (menu.categories.some((category) => category.id !== categoryId && category.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      setError("已有相同分類名稱，請更換名稱。");
-      return;
-    }
-    void saveMenu({
-      ...menu,
-      categories: menu.categories.map((category) => category.id === categoryId ? { ...category, name } : category),
-    }, "分類名稱已更新並同步至共用菜單。");
-  };
-
-  const deleteCategory = (categoryId: string) => {
-    if (!menu) return;
-    const category = menu.categories.find((item) => item.id === categoryId);
-    if (menu.products.some((product) => product.categoryId === categoryId)) {
-      setError(`「${category?.name ?? "此分類"}」仍有商品；請先修改商品分類或刪除商品，再刪除此分類。`);
-      return;
-    }
-    const categories = menu.categories.filter((item) => item.id !== categoryId).map((item, index) => ({ ...item, sort: index }));
-    void saveMenu({ ...menu, categories }, `分類「${category?.name ?? ""}」已刪除並同步。`);
-  };
-
-  const addProduct = () => {
-    if (!menu || !newProduct.trim() || !/^\d+(\.\d{1,2})?$/.test(newPrice)) {
-      setError("請輸入商品名稱與有效數字價格。");
-      return;
-    }
-    const typedCategory = newProductCategory.trim();
-    const category = typedCategory
-      ? menu.categories.find((item) => item.id === typedCategory || item.name === typedCategory)
-      : menu.categories[0];
-    if (!category) {
-      setError("找不到指定分類；請輸入分類名稱或 ID，或先新增分類。");
-      return;
-    }
-    const id = `hq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const products = [...menu.products, {
-      id,
-      name: newProduct.trim(),
-      subtitle: "",
-      price: Number(newPrice),
-      categoryId: category.id,
-      groupIds: [],
-      active: true,
-    }];
-    setNewProduct("");
-    setNewPrice("");
-    setNewProductCategory("");
-    void saveMenu({ ...menu, products }, "商品已新增並同步至共用菜單。");
-  };
-
-  const saveProduct = (productId: string) => {
-    if (!menu) return;
-    const draft = productDrafts[productId];
-    if (!draft?.name.trim() || !/^\d+(\.\d{1,2})?$/.test(draft.price)) {
-      setError("商品名稱不得空白，價格必須為有效數字。");
-      return;
-    }
-    const category = menu.categories.find((item) => item.id === draft.categoryId || item.name === draft.categoryId.trim());
-    if (!category) {
-      setError("找不到指定商品分類；請輸入現有分類名稱或 ID。");
-      return;
-    }
-    void saveMenu({
-      ...menu,
-      products: menu.products.map((product) => product.id === productId
-        ? { ...product, name: draft.name.trim(), price: Number(draft.price), categoryId: category.id }
-        : product),
-    }, "商品名稱、價格與分類已更新並同步。");
-  };
-
-  const deleteProduct = (productId: string) => {
-    if (!menu) return;
-    const removed = menu.products.find((product) => product.id === productId);
-    void saveMenu({ ...menu, products: menu.products.filter((product) => product.id !== productId) }, `已刪除 ${removed?.name ?? "商品"} 並同步共用菜單。`);
-  };
-
-  const exportMenu = async () => {
-    try {
-      const currentValue = await readSharedMenuForExport();
-      const payload = JSON.stringify(currentValue ?? null, null, 2);
-      const url = URL.createObjectURL(new Blob([payload], { type: "application/json;charset=utf-8" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `orangepos-shared-menu-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-      setNotice(isValidSharedMenu(currentValue)
-        ? "已匯出目前 Firebase 共用菜單 JSON（分類、商品、價格與客製群組／選項）。"
-        : "已匯出 Firebase menu 節點原始 JSON，請先保留備份再進行修復。");
-      setError("");
-    } catch (cause) {
-      setError(`匯出共用菜單失敗：${errorMessage(cause, "瀏覽器無法建立下載檔。")}`);
-    }
-  };
-
-  const resetToDefaultMenu = async () => {
-    if (busy) return;
-    const confirmed = window.confirm("確定以橘點 POS 系統內建預設菜單覆蓋 Firebase menu？此操作會取代目前共用菜單並即時同步至分店。建議先匯出 JSON 備份。");
-    if (!confirmed) return;
-    await saveMenu(seedMenu, "已用系統預設菜單覆蓋 Firebase 共用菜單；菜單編輯器已解鎖並同步至分店。", { force: true });
-  };
-
-  const importMenuText = async (contents: string) => {
-    if (busy) return;
+  const resetDeviceBinding = async (store: FirebaseStoreRecord) => {
+    if (!window.confirm(`確定解除「${store.storeName}」的裝置綁定？目前裝置將在下次連線檢查時登出，該帳號可由其他裝置重新綁定。`)) return;
+    setResettingStoreId(store.storeId);
     setError("");
     setNotice("");
     try {
-      const byteLength = new TextEncoder().encode(contents).byteLength;
-      if (byteLength > MAX_SHARED_MENU_JSON_BYTES) throw new Error("菜單 JSON 超過 8 MB，請縮小檔案後再匯入。");
-      const parsed = parseSharedMenuJson(contents);
-      const didSave = await saveMenu(parsed, `已驗證並覆蓋 Firebase 共用菜單：${parsed.categories.length} 個分類、${parsed.products.length} 項商品、${parsed.groups.length} 組客製規格。分店將透過即時監聽同步。`, { force: true });
-      if (didSave) setMenuImportText("");
+      await withTimeout(resetStoreDeviceBinding(store.storeId), 5000, "重置分店裝置授權");
+      setNotice(`${store.storeName} 的裝置綁定已解除。`);
     } catch (cause) {
-      setError(`菜單 JSON 匯入失敗：${errorMessage(cause, "請確認檔案內容符合橘點 POS 共用菜單格式。")}`);
+      setError(errorMessage(cause, "解除裝置綁定失敗。"));
+    } finally {
+      setResettingStoreId("");
     }
   };
 
-  const chooseMenuFile = () => {
+  const formatBindingTime = (timestamp?: number) => timestamp
+    ? new Date(timestamp).toLocaleString("zh-TW", { dateStyle: "short", timeStyle: "short" })
+    : "—";
+
+  const saveDeviceName = async (store: FirebaseStoreRecord, deviceId: string, currentName: string) => {
+    const name = deviceNameDrafts[`${store.storeId}:${deviceId}`] ?? currentName;
+    try {
+      await withTimeout(updateStoreDeviceName(store.storeId, deviceId, name), 5000, "更新裝置備註名稱");
+      setNotice(`${store.storeName} 的裝置備註已更新。`);
+      setError("");
+    } catch (cause) {
+      setError(errorMessage(cause, "更新裝置備註失敗。"));
+    }
+  };
+
+  const kickStoreDevice = async (store: FirebaseStoreRecord, deviceId: string, deviceName: string) => {
+    if (!window.confirm(`確定踢除「${deviceName}」？該設備下次收到 Firebase 狀態更新時會被登出。`)) return;
+    setResettingStoreId(store.storeId);
+    try {
+      await withTimeout(removeStoreDevice(store.storeId, deviceId), 5000, "踢除分店設備");
+      setNotice(`${store.storeName} 的設備「${deviceName}」已解除綁定。`);
+      setError("");
+    } catch (cause) {
+      setError(errorMessage(cause, "踢除設備失敗。"));
+    } finally {
+      setResettingStoreId("");
+    }
+  };
+
+  const downloadWorkbook = (bytes: Uint8Array, filename: string) => {
+    const buffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buffer).set(bytes);
+    const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  };
+
+  const exportStoreMenu = async (store: FirebaseStoreRecord) => {
+    setMenuActionStoreId(store.storeId);
+    setError("");
+    setNotice("");
+    try {
+      const menu = await withTimeout(readStoreMenuForExport(store.storeId), 5000, "讀取分店菜單匯出");
+      if (!menu) throw new Error("此分店尚未有有效菜單，請先匯入 Excel 菜單。");
+      const bytes = buildSharedMenuWorkbook(menu);
+      downloadWorkbook(bytes, `orangepos-${store.storeId}-menu-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      setNotice(`已匯出「${store.storeName}」的分店菜單 Excel。`);
+    } catch (cause) {
+      setError(`匯出「${store.storeName}」菜單失敗：${errorMessage(cause, "請稍後重試。")}`);
+    } finally {
+      setMenuActionStoreId("");
+    }
+  };
+
+  const importStoreMenu = (store: FirebaseStoreRecord) => {
     const picker = document.createElement("input");
     picker.type = "file";
-    picker.accept = ".json,application/json";
+    picker.accept = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel";
     picker.onchange = () => {
       const file = picker.files?.[0];
       if (!file) return;
-      if (file.size > MAX_SHARED_MENU_JSON_BYTES) {
-        setError("菜單 JSON 超過 8 MB，請縮小檔案後再匯入。");
+      if (file.size > 32 * 1024 * 1024) {
+        setError("Excel 菜單超過 32 MB，請縮小檔案後再匯入。");
         return;
       }
-      void file.text()
-        .then((contents) => importMenuText(contents))
-        .catch((cause: unknown) => setError(`讀取菜單 JSON 檔案失敗：${errorMessage(cause, "無法讀取此檔案。")}`));
+      setMenuActionStoreId(store.storeId);
+      setError("");
+      setNotice("");
+      void (async () => {
+        try {
+          const current = await withTimeout(readStoreMenuForExport(store.storeId), 5000, "讀取分店目前菜單");
+          const buffer = await withTimeout(file.arrayBuffer(), 5000, "讀取 Excel 檔案");
+          // Keep the established workbook column names and parser rules unchanged.
+          const parsed = parseSharedMenuWorkbook(new Uint8Array(buffer), current ?? undefined);
+          if (!parsed.categories.length || !parsed.products.length) throw new Error("Excel 菜單需至少有一個分類與一項商品。");
+          const saved = await withTimeout(writeStoreMenu(store.storeId, parsed), 5000, "覆蓋 Firebase 分店菜單");
+          setNotice(`已匯入「${store.storeName}」菜單：${saved.categories.length} 個分類、${saved.products.length} 項商品、${saved.groups.length} 組客製規格；僅更新此分店。`);
+        } catch (cause) {
+          setError(`匯入「${store.storeName}」菜單失敗：${errorMessage(cause, "請確認工作表格式及必填欄位。")}`);
+        } finally {
+          setMenuActionStoreId("");
+        }
+      })();
     };
     picker.click();
   };
 
-  const retryMenuLoad = () => {
-    setMenuLoadState("loading");
-    setMenuLoadError("");
-    setMenuRetryVersion((version) => version + 1);
+  const downloadStoreMenuTemplate = (store: FirebaseStoreRecord) => {
+    const bytes = buildSharedMenuWorkbook({ categories: [], products: [], groups: [] });
+    downloadWorkbook(bytes, `orangepos-${store.storeId}-menu-template.xlsx`);
+    setNotice(`已下載「${store.storeName}」專用 Excel 範本；請保留既有工作表名稱與欄位標題。`);
   };
 
   return (
     <View style={s.panel}>
       <Text style={s.eyebrow}>FIREBASE REALTIME DATABASE</Text>
-      <Text style={s.title}>總店即時分店與共用菜單管理</Text>
+      <Text style={s.title}>總店即時分店與菜單管理</Text>
       <Text style={s.copy}>
-        帳號、設備狀態與掃碼權限儲存在 stores；共用菜單只同步分類、商品與客製群組。員工薪資／打卡、訂單明細及營業額仍留在分店本機。
+        帳號、設備狀態與掃碼權限儲存在 stores；各分店 Excel 菜單獨立儲存在 store_menus/{"{storeId}"}，不影響其他分店。員工薪資／打卡、訂單明細及營業額仍留在分店本機。
         依目前無 Firebase Authentication 的設計，分店密碼會以明文保存在資料庫；請留意 Realtime Database 規則。
       </Text>
 
       {!!notice && <Text accessibilityLiveRegion="polite" style={s.notice}>{notice}</Text>}
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-      {pendingMenuWrite && <FeedbackPressable disabled={busy} onPress={() => void saveMenu(pendingMenuWrite.menu, pendingMenuWrite.success, { force: pendingMenuWrite.force })} style={[s.button, s.secondary, busy && s.disabled]}>
-        <Text style={s.secondaryText}>重試上次菜單寫入</Text>
-      </FeedbackPressable>}
-
       <View style={s.card}>
         <Text style={s.section}>新增 Firebase 分店帳號</Text>
-        <TextInput style={s.input} value={storeId} onChangeText={setStoreId} placeholder="分店 ID，例如 op-a-001" autoCapitalize="none" />
+        <TextInput style={s.input} value={storeName} onChangeText={setStoreName} placeholder="分店名稱" />
         <TextInput style={s.input} value={username} onChangeText={setUsername} placeholder="登入帳號" autoCapitalize="none" />
         <TextInput style={s.input} value={password} onChangeText={setPassword} placeholder="登入密碼（至少 4 位）" secureTextEntry autoCapitalize="none" />
-        <TextInput style={s.input} value={storeName} onChangeText={setStoreName} placeholder="分店名稱" />
+        <TextInput style={s.input} value={maxDevices} onChangeText={setMaxDevices} placeholder="允許台數上限（預設 1）" keyboardType="number-pad" />
+        <TextInput style={s.input} value={expiryDate} onChangeText={setExpiryDate} placeholder="授權到期日（YYYY-MM-DD）" {...({ type: "date" } as any)} />
         <FeedbackPressable disabled={busy} onPress={() => void createAccount()} style={[s.button, s.primary, busy && s.disabled]}>
           <Text style={s.primaryText}>{busy ? "處理中…" : "建立帳號"}</Text>
         </FeedbackPressable>
@@ -423,142 +268,46 @@ export function FirebaseHqManagement() {
               <Text style={s.switchText}>掃碼權限</Text>
               <Switch value={store.enableScan} onValueChange={(value) => void toggleFlag(store, "enableScan", value)} />
             </View>
+            <View style={s.subcard}>
+              <Text style={s.deviceBindingText}>已綁定 {store.boundDevices.length} / {store.maxDevices} 台 · 到期日：{store.expiryDate ?? "未設定"}{store.expiryDate ? `（剩餘 ${Math.max(0, Math.ceil((new Date(`${store.expiryDate}T23:59:59`).getTime() - Date.now()) / 86_400_000))} 天）` : ""}</Text>
+              <TextInput style={s.input} value={licenseDrafts[store.storeId]?.maxDevices ?? String(store.maxDevices)} onChangeText={(value) => setLicenseDrafts((current) => ({ ...current, [store.storeId]: { maxDevices: value, expiryDate: current[store.storeId]?.expiryDate ?? store.expiryDate ?? "" } }))} placeholder="允許設備台數" keyboardType="number-pad" />
+              <TextInput style={s.input} value={licenseDrafts[store.storeId]?.expiryDate ?? store.expiryDate ?? ""} onChangeText={(value) => setLicenseDrafts((current) => ({ ...current, [store.storeId]: { maxDevices: current[store.storeId]?.maxDevices ?? String(store.maxDevices), expiryDate: value } }))} placeholder="授權到期日（YYYY-MM-DD）" {...({ type: "date" } as any)} />
+              <FeedbackPressable disabled={savingAuthorizationStoreId === store.storeId} onPress={() => void saveAuthorization(store)} style={[s.button, s.secondary, savingAuthorizationStoreId === store.storeId && s.disabled]}>
+                <Text style={s.secondaryText}>{savingAuthorizationStoreId === store.storeId ? "儲存中…" : "儲存台數與到期日"}</Text>
+              </FeedbackPressable>
+            </View>
+            <View style={s.deviceBindingRow}>
+              <Text style={s.deviceBindingText}>{store.boundDevices.length ? `已綁定 ${store.boundDevices.length} 台設備` : "尚未綁定裝置"}</Text>
+              <FeedbackPressable disabled={!store.boundDevices.length || resettingStoreId === store.storeId} onPress={() => void resetDeviceBinding(store)} style={[s.button, s.danger, (!store.boundDevices.length || resettingStoreId === store.storeId) && s.disabled]}>
+                <Text style={s.dangerText}>{resettingStoreId === store.storeId ? "解除中…" : "重置／解除裝置綁定"}</Text>
+              </FeedbackPressable>
+            </View>
+            <View style={s.actionRow}>
+              <FeedbackPressable disabled={menuActionStoreId === store.storeId} onPress={() => importStoreMenu(store)} style={[s.button, s.primary, menuActionStoreId === store.storeId && s.disabled]}>
+                <Text style={s.primaryText}>{menuActionStoreId === store.storeId ? "處理中…" : "匯入分店菜單 (.xlsx)"}</Text>
+              </FeedbackPressable>
+              <FeedbackPressable disabled={menuActionStoreId === store.storeId} onPress={() => void exportStoreMenu(store)} style={[s.button, s.secondary, menuActionStoreId === store.storeId && s.disabled]}>
+                <Text style={s.secondaryText}>匯出分店菜單 (.xlsx)</Text>
+              </FeedbackPressable>
+              <FeedbackPressable onPress={() => downloadStoreMenuTemplate(store)} style={[s.button, s.secondary]}>
+                <Text style={s.secondaryText}>下載 Excel 範本</Text>
+              </FeedbackPressable>
+            </View>
+            {store.boundDevices.map((device) => {
+              const draftKey = `${store.storeId}:${device.deviceId}`;
+              return <View key={device.deviceId} style={s.deviceItem}>
+                <Text style={s.meta}>ID：{device.deviceId} · 綁定：{formatBindingTime(device.boundAt)}</Text>
+                <TextInput style={s.input} value={deviceNameDrafts[draftKey] ?? device.deviceName} onChangeText={(value) => setDeviceNameDrafts((current) => ({ ...current, [draftKey]: value }))} placeholder="裝置備註名稱" />
+                <View style={s.actionRow}>
+                  <FeedbackPressable onPress={() => void saveDeviceName(store, device.deviceId, device.deviceName)} style={[s.button, s.secondary]}><Text style={s.secondaryText}>儲存裝置名稱</Text></FeedbackPressable>
+                  <FeedbackPressable disabled={resettingStoreId === store.storeId} onPress={() => void kickStoreDevice(store, device.deviceId, device.deviceName)} style={[s.button, s.danger, resettingStoreId === store.storeId && s.disabled]}><Text style={s.dangerText}>踢除解綁</Text></FeedbackPressable>
+                </View>
+              </View>;
+            })}
           </View>
         ))}
       </View>
 
-      <View style={s.card}>
-        <View style={s.menuHeading}>
-          <Text style={s.section}>共用菜單同步</Text>
-          <View style={s.actionRow}>
-            <FeedbackPressable onPress={() => void exportMenu()} style={[s.button, s.secondary]}>
-              <Text style={s.secondaryText}>匯出菜單 JSON</Text>
-            </FeedbackPressable>
-            <FeedbackPressable onPress={chooseMenuFile} style={[s.button, s.primary]}>
-              <Text style={s.primaryText}>匯入菜單 JSON</Text>
-            </FeedbackPressable>
-            <FeedbackPressable disabled={busy || menuLoadState === "loading"} onPress={retryMenuLoad} style={[s.button, (busy || menuLoadState === "loading") && s.disabled]}>
-              <Text style={s.buttonText}>{menuLoadState === "loading" ? "讀取中…" : "重試同步"}</Text>
-            </FeedbackPressable>
-          </View>
-        </View>
-        <View style={[s.loadBadge, menuLoadState === "ready" ? s.loadReady : menuLoadState === "error" ? s.loadError : s.loadPending]}>
-          <View style={[s.loadDot, menuLoadState === "ready" ? s.loadDotReady : menuLoadState === "error" ? s.loadDotError : s.loadDotPending]} />
-          <Text style={s.loadText}>
-            {menuLoadState === "ready" ? "Firebase 菜單已同步" : menuLoadState === "error" ? "菜單同步發生錯誤" : "正在連線並確認雲端菜單…"}
-          </Text>
-        </View>
-        {menuLoadState === "loading" && <Text style={s.muted}>若 Firebase 尚無有效菜單，系統正以交易寫入預設分類、商品與客製群組；完成後畫面會自動進入可管理狀態。</Text>}
-        {!!menuLoadError && <View style={s.subcard}>
-          <Text accessibilityRole="alert" style={s.error}>{menuLoadError}</Text>
-          <FeedbackPressable disabled={busy} onPress={() => void resetToDefaultMenu()} style={[s.button, s.primary, busy && s.disabled]}>
-            <Text style={s.primaryText}>一鍵寫入系統預設菜單</Text>
-          </FeedbackPressable>
-        </View>}
-        {!menu && menuLoadState === "error" && <View style={s.subcard}>
-          <Text style={s.subhead}>可貼上有效菜單 JSON 修復雲端格式</Text>
-          <TextInput style={s.textArea} value={menuImportText} onChangeText={setMenuImportText} placeholder="貼上已驗證的共用菜單 JSON" multiline autoCapitalize="none" autoCorrect={false} textAlignVertical="top" />
-          <FeedbackPressable disabled={busy || !menuImportText.trim()} onPress={() => void importMenuText(menuImportText)} style={[s.button, s.primary, (busy || !menuImportText.trim()) && s.disabled]}>
-            <Text style={s.primaryText}>驗證 JSON 並覆蓋修復雲端菜單</Text>
-          </FeedbackPressable>
-        </View>}
-        {menu ? <>
-          <Text style={s.muted}>目前 {menu.categories.length} 個分類、{menu.products.length} 項商品、{menu.groups.length} 組客製規格。匯入只會寫入分類、商品及客製群組白名單，不會上傳訂單、營業額或員工資料。</Text>
-          <FeedbackPressable disabled={busy} onPress={() => void resetToDefaultMenu()} style={[s.button, s.primary, busy && s.disabled]}>
-            <Text style={s.primaryText}>一鍵寫入系統預設菜單</Text>
-          </FeedbackPressable>
-          {menuLoadState === "error" && <Text style={s.warning}>目前顯示最後一次成功讀取的菜單快照；分類與商品編輯會停用。JSON 匯入與預設菜單重置是明確覆蓋操作，建議先匯出備份。</Text>}
-          <Text style={s.subhead}>貼上 JSON 內容匯入（驗證後會覆蓋雲端菜單）</Text>
-          <TextInput
-            style={s.textArea}
-            value={menuImportText}
-            onChangeText={setMenuImportText}
-            placeholder={'貼上「匯出菜單 JSON」檔案中的內容，或含 menu 欄位的 JSON'}
-            multiline
-            autoCapitalize="none"
-            autoCorrect={false}
-            textAlignVertical="top"
-          />
-          <FeedbackPressable disabled={busy || menuLoadState === "loading" || !menuImportText.trim()} onPress={() => void importMenuText(menuImportText)} style={[s.button, s.primary, (busy || menuLoadState === "loading" || !menuImportText.trim()) && s.disabled]}>
-            <Text style={s.primaryText}>{busy ? "處理中…" : "驗證並覆蓋匯入至 Firebase"}</Text>
-          </FeedbackPressable>
-
-          <View style={s.subcard}>
-            <Text style={s.subhead}>分類管理（新增／修改／刪除）</Text>
-            <TextInput style={s.input} value={newCategory} onChangeText={setNewCategory} placeholder="輸入新分類名稱" />
-            <FeedbackPressable disabled={!menuReady || !newCategory.trim() || busy} onPress={addCategory} style={[s.button, s.secondary, (!menuReady || !newCategory.trim() || busy) && s.disabled]}>
-              <Text style={s.secondaryText}>新增分類並同步</Text>
-            </FeedbackPressable>
-            {menu.categories.map((category) => (
-              <View style={s.categoryRow} key={category.id}>
-                <Text style={s.meta}>{category.id} · 排序 {category.sort}</Text>
-                <TextInput
-                  style={s.input}
-                  value={categoryDrafts[category.id]?.name ?? category.name}
-                  onChangeText={(name) => setCategoryDrafts((current) => ({ ...current, [category.id]: { name } }))}
-                  placeholder="分類名稱"
-                />
-                <View style={s.actionRow}>
-                  <FeedbackPressable disabled={!menuReady || busy} onPress={() => saveCategory(category.id)} style={[s.button, s.primary, (!menuReady || busy) && s.disabled]}>
-                    <Text style={s.primaryText}>儲存分類修改</Text>
-                  </FeedbackPressable>
-                  <FeedbackPressable disabled={!menuReady || busy} onPress={() => deleteCategory(category.id)} style={[s.button, s.danger, (!menuReady || busy) && s.disabled]}>
-                    <Text style={s.dangerText}>刪除分類</Text>
-                  </FeedbackPressable>
-                </View>
-              </View>
-            ))}
-          </View>
-
-          <View style={s.subcard}>
-            <Text style={s.subhead}>新增商品</Text>
-            <TextInput style={s.input} value={newProduct} onChangeText={setNewProduct} placeholder="商品名稱" />
-            <TextInput style={s.input} value={newPrice} onChangeText={setNewPrice} placeholder="價格" keyboardType="decimal-pad" />
-            <TextInput style={s.input} value={newProductCategory} onChangeText={setNewProductCategory} placeholder={`分類 ID 或名稱（留空使用 ${menu.categories[0]?.name ?? "無"}）`} />
-            <FeedbackPressable disabled={!menuReady || busy} onPress={addProduct} style={[s.button, s.primary, (!menuReady || busy) && s.disabled]}>
-              <Text style={s.primaryText}>新增商品並同步</Text>
-            </FeedbackPressable>
-          </View>
-
-          <Text style={s.subhead}>商品管理（修改分類／名稱／價格、刪除）</Text>
-          {menu.products.map((product) => {
-            const draft = productDrafts[product.id] ?? { name: product.name, price: String(product.price), categoryId: product.categoryId };
-            const categoryName = menu.categories.find((category) => category.id === product.categoryId)?.name ?? "未分類";
-            return (
-              <View key={product.id} style={s.productRow}>
-                <Text style={s.meta}>{categoryName} · {product.id}</Text>
-                <TextInput
-                  style={s.input}
-                  value={draft.name}
-                  onChangeText={(name) => setProductDrafts((current) => ({ ...current, [product.id]: { ...draft, name } }))}
-                  placeholder="商品名稱"
-                />
-                <TextInput
-                  style={s.input}
-                  value={draft.price}
-                  onChangeText={(price) => setProductDrafts((current) => ({ ...current, [product.id]: { ...draft, price } }))}
-                  placeholder="價格"
-                  keyboardType="decimal-pad"
-                />
-                <TextInput
-                  style={s.input}
-                  value={draft.categoryId}
-                  onChangeText={(categoryId) => setProductDrafts((current) => ({ ...current, [product.id]: { ...draft, categoryId } }))}
-                  placeholder="分類 ID 或名稱"
-                />
-                <View style={s.actionRow}>
-                  <FeedbackPressable disabled={!menuReady || busy} onPress={() => saveProduct(product.id)} style={[s.button, s.primary, (!menuReady || busy) && s.disabled]}>
-                    <Text style={s.primaryText}>儲存商品修改</Text>
-                  </FeedbackPressable>
-                  <FeedbackPressable disabled={!menuReady || busy} onPress={() => deleteProduct(product.id)} style={[s.button, s.danger, (!menuReady || busy) && s.disabled]}>
-                    <Text style={s.dangerText}>刪除商品</Text>
-                  </FeedbackPressable>
-                </View>
-              </View>
-            );
-          })}
-        </> : menuLoadState === "error" ? <Text style={s.warning}>無法讀取雲端菜單，因此未顯示編輯欄位；可按「重試同步」。</Text> : null}
-      </View>
     </View>
   );
 }
@@ -601,6 +350,8 @@ const s = StyleSheet.create({
   badgeDot: { width: 9, height: 9, borderRadius: 6, backgroundColor: "white", borderWidth: 1, borderColor: "rgba(255,255,255,0.65)" },
   badgeText: { color: "white", fontSize: 12, fontWeight: "900" },
   switchRow: { flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" },
+  deviceBindingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 3, borderTopWidth: 1, borderColor: "#EFEAE3" },
+  deviceBindingText: { color: C.muted, fontSize: 11, fontWeight: "700" },
   switchText: { fontSize: 11, color: C.ink, fontWeight: "800" },
   menuHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
   loadBadge: { minHeight: 33, borderRadius: 9, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1 },
@@ -616,5 +367,6 @@ const s = StyleSheet.create({
   subcard: { padding: 10, borderWidth: 1, borderColor: C.line, borderRadius: 9, gap: 8, backgroundColor: "#FAF8F4" },
   subhead: { fontSize: 12, fontWeight: "900", color: C.ink },
   categoryRow: { padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, gap: 6, backgroundColor: "white" },
+  deviceItem: { padding: 8, borderWidth: 1, borderColor: C.line, borderRadius: 8, gap: 6, backgroundColor: "white" },
   productRow: { padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, gap: 6, backgroundColor: "#FFFEFC" },
 });

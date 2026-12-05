@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { seedState } from "./seed";
-import { findStoreByCredentials, hasActiveConnections, isValidSharedMenu, needsDefaultSharedMenu, parseSharedMenuJson, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu } from "./firebase-realtime-model";
+import { classifyDeviceBinding, findStoreByCredentials, hasActiveConnections, isStoreAccountActive, isStoreLeaseExpired, isValidExpiryDate, isValidSharedMenu, mergeRemoteMenuPreservingLocalImages, needsDefaultSharedMenu, normalizeBoundDevices, parseSharedMenuJson, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu } from "./firebase-realtime-model";
 
 const defaultMenu: FirebaseSharedMenu = {
   categories: seedState.categories,
@@ -23,6 +23,14 @@ describe("Firebase Realtime Database data model", () => {
     expect(hasActiveConnections({ "conn-one": { connectedAt: 1 }, "conn-two": { connectedAt: 2 } })).toBe(true);
   });
 
+  it("treats either explicit disabled flag as inactive while accepting either active flag", () => {
+    expect(isStoreAccountActive({ isActive: true })).toBe(true);
+    expect(isStoreAccountActive({ enabled: true })).toBe(true);
+    expect(isStoreAccountActive({ isActive: true, enabled: false })).toBe(false);
+    expect(isStoreAccountActive({ isActive: false, enabled: true })).toBe(false);
+    expect(isStoreAccountActive(null)).toBe(false);
+  });
+
   it("seeds only absent or valid empty menus and preserves malformed or populated data", () => {
     expect(needsDefaultSharedMenu(null)).toBe(true);
     expect(needsDefaultSharedMenu({ categories: [], products: [], groups: [] })).toBe(true);
@@ -38,6 +46,27 @@ describe("Firebase Realtime Database data model", () => {
     expect(sharedMenuRevisionMatches({ categories: [], products: "invalid", groups: [] }, undefined)).toBe(false);
   });
 
+  it("classifies unbound stores, the same device and a different device", () => {
+    expect(classifyDeviceBinding(null, "device-a")).toBe("unbound");
+    expect(classifyDeviceBinding("", "device-a")).toBe("unbound");
+    expect(classifyDeviceBinding("device-a", "device-a")).toBe("same-device");
+    expect(classifyDeviceBinding("device-b", "device-a")).toBe("other-device");
+    expect(classifyDeviceBinding(42, "device-a")).toBe("other-device");
+  });
+
+  it("normalizes current and legacy device bindings and validates lease dates", () => {
+    expect(normalizeBoundDevices({ bound_device_id: "legacy-device", bound_device_at: 123 })).toEqual([
+      { deviceId: "legacy-device", deviceName: "舊版已綁定裝置", boundAt: 123 },
+    ]);
+    expect(normalizeBoundDevices({ bound_devices: [{ device_id: "tablet-1", device_name: "櫃台機", bound_at: 456 }] })).toEqual([
+      { deviceId: "tablet-1", deviceName: "櫃台機", boundAt: 456 },
+    ]);
+    expect(isValidExpiryDate("2027-02-28")).toBe(true);
+    expect(isValidExpiryDate("2027-02-30")).toBe(false);
+    expect(isStoreLeaseExpired("2027-01-01", new Date(2027, 0, 2))).toBe(true);
+    expect(isStoreLeaseExpired("2027-01-02", new Date(2027, 0, 2))).toBe(false);
+  });
+
   it("serializes only categories, products and modifier groups, excluding POS state and unrelated fields", () => {
     const input = {
       categories: seedState.categories,
@@ -49,10 +78,25 @@ describe("Firebase Realtime Database data model", () => {
     const payload = projectMenuOnly(input);
     expect(Object.keys(payload).sort()).toEqual(["categories", "groups", "products"]);
     expect(payload.products[0]).not.toHaveProperty("kitchenPrinterIds");
+    expect(payload.products[0]).not.toHaveProperty("imageUri");
     expect(payload.products[0].price).toBe(seedState.products[0].price);
     expect(payload.groups[0].options[0]).toHaveProperty("price");
     expect(JSON.stringify(payload)).not.toContain("must-not-sync");
     expect(JSON.stringify(payload)).not.toContain("salesAmount");
+  });
+
+  it("preserves local image by ID first and category/name as fallback", () => {
+    const categories = [{ id: "c1", name: "飲料", color: "#fff", sort: 0 }];
+    const local = [
+      { id: "old-id", name: "紅茶", categoryId: "c1", imageUri: "file:///tea.jpg" },
+      { id: "p2", name: "奶茶", categoryId: "c1", imageUri: "file:///milk.jpg" },
+    ];
+    const remote = [
+      { id: "old-id", name: "紅茶改名", categoryId: "c1" },
+      { id: "new-id", name: "奶茶", categoryId: "c1" },
+    ];
+    expect(mergeRemoteMenuPreservingLocalImages(local, remote, categories, categories).map((product) => (product as { imageUri?: string }).imageUri))
+      .toEqual(["file:///tea.jpg", "file:///milk.jpg"]);
   });
 
   it("parses direct menu JSON and strips fields outside the Firebase menu whitelist", () => {

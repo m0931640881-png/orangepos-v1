@@ -25,7 +25,7 @@ export type LocalOrderQuery = {
 };
 
 export type LocalOrderQueryResult = { orders: Order[]; total: number };
-type SaveLocalStateOptions = { replaceOrders?: boolean };
+type SaveLocalStateOptions = { replaceOrders?: boolean; shouldCommit?: () => boolean };
 
 function accessStateFrom(state: Partial<PosState>): LocalAccessState {
   const employees = Array.isArray(state.employees)
@@ -171,6 +171,20 @@ export async function loadLocalAccessState(): Promise<LocalAccessState> {
   return migrated;
 }
 
+/** Updates only the local employee/attendance access snapshot; it never reads or writes POS orders or revenue. */
+export async function saveLocalAccessState(state: LocalAccessState): Promise<LocalAccessState> {
+  return enqueueDatabaseWrite(async () => {
+    await ensureSchema();
+    const db = await getDb();
+    const normalized = normalizeAccessState(state);
+    await db.runAsync(
+      "INSERT INTO pos_access(key, value) VALUES('state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      JSON.stringify(normalized),
+    );
+    return normalized;
+  });
+}
+
 /** Writes a clock-in to the small access snapshot, without reading or rewriting POS data or orders. */
 export async function recordLocalAttendanceClockIn(employeeId: string, record: AttendanceRecord): Promise<LocalAccessState> {
   return enqueueDatabaseWrite(async () => {
@@ -250,6 +264,7 @@ export async function saveLocalState(state: PosState, options: SaveLocalStateOpt
     const db = await getDb();
     const orders = state.orders.map((order) => ({ id: order.id, createdAt: order.createdAt, value: JSON.stringify(order) }));
     await db.withTransactionAsync(async () => {
+      if (options.shouldCommit && !options.shouldCommit()) throw new Error("登入工作階段已變更，未保存 POS 資料。");
       const existingAccess = await readStoredAccessState(db);
       const incomingAccess = accessStateFrom(state);
       const accessState = {
@@ -269,6 +284,7 @@ export async function saveLocalState(state: PosState, options: SaveLocalStateOpt
           order.value,
         );
       }
+      if (options.shouldCommit && !options.shouldCommit()) throw new Error("登入工作階段已變更，未保存 POS 資料。");
     });
   });
 }

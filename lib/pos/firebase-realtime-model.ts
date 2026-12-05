@@ -9,10 +9,16 @@ export type FirebaseStoreRecord = {
   enableScan: boolean;
   online: boolean;
   isOpen: boolean;
+  boundDeviceId?: string;
+  boundDeviceAt?: number;
+  boundDevices: FirebaseBoundDevice[];
+  maxDevices: number;
+  expiryDate?: string;
   updatedAt?: number;
   lastSeen?: number;
   connections?: Record<string, unknown>;
 };
+export type FirebaseBoundDevice = { deviceId: string; deviceName: string; boundAt: number };
 export type FirebaseSharedMenu = {
   categories: Category[];
   products: Product[];
@@ -27,6 +33,53 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export function hasActiveConnections(connections: unknown): boolean {
   return isRecord(connections) && Object.keys(connections).length > 0;
+}
+
+/** Either legacy `isActive` or the newer `enabled` flag may revoke a store account. */
+export function isStoreAccountActive(value: unknown): boolean {
+  if (!isRecord(value) || value.isActive === false || value.enabled === false) return false;
+  return value.isActive === true || value.enabled === true;
+}
+
+export function classifyDeviceBinding(boundDeviceId: unknown, deviceId: string): "unbound" | "same-device" | "other-device" {
+  if (boundDeviceId === null || boundDeviceId === undefined || boundDeviceId === "") return "unbound";
+  return boundDeviceId === deviceId ? "same-device" : "other-device";
+}
+
+export function normalizeBoundDevices(raw: Record<string, unknown>): FirebaseBoundDevice[] {
+  const devices = Array.isArray(raw.bound_devices)
+    ? raw.bound_devices.flatMap((item): FirebaseBoundDevice[] => {
+      if (!isRecord(item) || typeof item.device_id !== "string" || !item.device_id.trim()) return [];
+      return [{
+        deviceId: item.device_id,
+        deviceName: typeof item.device_name === "string" && item.device_name.trim() ? item.device_name : "未命名裝置",
+        boundAt: typeof item.bound_at === "number" && Number.isFinite(item.bound_at) ? item.bound_at : 0,
+      }];
+    })
+    : [];
+  if (devices.length) return devices;
+  // Migrate records written by the previous single-device authorization flow.
+  if (typeof raw.bound_device_id === "string" && raw.bound_device_id.trim()) {
+    return [{
+      deviceId: raw.bound_device_id,
+      deviceName: "舊版已綁定裝置",
+      boundAt: typeof raw.bound_device_at === "number" && Number.isFinite(raw.bound_device_at) ? raw.bound_device_at : 0,
+    }];
+  }
+  return [];
+}
+
+export function isValidExpiryDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+export function isStoreLeaseExpired(expiryDate: string | undefined, now = new Date()): boolean {
+  if (!expiryDate || !isValidExpiryDate(expiryDate)) return false;
+  const today = `${now.getFullYear().toString().padStart(4, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return expiryDate < today;
 }
 
 export function isValidSharedMenu(value: unknown): value is FirebaseSharedMenu {
@@ -69,8 +122,8 @@ export function findStoreByCredentials(stores: Record<string, Record<string, unk
 export function projectMenuOnly(menu: FirebaseSharedMenu): FirebaseSharedMenu {
   return {
     categories: menu.categories.map(({ id, name, color, sort }) => ({ id, name, color, sort })),
-    products: menu.products.map(({ id, name, subtitle, price, categoryId, imageUri, groupIds, active }) => ({
-      id, name, subtitle, price, categoryId, ...(imageUri ? { imageUri } : {}), groupIds, active,
+    products: menu.products.map(({ id, name, subtitle, price, categoryId, groupIds, active }) => ({
+      id, name, subtitle, price, categoryId, groupIds, active,
     })),
     groups: menu.groups.map(({ id, name, required, multi, options }) => ({
       id, name, required, multi,
@@ -78,6 +131,20 @@ export function projectMenuOnly(menu: FirebaseSharedMenu): FirebaseSharedMenu {
     })),
     ...(menu.updatedAt !== undefined ? { updatedAt: menu.updatedAt } : {}),
   };
+}
+
+/** Keep device-local photos when replacing menu content from Firebase. */
+export function mergeRemoteMenuPreservingLocalImages<T extends { id: string; name: string; categoryId: string; imageUri?: string }>(
+  localProducts: T[], remoteProducts: T[], localCategories: Category[], remoteCategories: Category[],
+): T[] {
+  const localNames = new Map(localCategories.map((category) => [category.id, category.name.trim().toLocaleLowerCase()]));
+  const remoteNames = new Map(remoteCategories.map((category) => [category.id, category.name.trim().toLocaleLowerCase()]));
+  const byId = new Map(localProducts.map((product) => [product.id, product]));
+  const byName = new Map(localProducts.map((product) => [`${localNames.get(product.categoryId) ?? ""}\u0000${product.name.trim().toLocaleLowerCase()}`, product]));
+  return remoteProducts.map((product) => {
+    const match = byId.get(product.id) ?? byName.get(`${remoteNames.get(product.categoryId) ?? ""}\u0000${product.name.trim().toLocaleLowerCase()}`);
+    return match?.imageUri ? { ...product, imageUri: match.imageUri } : product;
+  });
 }
 
 /** Parse an exported or pasted menu and retain only the Firebase menu whitelist. */

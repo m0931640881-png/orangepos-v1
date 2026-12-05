@@ -1,27 +1,15 @@
 import * as XLSX from "xlsx";
 import type { Category, PosState, Product } from "./types";
+import type { ModifierGroup } from "./types";
+import { buildSharedMenuWorkbook } from "./shared-menu-spreadsheet";
 
 export type ProductSpreadsheetRow = { category: string; product: string; amount: number };
 export type ProductImportSummary = { state: PosState; createdCount: number; updatedCount: number };
 
 const CATEGORY_COLORS = ["#F5B341", "#F7CD79", "#C6DED0", "#E9C9AF"];
 
-export function buildProductWorkbook(products: Product[], categories: Category[]): Uint8Array {
-  const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
-  const rows: (string | number)[][] = [
-    ["分類", "商品", "金額"],
-    ...products.map((product) => [categoryNames.get(product.categoryId) ?? "未分類", product.name, product.price]),
-  ];
-  const worksheet = XLSX.utils.aoa_to_sheet(rows);
-  worksheet["!cols"] = [{ wch: 24 }, { wch: 32 }, { wch: 16 }];
-  for (let row = 2; row <= rows.length; row += 1) {
-    const amount = worksheet[`C${row}`];
-    if (amount) amount.z = "#,##0.00;[Red]-#,##0.00";
-  }
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, "商品清單");
-  const output = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true });
-  return output instanceof ArrayBuffer ? new Uint8Array(output) : new Uint8Array(output as Uint8Array);
+export function buildProductWorkbook(products: Product[], categories: Category[], groups: ModifierGroup[] = []): Uint8Array {
+  return buildSharedMenuWorkbook({ products, categories, groups });
 }
 
 export function parseProductWorkbook(bytes: Uint8Array): ProductSpreadsheetRow[] {
@@ -32,10 +20,10 @@ export function parseProductWorkbook(bytes: Uint8Array): ProductSpreadsheetRow[]
   if (!values.length) throw new Error("Excel 商品清單是空的。");
   const headers = (values[0] ?? []).map((value) => String(value ?? "").trim());
   const categoryIndex = headers.indexOf("分類");
-  const productIndex = headers.indexOf("商品");
-  const amountIndex = headers.indexOf("金額");
+  const productIndex = headers.findIndex((value) => value === "商品" || value === "品項名稱");
+  const amountIndex = headers.findIndex((value) => value === "金額" || value === "售價" || value === "價格");
   if (categoryIndex < 0 || productIndex < 0 || amountIndex < 0) {
-    throw new Error("Excel 第一列必須包含「分類」、「商品」、「金額」欄位。");
+    throw new Error("Excel 第一列必須包含「分類」、「品項名稱」、「售價」欄位（舊版商品／金額格式亦相容）。");
   }
 
   const rows: ProductSpreadsheetRow[] = [];
