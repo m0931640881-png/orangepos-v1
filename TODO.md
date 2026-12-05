@@ -314,3 +314,10 @@
 - [x] HQ 畫面移除舊「加入分店／匯出或匯入分店清單」、「建立 PeerJS 綁定資料」及舊 PeerJS「分店狀態」區塊，只保留既有 HQ 本機密碼保護與 Firebase 即時分店／共用菜單管理；未修改分店本機員工薪資／打卡與 Android 80mm 列印程式。
 - [x] 驗證：`pnpm check` 通過；完整 `pnpm test` 為 53 個測試檔通過、384 passed／1 個既有 skipped；`git diff --check` 通過；`CI=1 pnpm build:web` 匯出成功。Cloudflare Pages ZIP `/home/ubuntu/orangepos-cloudflare-pages-2026-12-05.zip` 共 64 個檔案，ZIP 根目錄含 `index.html`、CRC 正常且已驗證 HQ 功能字串；僅產生手動上傳檔，未正式部署網站。
 - [ ] Android APK 尚未產生：release APK 需由 Dashboard Mobile build 操作，Sandbox 不執行 release build；目前已有的原生建置 blocker 為 `react-native-webview` Gradle plugin 與 AGP 9 Kotlin extension 衝突，以及模組 `compileSdk` 設定問題。需在 Dashboard build 成功後才能提供 APK。
+
+
+## HQ 共用菜單重設與 JSON 操作列（2026-12-05）
+- [x] 「共用菜單同步」標題列固定顯示「匯出菜單 JSON」、「匯入菜單 JSON」與「重試同步」；匯出直接讀取 Firebase `menu` 原始節點，因此菜單錯誤時仍可下載備份；匯入使用檔案選擇器，解析驗證後明確覆蓋。
+- [x] 菜單錯誤提示區與正常菜單管理區均提供「一鍵寫入系統預設菜單」，執行前明確確認覆蓋 Firebase `menu`；成功重設或 JSON 匯入後切回已同步狀態並顯示分類／商品編輯器。
+- [x] 驗證：`pnpm check` 通過；完整 `pnpm test` 為 53 個測試檔通過、385 passed／1 skipped；`CI=1 pnpm build:web` 成功；ZIP 共 64 個檔案、根目錄含 `index.html` 且 CRC 有效。
+- [x] 未正式部署網站；已產生 Cloudflare Pages ZIP 供手動上傳。

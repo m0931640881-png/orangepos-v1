@@ -5,6 +5,7 @@ import {
   createStoreAccount,
   listenSharedMenu,
   listenStores,
+  readSharedMenuForExport,
   seedSharedMenuIfEmpty,
   updateStoreFlags,
   writeSharedMenu,
@@ -162,7 +163,7 @@ export function FirebaseHqManagement() {
 
   const saveMenu = async (next: FirebaseSharedMenu, success: string, options: { force?: boolean } = {}): Promise<boolean> => {
     const force = options.force === true;
-    if (!menuReady && (!force || menuLoadState === "loading")) {
+    if (!menuReady && !force) {
       setError("共用菜單尚未完成同步；請先重試載入，避免覆蓋未讀取的雲端資料。");
       return false;
     }
@@ -175,6 +176,8 @@ export function FirebaseHqManagement() {
       if (!isValidSharedMenu(sanitized)) throw new Error("菜單資料結構無效，尚未寫入雲端。");
       const saved = await writeSharedMenu(sanitized, { force });
       setMenu(saved);
+      setMenuLoadState("ready");
+      setMenuLoadError("");
       setPendingMenuWrite(null);
       setNotice(success);
       return true;
@@ -301,13 +304,10 @@ export function FirebaseHqManagement() {
     void saveMenu({ ...menu, products: menu.products.filter((product) => product.id !== productId) }, `已刪除 ${removed?.name ?? "商品"} 並同步共用菜單。`);
   };
 
-  const exportMenu = () => {
-    if (!menu || !menuReady) {
-      setError("共用菜單尚未同步完成，目前無法匯出。");
-      return;
-    }
+  const exportMenu = async () => {
     try {
-      const payload = JSON.stringify(projectMenuOnly(menu), null, 2);
+      const currentValue = await readSharedMenuForExport();
+      const payload = JSON.stringify(currentValue ?? null, null, 2);
       const url = URL.createObjectURL(new Blob([payload], { type: "application/json;charset=utf-8" }));
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -316,11 +316,20 @@ export function FirebaseHqManagement() {
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-      setNotice("已匯出目前 Firebase 共用菜單 JSON（分類、商品、價格與客製群組／選項）。");
+      setNotice(isValidSharedMenu(currentValue)
+        ? "已匯出目前 Firebase 共用菜單 JSON（分類、商品、價格與客製群組／選項）。"
+        : "已匯出 Firebase menu 節點原始 JSON，請先保留備份再進行修復。");
       setError("");
     } catch (cause) {
       setError(`匯出共用菜單失敗：${errorMessage(cause, "瀏覽器無法建立下載檔。")}`);
     }
+  };
+
+  const resetToDefaultMenu = async () => {
+    if (busy) return;
+    const confirmed = window.confirm("確定以橘點 POS 系統內建預設菜單覆蓋 Firebase menu？此操作會取代目前共用菜單並即時同步至分店。建議先匯出 JSON 備份。");
+    if (!confirmed) return;
+    await saveMenu(seedMenu, "已用系統預設菜單覆蓋 Firebase 共用菜單；菜單編輯器已解鎖並同步至分店。", { force: true });
   };
 
   const importMenuText = async (contents: string) => {
@@ -421,9 +430,17 @@ export function FirebaseHqManagement() {
       <View style={s.card}>
         <View style={s.menuHeading}>
           <Text style={s.section}>共用菜單同步</Text>
-          <FeedbackPressable disabled={busy || menuLoadState === "loading"} onPress={retryMenuLoad} style={[s.button, (busy || menuLoadState === "loading") && s.disabled]}>
-            <Text style={s.buttonText}>{menuLoadState === "loading" ? "讀取中…" : "重試同步"}</Text>
-          </FeedbackPressable>
+          <View style={s.actionRow}>
+            <FeedbackPressable onPress={() => void exportMenu()} style={[s.button, s.secondary]}>
+              <Text style={s.secondaryText}>匯出菜單 JSON</Text>
+            </FeedbackPressable>
+            <FeedbackPressable onPress={chooseMenuFile} style={[s.button, s.primary]}>
+              <Text style={s.primaryText}>匯入菜單 JSON</Text>
+            </FeedbackPressable>
+            <FeedbackPressable disabled={busy || menuLoadState === "loading"} onPress={retryMenuLoad} style={[s.button, (busy || menuLoadState === "loading") && s.disabled]}>
+              <Text style={s.buttonText}>{menuLoadState === "loading" ? "讀取中…" : "重試同步"}</Text>
+            </FeedbackPressable>
+          </View>
         </View>
         <View style={[s.loadBadge, menuLoadState === "ready" ? s.loadReady : menuLoadState === "error" ? s.loadError : s.loadPending]}>
           <View style={[s.loadDot, menuLoadState === "ready" ? s.loadDotReady : menuLoadState === "error" ? s.loadDotError : s.loadDotPending]} />
@@ -432,12 +449,14 @@ export function FirebaseHqManagement() {
           </Text>
         </View>
         {menuLoadState === "loading" && <Text style={s.muted}>若 Firebase 尚無有效菜單，系統正以交易寫入預設分類、商品與客製群組；完成後畫面會自動進入可管理狀態。</Text>}
-        {!!menuLoadError && <Text accessibilityRole="alert" style={s.error}>{menuLoadError}</Text>}
-        {!menu && menuLoadState === "error" && <View style={s.subcard}>
-          <Text style={s.subhead}>可匯入有效菜單 JSON 修復雲端格式</Text>
-          <FeedbackPressable disabled={busy} onPress={chooseMenuFile} style={[s.button, s.primary, busy && s.disabled]}>
-            <Text style={s.primaryText}>選擇 JSON 檔匯入修復</Text>
+        {!!menuLoadError && <View style={s.subcard}>
+          <Text accessibilityRole="alert" style={s.error}>{menuLoadError}</Text>
+          <FeedbackPressable disabled={busy} onPress={() => void resetToDefaultMenu()} style={[s.button, s.primary, busy && s.disabled]}>
+            <Text style={s.primaryText}>一鍵寫入系統預設菜單</Text>
           </FeedbackPressable>
+        </View>}
+        {!menu && menuLoadState === "error" && <View style={s.subcard}>
+          <Text style={s.subhead}>可貼上有效菜單 JSON 修復雲端格式</Text>
           <TextInput style={s.textArea} value={menuImportText} onChangeText={setMenuImportText} placeholder="貼上已驗證的共用菜單 JSON" multiline autoCapitalize="none" autoCorrect={false} textAlignVertical="top" />
           <FeedbackPressable disabled={busy || !menuImportText.trim()} onPress={() => void importMenuText(menuImportText)} style={[s.button, s.primary, (busy || !menuImportText.trim()) && s.disabled]}>
             <Text style={s.primaryText}>驗證 JSON 並覆蓋修復雲端菜單</Text>
@@ -445,15 +464,10 @@ export function FirebaseHqManagement() {
         </View>}
         {menu ? <>
           <Text style={s.muted}>目前 {menu.categories.length} 個分類、{menu.products.length} 項商品、{menu.groups.length} 組客製規格。匯入只會寫入分類、商品及客製群組白名單，不會上傳訂單、營業額或員工資料。</Text>
-          {menuLoadState === "error" && <Text style={s.warning}>目前顯示最後一次成功讀取的菜單快照；同步恢復前，編輯與匯入操作會停用，以免覆蓋未讀取的雲端資料。</Text>}
-          <View style={s.actionRow}>
-            <FeedbackPressable disabled={!menuReady || busy} onPress={exportMenu} style={[s.button, s.secondary, (!menuReady || busy) && s.disabled]}>
-              <Text style={s.secondaryText}>匯出菜單 JSON</Text>
-            </FeedbackPressable>
-            <FeedbackPressable disabled={busy || menuLoadState === "loading"} onPress={chooseMenuFile} style={[s.button, s.primary, (busy || menuLoadState === "loading") && s.disabled]}>
-              <Text style={s.primaryText}>選擇 JSON 檔匯入</Text>
-            </FeedbackPressable>
-          </View>
+          <FeedbackPressable disabled={busy} onPress={() => void resetToDefaultMenu()} style={[s.button, s.primary, busy && s.disabled]}>
+            <Text style={s.primaryText}>一鍵寫入系統預設菜單</Text>
+          </FeedbackPressable>
+          {menuLoadState === "error" && <Text style={s.warning}>目前顯示最後一次成功讀取的菜單快照；分類與商品編輯會停用。JSON 匯入與預設菜單重置是明確覆蓋操作，建議先匯出備份。</Text>}
           <Text style={s.subhead}>貼上 JSON 內容匯入（驗證後會覆蓋雲端菜單）</Text>
           <TextInput
             style={s.textArea}

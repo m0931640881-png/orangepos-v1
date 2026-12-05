@@ -117,6 +117,11 @@ export function listenSharedMenu(callback: (menu: FirebaseSharedMenu | null) => 
   }, onError);
 }
 
+export async function readSharedMenuForExport(): Promise<unknown> {
+  const snapshot = await get(ref(firebaseDatabase, "menu"));
+  return snapshot.val();
+}
+
 export async function writeSharedMenu(menu: FirebaseSharedMenu, options: { force?: boolean } = {}): Promise<FirebaseSharedMenu> {
   const onlyMenu = projectMenuOnly(menu);
   let revisionConflict = false;
