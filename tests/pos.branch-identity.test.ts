@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createBranchBindingCode, formatPeerRegistrationError, parseBranchBindingCode, resolvePeerRoute, validateBranchId } from "../lib/pos/branch-identity";
+import { buildPeerCustomerUrl, createBranchBindingCode, formatPeerRegistrationError, parseBranchBindingCode, resolvePeerRoute, validateBranchId } from "../lib/pos/branch-identity";
 
 const HQ_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -26,6 +26,11 @@ async function withStorage<T>(storage: Storage, task: () => Promise<T>): Promise
 }
 
 describe("多分店本機帳號與模式路由", () => {
+  it("builds customer QR URLs from the configured Cloudflare base domain", () => {
+    expect(buildPeerCustomerUrl("op-a-001")).toBe("https://workers.dev/?host=op-a-001");
+    expect(() => buildPeerCustomerUrl("op-a-001+test")).toThrow();
+  });
+
   it("accepts business-prefixed IDs and rejects unsafe host query values", () => {
     expect(validateBranchId(" OP-A-001 ")).toBe("op-a-001");
     expect(resolvePeerRoute({ host: "op-b-001" })).toEqual({ mode: "customer", branchId: "op-b-001" });

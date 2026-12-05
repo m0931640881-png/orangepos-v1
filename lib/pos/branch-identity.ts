@@ -20,7 +20,7 @@ export type PeerRoute =
   | { mode: "customer"; branchId: string }
   | { mode: "pos" };
 
-export const PEER_CUSTOMER_URL_BASE = "https://visionary-centaur-f2540b.netlify.app";
+export const PEER_CUSTOMER_URL_BASE = "https://workers.dev";
 
 export function buildPeerCustomerUrl(branchIdValue: string): string {
   const branchId = validateBranchId(branchIdValue);
