@@ -1,6 +1,6 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { buildSharedMenuWorkbook, parseSharedMenuWorkbook } from "@/lib/pos/shared-menu-spreadsheet";
 import {
   createStoreAccount,
@@ -51,6 +51,8 @@ export function FirebaseHqManagement() {
   const [savingAuthorizationStoreId, setSavingAuthorizationStoreId] = useState("");
   const [deletingStoreId, setDeletingStoreId] = useState("");
   const [deviceNameDrafts, setDeviceNameDrafts] = useState<Record<string, string>>({});
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
+  const [showBoundDevices, setShowBoundDevices] = useState(false);
 
   useEffect(() => listenStores(
     (value) => setStores(value),
@@ -61,6 +63,14 @@ export function FirebaseHqManagement() {
     () => [...stores].sort((a, b) => a.storeName.localeCompare(b.storeName, "zh-Hant")),
     [stores],
   );
+  const selectedStore = sortedStores.find((store) => store.storeId === selectedStoreId) ?? null;
+  useEffect(() => {
+    if (selectedStoreId && !stores.some((store) => store.storeId === selectedStoreId)) {
+      setSelectedStoreId(null);
+      setShowBoundDevices(false);
+    }
+  }, [selectedStoreId, stores]);
+
   const createAccount = async () => {
     if (busy) return;
     setBusy(true);
@@ -276,84 +286,38 @@ export function FirebaseHqManagement() {
       </View>
 
       <View style={s.card}>
-        <Text style={s.section}>分店即時狀態與權限（{sortedStores.length}）</Text>
-        {!sortedStores.length ? <Text style={s.empty}>Firebase stores 尚無分店資料。</Text> : sortedStores.map((store) => (
-          <View style={s.storeRow} key={store.storeId}>
-            <View style={s.storeHead}>
-              <View style={s.storeIdentity}>
-                <Text style={s.storeTitle}>{store.storeName}</Text>
-                <Text style={s.storeMeta}>商家資料與即時狀態</Text>
-              </View>
-              <View style={s.badgeStack}>
-                <View style={[s.statusBadge, store.online ? s.onlineBadge : s.offlineBadge]}>
-                  <View style={s.badgeDot} />
-                  <Text style={s.badgeText}>{store.online ? "設備在線" : "設備離線"}</Text>
-                </View>
-                <View style={[s.statusBadge, store.isOpen ? s.openBadge : s.closedBadge]}>
-                  <View style={s.badgeDot} />
-                  <Text style={s.badgeText}>{store.isOpen ? "營業中" : "已打烊"}</Text>
-                </View>
-              </View>
-            </View>
-            <View style={s.merchantInfo}>
-              <View style={s.merchantInfoHead}>
-                <Text style={s.merchantInfoTitle}>商家資料</Text>
-                <FeedbackPressable onPress={() => void copyStoreCredentials(store)} style={[s.button, s.copyButton]}>
-                  <Text style={s.copyButtonText}>複製帳密</Text>
-                </FeedbackPressable>
-              </View>
-              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>商家 ID</Text><Text selectable style={s.merchantInfoValue}>{store.storeId}</Text></View>
-              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>商家名稱</Text><Text selectable style={s.merchantInfoValue}>{store.storeName}</Text></View>
-              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>登入帳號</Text><Text selectable style={s.merchantInfoValue}>{store.username}</Text></View>
-              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>登入密碼</Text><Text selectable style={s.merchantInfoPassword}>{store.password || "（未設定）"}</Text></View>
-            </View>
-            <View style={s.switchRow}>
-              <Text style={s.switchText}>帳號啟用</Text>
-              <Switch value={store.isActive} onValueChange={(value) => void toggleFlag(store, "isActive", value)} />
-              <Text style={s.switchText}>掃碼權限</Text>
-              <Switch value={store.enableScan} onValueChange={(value) => void toggleFlag(store, "enableScan", value)} />
-            </View>
-            <View style={s.subcard}>
-              <Text style={s.deviceBindingText}>已綁定 {store.boundDevices.length} / {store.maxDevices} 台</Text>
-              <TextInput style={s.input} value={licenseDrafts[store.storeId]?.maxDevices ?? String(store.maxDevices)} onChangeText={(value) => setLicenseDrafts((current) => ({ ...current, [store.storeId]: { maxDevices: value } }))} placeholder="允許設備台數" keyboardType="number-pad" />
-              <FeedbackPressable disabled={savingAuthorizationStoreId === store.storeId} onPress={() => void saveAuthorization(store)} style={[s.button, s.secondary, savingAuthorizationStoreId === store.storeId && s.disabled]}>
-                <Text style={s.secondaryText}>{savingAuthorizationStoreId === store.storeId ? "儲存中…" : "儲存綁定台數"}</Text>
-              </FeedbackPressable>
-            </View>
-            <View style={s.deviceBindingRow}>
-              <Text style={s.deviceBindingText}>{store.boundDevices.length ? `已綁定 ${store.boundDevices.length} 台設備` : "尚未綁定裝置"}</Text>
-              <FeedbackPressable disabled={!store.boundDevices.length || resettingStoreId === store.storeId || deletingStoreId === store.storeId} onPress={() => void resetDeviceBinding(store)} style={[s.button, s.danger, (!store.boundDevices.length || resettingStoreId === store.storeId || deletingStoreId === store.storeId) && s.disabled]}>
-                <Text style={s.dangerText}>{resettingStoreId === store.storeId ? "解除中…" : "重置／解除裝置綁定"}</Text>
-              </FeedbackPressable>
-              <FeedbackPressable disabled={deletingStoreId === store.storeId} onPress={() => void deleteAccount(store)} style={[s.button, s.deleteAccountButton, deletingStoreId === store.storeId && s.disabled]}>
-                <Text style={s.deleteAccountText}>{deletingStoreId === store.storeId ? "刪除中…" : "刪除帳號"}</Text>
-              </FeedbackPressable>
-            </View>
-            <View style={s.actionRow}>
-              <FeedbackPressable disabled={menuActionStoreId === store.storeId} onPress={() => importStoreMenu(store)} style={[s.button, s.primary, menuActionStoreId === store.storeId && s.disabled]}>
-                <Text style={s.primaryText}>{menuActionStoreId === store.storeId ? "處理中…" : "匯入分店菜單 (.xlsx)"}</Text>
-              </FeedbackPressable>
-              <FeedbackPressable disabled={menuActionStoreId === store.storeId} onPress={() => void exportStoreMenu(store)} style={[s.button, s.secondary, menuActionStoreId === store.storeId && s.disabled]}>
-                <Text style={s.secondaryText}>匯出分店菜單 (.xlsx)</Text>
-              </FeedbackPressable>
-              <FeedbackPressable onPress={() => downloadStoreMenuTemplate(store)} style={[s.button, s.secondary]}>
-                <Text style={s.secondaryText}>下載 Excel 範本</Text>
-              </FeedbackPressable>
-            </View>
-            {store.boundDevices.map((device) => {
-              const draftKey = `${store.storeId}:${device.deviceId}`;
-              return <View key={device.deviceId} style={s.deviceItem}>
-                <Text style={s.meta}>ID：{device.deviceId} · 綁定：{formatBindingTime(device.boundAt)}</Text>
-                <TextInput style={s.input} value={deviceNameDrafts[draftKey] ?? device.deviceName} onChangeText={(value) => setDeviceNameDrafts((current) => ({ ...current, [draftKey]: value }))} placeholder="裝置備註名稱" />
-                <View style={s.actionRow}>
-                  <FeedbackPressable onPress={() => void saveDeviceName(store, device.deviceId, device.deviceName)} style={[s.button, s.secondary]}><Text style={s.secondaryText}>儲存裝置名稱</Text></FeedbackPressable>
-                  <FeedbackPressable disabled={resettingStoreId === store.storeId} onPress={() => void kickStoreDevice(store, device.deviceId, device.deviceName)} style={[s.button, s.danger, resettingStoreId === store.storeId && s.disabled]}><Text style={s.dangerText}>踢除解綁</Text></FeedbackPressable>
-                </View>
-              </View>;
-            })}
-          </View>
+        <Text style={s.section}>商家即時狀態與權限（{sortedStores.length}）</Text>
+        {!sortedStores.length ? <Text style={s.empty}>Firebase stores 尚無商家資料。</Text> : sortedStores.map((store) => (
+          <FeedbackPressable key={store.storeId} accessibilityRole="button" accessibilityLabel={`${store.storeName}，${store.online ? "設備在線" : "設備離線"}，${store.isOpen ? "營業中" : "已打烊"}`} onPress={() => { setSelectedStoreId(store.storeId); setShowBoundDevices(false); }} style={s.statusRow}>
+            <Text numberOfLines={1} style={s.statusStoreTitle}>{store.storeName} ({store.storeId})</Text>
+            <View style={s.rowBadgeList}>
+              <View style={[s.statusBadge, s.compactBadge, store.online ? s.onlineBadge : s.offlineBadge]}><View style={s.badgeDot} /><Text style={s.compactBadgeText}>{store.online ? "設備在線" : "設備離線"}</Text></View>
+              <View style={[s.statusBadge, s.compactBadge, store.isOpen ? s.openBadge : s.closedBadge]}><View style={s.badgeDot} /><Text style={s.compactBadgeText}>{store.isOpen ? "營業中" : "已打烊"}</Text></View>
+            </View><Text style={s.chevron}>›</Text>
+          </FeedbackPressable>
         ))}
       </View>
+      {selectedStore ? <Modal visible transparent animationType="fade" onRequestClose={() => setSelectedStoreId(null)}>
+        <View style={s.modalOverlay}>
+          <Pressable accessibilityLabel="關閉管理設定" onPress={() => setSelectedStoreId(null)} style={StyleSheet.absoluteFill} />
+          <View style={s.modalCard}>
+            <View style={s.modalHeader}><Text style={s.modalTitle}>{selectedStore.storeName} 管理設定</Text><FeedbackPressable onPress={() => setSelectedStoreId(null)} style={s.closeButton}><Text style={s.deleteAccountText}>關閉</Text></FeedbackPressable></View>
+            <ScrollView contentContainerStyle={s.modalContent} keyboardShouldPersistTaps="handled">
+              {!!notice && <Text style={s.notice}>{notice}</Text>}{!!error && <Text style={s.error}>{error}</Text>}
+              <View style={s.merchantInfo}>
+                <View style={s.merchantInfoHead}><Text style={s.merchantInfoTitle}>商家資料</Text><View style={s.rowBadgeList}><View style={[s.statusBadge,s.compactBadge,selectedStore.online?s.onlineBadge:s.offlineBadge]}><View style={s.badgeDot}/><Text style={s.compactBadgeText}>{selectedStore.online?"設備在線":"設備離線"}</Text></View><View style={[s.statusBadge,s.compactBadge,selectedStore.isOpen?s.openBadge:s.closedBadge]}><View style={s.badgeDot}/><Text style={s.compactBadgeText}>{selectedStore.isOpen?"營業中":"已打烊"}</Text></View><FeedbackPressable onPress={() => void copyStoreCredentials(selectedStore)} style={[s.button,s.copyButton]}><Text style={s.copyButtonText}>複製帳密</Text></FeedbackPressable></View></View>
+                <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>商家 ID</Text><Text selectable style={s.merchantInfoValue}>{selectedStore.storeId}</Text></View><View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>商家名稱</Text><Text selectable style={s.merchantInfoValue}>{selectedStore.storeName}</Text></View><View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>登入帳號</Text><Text selectable style={s.merchantInfoValue}>{selectedStore.username}</Text></View><View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>登入密碼</Text><Text selectable style={s.merchantInfoPassword}>{selectedStore.password || "（未設定）"}</Text></View>
+                <View style={s.switchRow}><Text style={s.switchText}>帳號啟用</Text><Switch value={selectedStore.isActive} onValueChange={(v)=>void toggleFlag(selectedStore,"isActive",v)}/><Text style={s.switchText}>掃碼權限</Text><Switch value={selectedStore.enableScan} onValueChange={(v)=>void toggleFlag(selectedStore,"enableScan",v)}/></View>
+              </View>
+              <View style={s.subcard}><Text style={s.subhead}>權限與台數</Text><View style={s.licenseRow}><Text style={s.deviceBindingText}>綁定台數（已綁定 {selectedStore.boundDevices.length}/{selectedStore.maxDevices} 台）</Text><TextInput style={s.maxInput} value={licenseDrafts[selectedStore.storeId]?.maxDevices ?? String(selectedStore.maxDevices)} onChangeText={(v)=>setLicenseDrafts(c=>({...c,[selectedStore.storeId]:{maxDevices:v}}))} keyboardType="number-pad"/><FeedbackPressable disabled={savingAuthorizationStoreId===selectedStore.storeId} onPress={()=>void saveAuthorization(selectedStore)} style={[s.button,s.secondary]}><Text style={s.secondaryText}>{savingAuthorizationStoreId===selectedStore.storeId?"儲存中…":"儲存"}</Text></FeedbackPressable></View></View>
+              <View style={s.subcard}><Text style={s.subhead}>菜單與帳號操作</Text><View style={s.actionRow}><FeedbackPressable disabled={menuActionStoreId===selectedStore.storeId} onPress={()=>importStoreMenu(selectedStore)} style={[s.button,s.primary,s.flexButton]}><Text style={s.primaryText}>匯入菜單 (.xlsx)</Text></FeedbackPressable><FeedbackPressable disabled={menuActionStoreId===selectedStore.storeId} onPress={()=>void exportStoreMenu(selectedStore)} style={[s.button,s.secondary,s.flexButton]}><Text style={s.secondaryText}>匯出菜單 (.xlsx)</Text></FeedbackPressable><FeedbackPressable onPress={()=>downloadStoreMenuTemplate(selectedStore)} style={[s.button,s.secondary,s.flexButton]}><Text style={s.secondaryText}>下載範本</Text></FeedbackPressable></View><View style={s.actionRow}><FeedbackPressable disabled={!selectedStore.boundDevices.length||resettingStoreId===selectedStore.storeId||deletingStoreId===selectedStore.storeId} onPress={()=>void resetDeviceBinding(selectedStore)} style={[s.button,s.secondary,s.flexButton]}><Text style={s.secondaryText}>{resettingStoreId===selectedStore.storeId?"解除中…":"解除裝置綁定"}</Text></FeedbackPressable><FeedbackPressable disabled={deletingStoreId===selectedStore.storeId} onPress={()=>void deleteAccount(selectedStore)} style={[s.button,s.deleteAccountButton,s.flexButton]}><Text style={s.deleteAccountText}>{deletingStoreId===selectedStore.storeId?"刪除中…":"刪除帳號"}</Text></FeedbackPressable></View>
+              <FeedbackPressable onPress={()=>setShowBoundDevices(v=>!v)} style={s.deviceDisclosure}><Text style={s.meta}>已綁定裝置管理（{selectedStore.boundDevices.length}/{selectedStore.maxDevices}）{showBoundDevices?"　收合⌃":"　展開⌄"}</Text></FeedbackPressable>
+              {showBoundDevices&&selectedStore.boundDevices.map(device=>{const key=`${selectedStore.storeId}:${device.deviceId}`;return <View key={device.deviceId} style={s.deviceItem}><Text style={s.meta}>ID：{device.deviceId} · 綁定：{formatBindingTime(device.boundAt)}</Text><TextInput style={s.input} value={deviceNameDrafts[key]??device.deviceName} onChangeText={v=>setDeviceNameDrafts(c=>({...c,[key]:v}))} placeholder="裝置備註名稱"/><View style={s.actionRow}><FeedbackPressable onPress={()=>void saveDeviceName(selectedStore,device.deviceId,device.deviceName)} style={[s.button,s.secondary]}><Text style={s.secondaryText}>儲存裝置名稱</Text></FeedbackPressable><FeedbackPressable disabled={resettingStoreId===selectedStore.storeId} onPress={()=>void kickStoreDevice(selectedStore,device.deviceId,device.deviceName)} style={[s.button,s.danger]}><Text style={s.dangerText}>踢除解綁</Text></FeedbackPressable></View></View>})}
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal> : null}
 
     </View>
   );
@@ -394,6 +358,9 @@ const s = StyleSheet.create({
   empty: { color: C.muted, fontSize: 11, padding: 6 },
   muted: { color: C.muted, fontSize: 10, lineHeight: 15 },
   meta: { color: C.muted, fontSize: 10, lineHeight: 15 },
+  statusRow: { minHeight: 58, borderWidth: 1, borderColor: "#D8A988", borderRadius: 11, paddingHorizontal: 12, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#FFFEFC" },
+  statusStoreTitle: { flex: 1, minWidth: 80, color: C.ink, fontSize: 13, fontWeight: "900" }, rowBadgeList: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 5 }, compactBadge: { minHeight: 30, borderRadius: 16, paddingHorizontal: 7, gap: 4 }, compactBadgeText: { color: "white", fontSize: 9, fontWeight: "900" }, chevron: { color: C.orange, fontSize: 24, fontWeight: "900" },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(35,29,25,0.48)", alignItems: "center", justifyContent: "center", padding: 12 }, modalCard: { width: "100%", maxWidth: 720, maxHeight: "94%", padding: 14, borderRadius: 16, backgroundColor: "#FFFEFC", gap: 10, elevation: 12 }, modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, modalTitle: { color: C.ink, fontSize: 19, fontWeight: "900" }, closeButton: { backgroundColor: C.dark }, modalContent: { gap: 10, paddingBottom: 8 }, licenseRow: { flexDirection: "row", alignItems: "center", gap: 7, flexWrap: "wrap" }, maxInput: { width: 65, minHeight: 38, borderWidth: 1, borderColor: C.line, borderRadius: 8, textAlign: "center", color: C.ink }, flexButton: { flex: 1, minWidth: 90 }, deviceDisclosure: { minHeight: 34, justifyContent: "center" },
   storeRow: { borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 10, gap: 9, backgroundColor: "#FFFEFC" },
   storeHead: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 10 },
   storeIdentity: { flex: 1, minWidth: 145, gap: 2 },

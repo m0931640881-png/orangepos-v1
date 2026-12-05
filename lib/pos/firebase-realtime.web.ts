@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { getDatabase, get, onValue, onDisconnect, push, ref, remove, runTransaction, serverTimestamp, set, update } from "firebase/database";
-import { findStoreByLoginIdentifier, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, needsDefaultSharedMenu, normalizeBoundDevices, projectMenuOnly, sharedMenuRevisionMatches, storeMatchesLoginIdentifier, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
+import { findStoreByLoginIdentifier, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, normalizeBoundDevices, projectMenuOnly, storeMatchesLoginIdentifier, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
 
 export const FIREBASE_DATABASE_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
 const config = {
@@ -338,53 +338,4 @@ export async function writeStoreMenu(storeId: string, menu: FirebaseSharedMenu):
   const saved: unknown = snapshot.val();
   if (!isValidSharedMenu(saved)) throw new Error("Firebase 寫入後的分店菜單結構無效。");
   return projectMenuOnly(saved);
-}
-
-export function listenSharedMenu(callback: (menu: FirebaseSharedMenu | null) => void, onError: (error: Error) => void) {
-  return onValue(ref(firebaseDatabase, "menu"), (snapshot) => {
-    const value: unknown = snapshot.val();
-    callback(needsDefaultSharedMenu(value) ? null : isValidSharedMenu(value) ? projectMenuOnly(value) : null);
-  }, onError);
-}
-
-export async function readSharedMenuForExport(): Promise<unknown> {
-  const snapshot = await get(ref(firebaseDatabase, "menu"));
-  return snapshot.val();
-}
-
-export async function writeSharedMenu(menu: FirebaseSharedMenu, options: { force?: boolean } = {}): Promise<FirebaseSharedMenu> {
-  const onlyMenu = projectMenuOnly(menu);
-  let revisionConflict = false;
-  const result = await runTransaction(ref(firebaseDatabase, "menu"), (current: unknown) => {
-    if (!options.force && !sharedMenuRevisionMatches(current, menu.updatedAt)) {
-      revisionConflict = true;
-      return;
-    }
-    const revision = isValidSharedMenu(current) && typeof current.updatedAt === "number" ? current.updatedAt : 0;
-    return { ...onlyMenu, updatedAt: Math.max(Date.now(), revision + 1) };
-  });
-  if (!result.committed) {
-    if (revisionConflict) throw new Error("雲端菜單已被其他總店分頁更新；請先按「重試同步」載入最新資料後再套用編輯。");
-    throw new Error("Firebase 菜單交易未提交，請確認資料庫規則與網路後重試。");
-  }
-  const value: unknown = result.snapshot.val();
-  if (!isValidSharedMenu(value)) throw new Error("Firebase 寫入後的菜單結構無效。");
-  return projectMenuOnly(value);
-}
-
-export async function seedSharedMenuIfEmpty(defaultMenu: FirebaseSharedMenu): Promise<FirebaseSharedMenu> {
-  const target = ref(firebaseDatabase, "menu");
-  const projectedDefault = projectMenuOnly(defaultMenu);
-  // Transaction prevents HQ and branch startup from racing to replace one another's first menu.
-  const result = await runTransaction(target, (current: unknown) => needsDefaultSharedMenu(current)
-    ? { ...projectedDefault, updatedAt: Date.now() }
-    : undefined);
-  const value: unknown = result.snapshot.val();
-  if (!isValidSharedMenu(value)) {
-    throw new Error("Firebase 已有不相容的共用菜單資料；為避免覆蓋既有內容，系統已停止自動初始化。請匯入經驗證的菜單 JSON 修復。");
-  }
-  if (needsDefaultSharedMenu(value)) {
-    throw new Error("Firebase 菜單交易完成後仍沒有有效菜單；請確認 Realtime Database 讀寫規則與網路連線。");
-  }
-  return projectMenuOnly(value);
 }

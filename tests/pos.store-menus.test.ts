@@ -9,9 +9,9 @@ const workbookSource = readFileSync(new URL("../lib/pos/shared-menu-spreadsheet.
 
 describe("分店獨立 Excel 菜單同步", () => {
   it("HQ 在每張分店卡片提供匯入、匯出與範本下載，不再顯示全域共用菜單區塊", () => {
-    expect(hqSource).toContain("匯入分店菜單 (.xlsx)");
-    expect(hqSource).toContain("匯出分店菜單 (.xlsx)");
-    expect(hqSource).toContain("下載 Excel 範本");
+    expect(hqSource).toContain("匯入菜單 (.xlsx)");
+    expect(hqSource).toContain("匯出菜單 (.xlsx)");
+    expect(hqSource).toContain("下載範本");
     expect(hqSource).not.toContain("共用菜單同步");
     expect(hqSource).toContain("writeStoreMenu(store.storeId, parsed)");
   });
