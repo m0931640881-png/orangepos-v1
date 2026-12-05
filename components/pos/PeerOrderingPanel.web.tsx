@@ -35,6 +35,7 @@ import { getWebPrinterSupport, requestWebSerialPrinter, requestWebUsbPrinter, ty
 import { buildPeerCustomerUrl, createBranchBindingCode, formatPeerRegistrationError, type BranchIdentity } from "@/lib/pos/branch-identity";
 import { getActiveBranchIdentity, saveBranchIdentity } from "@/lib/pos/branch-identity-store";
 import { createPeerBranchStatus } from "@/lib/pos/peer-ordering";
+import { createPeerRtcConfig, splitPeerMenuSnapshot } from "@/lib/pos/peer-network";
 
 export type PeerOrderingPanelProps = {
   state: PosState;
@@ -62,6 +63,21 @@ type HostState = "disabled" | "starting" | "online" | "disconnected" | "error";
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const localDateString = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const asRecord = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
+function sendCustomerMenu(connection: DataConnection, state: PosState, displayName?: string) {
+  const transfer = splitPeerMenuSnapshot(createPeerMenuSnapshot(state, displayName));
+  const message: PeerProtocolMessage = { type: "MENU", menu: transfer.menu };
+  assertPeerMessageSize(message);
+  connection.send(message);
+  if (transfer.linePayQrImage) {
+    window.setTimeout(() => {
+      if (!connection.open) return;
+      const qrMessage: PeerProtocolMessage = { type: "PAYMENT_QR_IMAGE", image: transfer.linePayQrImage! };
+      try { assertPeerMessageSize(qrMessage); connection.send(qrMessage); }
+      catch { /* QR is optional; the text menu remains usable. */ }
+    }, 250);
+  }
+}
 
 export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConfirmPayment, onUpdateFulfillment, onExportBackup, onImportBackup, onApplyRemoteMenu }: PeerOrderingPanelProps) {
   const [settings, setSettings] = useState<PeerOrderingSettings>(() => normalizePeerPaymentSettings(state.peerOrderingSettings ?? createDefaultPeerOrderingSettings()));
@@ -156,16 +172,10 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   };
 
   const shareMenu = useCallback(() => {
-    const menu = createPeerMenuSnapshot(stateRef.current, identityRef.current?.displayName);
-    const message: PeerProtocolMessage = { type: "MENU", menu };
-    const text = JSON.stringify(message);
-    if (text.length > MAX_PEER_MESSAGE_CHARACTERS) {
-      setHostError("目前菜單資料超過 PeerJS 單則訊息上限，請減少過大的商品圖片或菜單資料。");
-      return;
-    }
     for (const connection of connectionsRef.current) {
       if (connection.open) {
-        try { connection.send(message); } catch (cause) { setHostError(`更新顧客菜單失敗：${errorText(cause)}`); }
+        try { sendCustomerMenu(connection, stateRef.current, identityRef.current?.displayName); }
+        catch (cause) { setHostError(`更新顧客菜單失敗：${errorText(cause)}`); }
       }
     }
   }, []);
@@ -207,7 +217,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     setHostState("starting");
     setHostError("");
     let disposed = false;
-    const peer = new Peer(branch.branchId); // The branch ID is the fixed Peer ID; never fall back to a random ID.
+    const peer = new Peer(branch.branchId, { config: createPeerRtcConfig() }); // Keep the fixed ID; never fall back to random.
     peerRef.current = peer;
 
     peer.on("open", (id) => {
@@ -300,8 +310,8 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
             try { connection.send({ type: "HOST_STATUS", message: "顧客點餐頁版本不相容，請重新掃描最新 QR。" } satisfies PeerProtocolMessage); } catch { /* disconnected guest */ }
             return;
           }
-          const menu: PeerProtocolMessage = { type: "MENU", menu: createPeerMenuSnapshot(stateRef.current, identityRef.current?.displayName) };
-          try { connection.send(menu); } catch (cause) { setHostError(`更新顧客菜單失敗：${errorText(cause)}`); }
+          try { sendCustomerMenu(connection, stateRef.current, identityRef.current?.displayName); }
+          catch (cause) { setHostError(`更新顧客菜單失敗：${errorText(cause)}`); }
           return;
         }
         if (record.type === "ORDER_STATUS_QUERY") {
@@ -616,7 +626,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
       <TextInput value={value} onChangeText={onChangeText} keyboardType={keyboardType} style={styles.input} />
     </View>
   );
-  const hostLabel = hostState === "online" ? "固定 Peer ID 主機運作中" : hostState === "starting" ? "正在向 PeerJS 註冊固定分店 ID…" : hostState === "disconnected" ? "訊號連線中斷" : hostState === "error" ? "主機發生錯誤" : "已停用";
+  const hostLabel = hostState === "online" ? `🟢 接單服務已上線（ID: ${identity?.branchId ?? peerId}）` : hostState === "starting" || hostState === "disconnected" ? "🔴 配對伺服器連線中…" : hostState === "error" ? "🔴 接單服務未上線" : "⚪ 接單服務已停用";
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
@@ -666,7 +676,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>顧客連線主機</Text>
-        <Text style={[styles.hostStatus, hostState === "online" && styles.hostOnline]}>{hostLabel}{identity ? ` · Peer ID：${identity.branchId}` : ""}</Text>
+        <Text accessibilityLiveRegion="polite" style={[styles.hostStatus, hostState === "online" && styles.hostOnline]}>{hostLabel}</Text>
         <Text style={styles.hint}>主機只在本面板開啟且「啟用顧客菜單」時啟動；離開此面板即關閉連線。若相同固定 ID 已被另一個主機占用，會明確報錯，不會回退至隨機 ID。</Text>
         {link ? <View style={styles.qrCard}>
           {qrDataUrl ? <Image source={{ uri: qrDataUrl }} resizeMode="contain" style={styles.hostQr} /> : <View style={styles.qrPlaceholder}><Text style={styles.hint}>正在產生 QR…</Text></View>}

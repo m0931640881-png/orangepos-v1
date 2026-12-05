@@ -16,6 +16,7 @@ import { normalizePosState, type PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
 import { acceptQrOrderInState } from "../lib/pos/qr-order";
 import { getOpenQrOrders } from "../lib/pos/orders";
+import { createPeerRtcConfig, PEER_BRANCH_LOOKUP_TIMEOUT_MS, splitPeerMenuSnapshot } from "../lib/pos/peer-network";
 
 const createdAt = "2026-12-05T04:00:00.000Z";
 const fixture = (): PosState => {
@@ -163,6 +164,24 @@ describe("PeerJS customer ordering host validation", () => {
     expect(menu.products.some((product) => product.id === "p1")).toBe(true);
     expect(menu.groups.every((group) => state.products.some((product) => product.active && product.groupIds.includes(group.id)))).toBe(true);
     expect(menu.payments.linePayQrImage).toBe(state.peerOrderingSettings!.linePayQrImage);
+  });
+
+  it("uses valid Cloudflare and Google STUN URIs with a four-candidate ICE pool", () => {
+    const config = createPeerRtcConfig();
+    expect(config.iceServers).toEqual([
+      { urls: "stun:stun.cloudflare.com:3478" },
+      { urls: "stun:stun.l.google.com:19302" },
+    ]);
+    expect(config.iceCandidatePoolSize).toBe(4);
+  });
+
+  it("times out branch lookup at eight seconds and separates QR image from the initial menu", () => {
+    const snapshot = createPeerMenuSnapshot(fixture());
+    const transfer = splitPeerMenuSnapshot(snapshot);
+    expect(PEER_BRANCH_LOOKUP_TIMEOUT_MS).toBe(8_000);
+    expect(transfer.linePayQrImage).toBe("data:image/png;base64,AA==");
+    expect(transfer.menu.payments).not.toHaveProperty("linePayQrImage");
+    expect(transfer.menu.products).toEqual(snapshot.products);
   });
 
   it("exports all products including inactive products while omitting branch-local image paths and printer routing", () => {

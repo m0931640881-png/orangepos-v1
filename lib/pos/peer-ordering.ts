@@ -94,6 +94,7 @@ export type PeerProtocolMessage =
   | { type: "MENU_ERROR"; protocolVersion: number; branchId: string; requestId: string; code: string; message: string }
   | { type: "BRANCH_STATUS"; status: PeerBranchStatus }
   | { type: "MENU"; menu: PeerMenuSnapshot }
+  | { type: "PAYMENT_QR_IMAGE"; image: string }
   | { type: "ORDER"; order: PeerCustomerOrderSubmission }
   | { type: "ORDER_ACCEPTED"; clientRequestId: string; orderId: string; number: string; pickupNumber?: string; subtotal: number; fulfillmentStatus: import("./types").PeerFulfillmentStatus }
   | { type: "ORDER_REJECTED"; clientRequestId: string; reason: string }

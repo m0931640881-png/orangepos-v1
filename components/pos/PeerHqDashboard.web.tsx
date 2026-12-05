@@ -3,6 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import Peer, { type DataConnection } from "peerjs";
 import { parseBranchBindingCode, type BranchIdentity } from "@/lib/pos/branch-identity";
 import { assertPeerMessageSize, PEER_PROTOCOL_VERSION, validatePeerEditableMenu, type PeerBranchStatus, type PeerEditableMenu, type PeerProtocolMessage } from "@/lib/pos/peer-ordering";
+import { createPeerRtcConfig } from "@/lib/pos/peer-network";
 import { PeerRemoteMenuEditor } from "@/components/pos/PeerRemoteMenuEditor.web";
 import { createHqPasswordRecord, parseHqBranchList, serializeHqBranchList, verifyHqPassword, type HqPasswordRecord } from "@/lib/pos/hq-local-security";
 
@@ -193,7 +194,7 @@ export function PeerHqDashboard() {
     setConnectionState(Object.fromEntries(branches.map((branch) => [branch.branchId, { state: "checking" } satisfies BranchConnection])));
     let peer: Peer | null = null;
     try {
-      peer = new Peer();
+      peer = new Peer({ config: createPeerRtcConfig() });
       await new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => reject(new Error("無法連上 PeerJS 訊號服務，請檢查網路後重試。")), 8000);
         peer!.once("open", () => { window.clearTimeout(timeout); resolve(); });
@@ -263,7 +264,7 @@ export function PeerHqDashboard() {
     const hqKey = branch.hqKey;
     if (!hqKey) { setMenuError("此分店缺少 HQ 配對金鑰，請重新匯入綁定碼。"); return; }
     closeMenuSession(); setMenuBusy(true); setMenuError(""); setMenuNotice(""); setEditorMenu(null);
-    const peer = new Peer();
+    const peer = new Peer({ config: createPeerRtcConfig() });
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = window.setTimeout(() => reject(new Error("PeerJS signaling 連線逾時，請重新檢查分店狀態。")), 10_000);

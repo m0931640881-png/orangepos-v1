@@ -24,6 +24,7 @@ import {
   type PeerProtocolMessage,
 } from "@/lib/pos/peer-ordering";
 import type { PeerPaymentMethod } from "@/lib/pos/types";
+import { createPeerRtcConfig, PEER_BRANCH_LOOKUP_TIMEOUT_MS } from "@/lib/pos/peer-network";
 
 type CartEntry = {
   key: string;
@@ -143,17 +144,33 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
     let disposed = false;
     let peer: Peer | null = null;
     let connection: DataConnection | null = null;
+    let lookupTimer: ReturnType<typeof setTimeout> | null = null;
+    let menuReceived = false;
+    let lookupTimedOut = false;
     setMenu(null);
     setConnectionError("");
     setHostMessage("");
-    setConnectionLabel(peerId ? "正在連線到店家…" : "缺少店家連線資訊");
+    setConnectionLabel(peerId ? `正在連線到分店 ${peerId}…` : "缺少店家連線資訊");
     connectionRef.current = null;
 
     if (peerId) {
       try {
-        peer = new Peer();
+        const armTimeout = (stage: "lookup" | "menu") => {
+          if (lookupTimer) clearTimeout(lookupTimer);
+          lookupTimer = setTimeout(() => {
+            if (disposed || menuReceived) return;
+            lookupTimedOut = true;
+            setConnectionLabel("🔴 找不到分店");
+            setConnectionError(stage === "lookup"
+              ? `找不到分店 ${peerId}（請確認分店平板已開啟營業並連上網路）`
+              : `已連線到分店 ${peerId}，但菜單尚未送達；請確認主機在線後重試。`);
+            try { connection?.close(); } catch { /* Connection may already be closed. */ }
+          }, PEER_BRANCH_LOOKUP_TIMEOUT_MS);
+        };
+        armTimeout("lookup");
+        peer = new Peer({ config: createPeerRtcConfig() });
         peer.on("error", (error) => {
-          if (!disposed) {
+          if (!disposed && !lookupTimedOut) {
             setConnectionError(`連線發生問題：${error.message || "無法連線"}`);
             setConnectionLabel("目前未連線");
           }
@@ -161,9 +178,10 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
         connection = peer.connect(peerId, { reliable: true });
         connectionRef.current = connection;
         connection.on("open", () => {
-          if (disposed) return;
+          if (disposed || lookupTimedOut) { connection?.close(); return; }
           setConnectionError("");
           setConnectionLabel("已連線，正在取得店家菜單…");
+          armTimeout("menu");
           try {
             sendBounded(connection!, { type: "HELLO", protocolVersion: PEER_PROTOCOL_VERSION });
             if (fulfillmentRef.current) sendBounded(connection!, { type: "ORDER_STATUS_QUERY", clientRequestId: fulfillmentRef.current.clientRequestId });
@@ -186,9 +204,16 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                 setHostMessage("店家菜單格式或版本不相容，請請店家重新開啟客人點餐。");
                 return;
               }
+              menuReceived = true;
+              if (lookupTimer) { clearTimeout(lookupTimer); lookupTimer = null; }
               setMenu(nextMenu);
               setConnectionLabel("已連線");
               setHostMessage("");
+              return;
+            }
+            if (message.type === "PAYMENT_QR_IMAGE") {
+              const image = safeImage((message as Extract<PeerMessage, { type: "PAYMENT_QR_IMAGE" }>).image);
+              if (image) setMenu((current) => current ? { ...current, payments: { ...current.payments, linePayQrImage: image } } : current);
               return;
             }
             if (message.type === "ORDER_STATUS") {
@@ -246,6 +271,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
         connection.on("close", () => {
           if (!disposed) {
             connectionRef.current = null;
+            if (lookupTimedOut && !menuReceived) return;
             setConnectionLabel("與店家的連線已中斷");
             setConnectionError("連線中斷，正在自動重連…");
             setConnectionLabel("🟡 正在自動重連");
@@ -255,7 +281,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
           }
         });
         connection.on("error", (error) => {
-          if (!disposed) {
+          if (!disposed && !lookupTimedOut) {
             setConnectionError(`資料連線錯誤：${error.message || "請重新連線"}`);
             setConnectionLabel("目前未連線");
           }
@@ -268,6 +294,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
 
     return () => {
       disposed = true;
+      if (lookupTimer) clearTimeout(lookupTimer);
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (connectionRef.current === connection) connectionRef.current = null;
       try { connection?.close(); } catch { /* Connection may already be closed. */ }
@@ -485,10 +512,10 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
 
         {!menu ? (
           <View style={styles.stateCard}>
-            <ActivityIndicator color="#c14c29" size="large" />
-            <Text style={styles.stateTitle}>{peerId ? "等待店家菜單" : "無法連線"}</Text>
-            <Text style={styles.stateText}>{peerId ? "連線成功後會自動載入店家目前提供的餐點與付款設定。" : "請使用店家提供的點餐連結或 QR Code 開啟此頁。"}</Text>
-            {connectionError ? <Pressable onPress={() => setRetryKey((value) => value + 1)} style={styles.primaryButton}><Text style={styles.primaryButtonText}>再試一次</Text></Pressable> : null}
+            {!connectionError ? <ActivityIndicator color="#c14c29" size="large" /> : null}
+            <Text style={styles.stateTitle}>{connectionError ? "連線逾時或失敗" : peerId ? "等待店家菜單" : "無法連線"}</Text>
+            <Text style={styles.stateText}>{connectionError || (peerId ? "連線成功後會自動載入店家目前提供的餐點與付款設定。" : "請使用店家提供的點餐連結或 QR Code 開啟此頁。")}</Text>
+            {connectionError ? <Pressable onPress={() => { setMenu(null); setConnectionError(""); setRetryKey((value) => value + 1); }} style={styles.primaryButton}><Text style={styles.primaryButtonText}>一鍵重試</Text></Pressable> : null}
           </View>
         ) : menu.products.length === 0 ? (
           <View style={styles.stateCard}><Text style={styles.stateTitle}>目前沒有可點餐的品項</Text><Text style={styles.stateText}>請稍後再回來，或向店家確認菜單狀態。</Text></View>
