@@ -20,6 +20,8 @@ export type FirebaseSharedMenu = {
   updatedAt?: number;
 };
 
+export const MAX_SHARED_MENU_JSON_BYTES = 8 * 1024 * 1024;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -36,18 +38,24 @@ export function isValidSharedMenu(value: unknown): value is FirebaseSharedMenu {
     && typeof item.id === "string" && typeof item.name === "string"
     && typeof item.subtitle === "string" && typeof item.price === "number" && Number.isFinite(item.price)
     && typeof item.categoryId === "string" && Array.isArray(item.groupIds)
-    && item.groupIds.every((id) => typeof id === "string") && typeof item.active === "boolean");
+    && item.groupIds.every((id) => typeof id === "string") && typeof item.active === "boolean"
+    && (item.imageUri === undefined || typeof item.imageUri === "string"));
   const validGroups = value.groups.every((item) => isRecord(item)
     && typeof item.id === "string" && typeof item.name === "string"
     && typeof item.required === "boolean" && typeof item.multi === "boolean" && Array.isArray(item.options)
     && item.options.every((option) => isRecord(option) && typeof option.id === "string"
       && typeof option.name === "string" && typeof option.price === "number" && Number.isFinite(option.price)));
   return validCategories && validProducts && validGroups
-    && (value.updatedAt === undefined || typeof value.updatedAt === "number");
+    && (value.updatedAt === undefined || (typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt)));
 }
 
 export function needsDefaultSharedMenu(value: unknown): boolean {
-  return !isValidSharedMenu(value) || value.products.length === 0;
+  // Do not silently replace malformed remote data; HQ can repair it explicitly via validated import.
+  return value === null || value === undefined || (isValidSharedMenu(value) && value.products.length === 0);
+}
+
+export function sharedMenuRevisionMatches(value: unknown, expectedUpdatedAt?: number): boolean {
+  return isValidSharedMenu(value) && value.updatedAt === expectedUpdatedAt;
 }
 
 export function findStoreByCredentials(stores: Record<string, Record<string, unknown>>, username: string, password: string) {
@@ -61,8 +69,85 @@ export function findStoreByCredentials(stores: Record<string, Record<string, unk
 export function projectMenuOnly(menu: FirebaseSharedMenu): FirebaseSharedMenu {
   return {
     categories: menu.categories.map(({ id, name, color, sort }) => ({ id, name, color, sort })),
-    products: menu.products.map(({ id, name, subtitle, price, categoryId, imageUri, groupIds, active }) => ({ id, name, subtitle, price, categoryId, ...(imageUri ? { imageUri } : {}), groupIds, active })),
-    groups: menu.groups.map(({ id, name, required, multi, options }) => ({ id, name, required, multi, options: options.map(({ id: optionId, name: optionName, price }) => ({ id: optionId, name: optionName, price })) })),
+    products: menu.products.map(({ id, name, subtitle, price, categoryId, imageUri, groupIds, active }) => ({
+      id, name, subtitle, price, categoryId, ...(imageUri ? { imageUri } : {}), groupIds, active,
+    })),
+    groups: menu.groups.map(({ id, name, required, multi, options }) => ({
+      id, name, required, multi,
+      options: options.map(({ id: optionId, name: optionName, price }) => ({ id: optionId, name: optionName, price })),
+    })),
     ...(menu.updatedAt !== undefined ? { updatedAt: menu.updatedAt } : {}),
   };
+}
+
+/** Parse an exported or pasted menu and retain only the Firebase menu whitelist. */
+export function parseSharedMenuJson(contents: string): FirebaseSharedMenu {
+  if (new TextEncoder().encode(contents).byteLength > MAX_SHARED_MENU_JSON_BYTES) {
+    throw new Error("菜單 JSON 超過 8 MB。");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(contents);
+  } catch {
+    throw new Error("內容不是有效 JSON。");
+  }
+
+  const root = isRecord(parsed) ? parsed : null;
+  const candidate = root && isRecord(root.menu)
+    ? root.menu
+    : root && isRecord(root.sharedMenu)
+      ? root.sharedMenu
+      : parsed;
+  if (!isValidSharedMenu(candidate)) {
+    throw new Error("菜單結構不符合格式；需包含 categories、products、groups，且價格與客製選項欄位正確。");
+  }
+
+  const menu = projectMenuOnly(candidate);
+  if (menu.categories.length === 0 || menu.products.length === 0) {
+    throw new Error("匯入菜單至少需要一個分類與一項商品；空菜單會被系統視為尚未初始化。");
+  }
+
+  const categoryIds = new Set<string>();
+  for (const category of menu.categories) {
+    if (!category.id.trim() || !category.name.trim() || categoryIds.has(category.id)) {
+      throw new Error("分類 ID／名稱不得空白，且分類 ID 不可重複。");
+    }
+    categoryIds.add(category.id);
+  }
+
+  const groupIds = new Set<string>();
+  for (const group of menu.groups) {
+    if (!group.id.trim() || !group.name.trim() || groupIds.has(group.id)) {
+      throw new Error("客製群組 ID／名稱不得空白，且群組 ID 不可重複。");
+    }
+    groupIds.add(group.id);
+    const optionIds = new Set<string>();
+    for (const option of group.options) {
+      if (!option.id.trim() || !option.name.trim() || option.price < 0 || optionIds.has(option.id)) {
+        throw new Error(`客製群組「${group.name}」的選項需有唯一 ID、名稱及非負價格。`);
+      }
+      optionIds.add(option.id);
+    }
+  }
+
+  const productIds = new Set<string>();
+  for (const product of menu.products) {
+    if (!product.id.trim() || !product.name.trim() || product.price < 0 || productIds.has(product.id)) {
+      throw new Error("商品 ID／名稱不得空白、價格不可為負數，且商品 ID 不可重複。");
+    }
+    if (!categoryIds.has(product.categoryId)) {
+      throw new Error(`商品「${product.name}」指定了不存在的分類。`);
+    }
+    const linkedGroups = new Set<string>();
+    for (const groupId of product.groupIds) {
+      if (!groupIds.has(groupId) || linkedGroups.has(groupId)) {
+        throw new Error(`商品「${product.name}」含有不存在或重複的客製群組關聯。`);
+      }
+      linkedGroups.add(groupId);
+    }
+    productIds.add(product.id);
+  }
+
+  return menu;
 }

@@ -305,3 +305,12 @@
 - [x] 修復交接班報表列印：不再要求 `printFullOrder` 訂單列印旗標才可列印報表；優先選啟用的 80mm 收據 ESC/POS 機，無 80mm 時回退至其他啟用 ESC/POS 機，並依實際紙寬格式化；報表單獨列印與交班列印失敗都會顯示錯誤。路由測試覆蓋停用機、收據／廚房機及 58mm 回退。
 - [x] 驗證 `pnpm check` 與 `git diff --check` 通過；`pnpm test` 為 53 個測試檔通過、1 個略過，381 passed、1 skipped；`CI=1 pnpm build:web` 完成；Cloudflare Pages ZIP 64 個檔案、根目錄有 `index.html`、CRC 檢查通過（`/home/ubuntu/orangepos-cloudflare-pages-2026-12-05.zip`）。僅產生手動上傳檔，未部署網站。
 - [ ] Android `:app:compileReleaseKotlin` 因 `react-native-webview` Gradle plugin／AGP 9 Kotlin extension 衝突及模組 `compileSdk` 設定問題失敗，未產生 APK；需修復原生建置設定並由官方 Mobile build 成功回傳後才可提供 APK。實體 Android 與 USB／SPP／TCP 列印亦尚未驗收。
+
+
+## HQ Firebase 菜單管理與總店狀態介面（2026-12-05）
+- [x] HQ Firebase 分店卡以高對比大尺寸 Badge 分開顯示「設備在線／設備離線」及「營業中／已打烊」，保留帳號啟用與掃碼權限開關。
+- [x] 共用菜單載入明確區分載入中、同步完成與錯誤；Firebase 菜單不存在／空白時使用交易寫入系統預設菜單，交易成功後以回傳快照更新畫面，不依賴 listener 額外觸發；讀取／寫入錯誤、15 秒逾時會顯示原因並可重試，不永久停留初始化。
+- [x] 共用菜單提供完整分類、商品、價格、客製群組／選項 JSON 匯出；匯入可選本機 JSON 檔或貼上 JSON，驗證必要欄位、唯一 ID 及分類／客製群組關聯並只寫入分類／商品／客製群組白名單，成功後覆蓋 Firebase 菜單供分店即時同步；直接新增／修改／刪除分類與商品的操作保留。
+- [x] HQ 畫面移除舊「加入分店／匯出或匯入分店清單」、「建立 PeerJS 綁定資料」及舊 PeerJS「分店狀態」區塊，只保留既有 HQ 本機密碼保護與 Firebase 即時分店／共用菜單管理；未修改分店本機員工薪資／打卡與 Android 80mm 列印程式。
+- [x] 驗證：`pnpm check` 通過；完整 `pnpm test` 為 53 個測試檔通過、384 passed／1 個既有 skipped；`git diff --check` 通過；`CI=1 pnpm build:web` 匯出成功。Cloudflare Pages ZIP `/home/ubuntu/orangepos-cloudflare-pages-2026-12-05.zip` 共 64 個檔案，ZIP 根目錄含 `index.html`、CRC 正常且已驗證 HQ 功能字串；僅產生手動上傳檔，未正式部署網站。
+- [ ] Android APK 尚未產生：release APK 需由 Dashboard Mobile build 操作，Sandbox 不執行 release build；目前已有的原生建置 blocker 為 `react-native-webview` Gradle plugin 與 AGP 9 Kotlin extension 衝突，以及模組 `compileSdk` 設定問題。需在 Dashboard build 成功後才能提供 APK。
