@@ -16,6 +16,7 @@ export const MAX_PEER_MESSAGE_CHARACTERS = 1_000_000;
 export type PeerMenuSnapshot = {
   protocolVersion: number;
   storeName: string;
+  acceptingOrders: boolean;
   categories: Array<{ id: string; name: string; color: string; sort: number }>;
   products: Array<{
     id: string;
@@ -45,6 +46,8 @@ export type PeerBranchStatus = {
   pendingP2pOrderCount: number;
   awaitingVerificationCount: number;
   awaitingCollectionCount: number;
+  todayOrderCount: number;
+  businessOpen: boolean;
   checkedAt: string;
 };
 
@@ -73,11 +76,14 @@ export type PeerCustomerOrderSubmission = {
 
 export type PeerProtocolMessage =
   | { type: "HELLO"; protocolVersion: number }
+  | { type: "PING_STATUS"; protocolVersion: number; branchId: string; hqKey: string }
+  | { type: "ORDER_STATUS_QUERY"; clientRequestId: string }
+  | { type: "ORDER_STATUS"; clientRequestId: string; orderId: string; number: string; pickupNumber?: string; fulfillmentStatus: import("./types").PeerFulfillmentStatus }
   | { type: "HQ_HELLO"; protocolVersion: number; branchId: string; hqKey: string }
   | { type: "BRANCH_STATUS"; status: PeerBranchStatus }
   | { type: "MENU"; menu: PeerMenuSnapshot }
   | { type: "ORDER"; order: PeerCustomerOrderSubmission }
-  | { type: "ORDER_ACCEPTED"; clientRequestId: string; orderId: string; number: string; subtotal: number }
+  | { type: "ORDER_ACCEPTED"; clientRequestId: string; orderId: string; number: string; pickupNumber?: string; subtotal: number; fulfillmentStatus: "待接單" }
   | { type: "ORDER_REJECTED"; clientRequestId: string; reason: string }
   | { type: "HOST_STATUS"; message: string };
 
@@ -93,6 +99,10 @@ export function normalizePeerPaymentSettings(value: unknown): PeerOrderingSettin
     : undefined;
   return {
     enabled: source.enabled === true,
+    businessOpen: source.businessOpen !== false,
+    autoPrintOnAccept: source.autoPrintOnAccept === true,
+    remoteOrderPaperWidth: source.remoteOrderPaperWidth === 58 ? 58 : 80,
+    remoteOrderEncoding: source.remoteOrderEncoding === "UTF-8" ? "UTF-8" : "Big5",
     cashEnabled: source.cashEnabled !== false,
     ...(typeof cashHiddenAtAmount === "number" && Number.isFinite(cashHiddenAtAmount) && cashHiddenAtAmount > 0
       ? { cashHiddenAtAmount: Math.round(cashHiddenAtAmount) }
@@ -202,6 +212,7 @@ export function preparePeerCustomerOrder(
 
   const settings = normalizePeerPaymentSettings(state.peerOrderingSettings);
   if (!settings.enabled) throw new Error("店家目前未開放 P2P 客人點餐。");
+  if (!settings.businessOpen) throw new Error("目前暫停外帶接單。");
   const prepared = prepareQrOrder(state, payloadValue, createId, createdAt, { allowDineInWithoutTable: true });
   if (prepared.duplicate) {
     if (!prepared.order.p2pPayment) throw new Error("送單識別碼已由其他點餐來源使用，請重新開啟客人點餐連結。");
@@ -254,23 +265,35 @@ export function createPeerMenuSnapshot(state: PosState, displayName?: string): P
     })),
     tables: [...state.tables],
     payments: settings,
+    acceptingOrders: settings.enabled && settings.businessOpen !== false,
   };
 }
 
 /** A read-only HQ summary. It deliberately excludes customer identities, contact details and order lines. */
 export function createPeerBranchStatus(state: PosState, identity: BranchIdentity, checkedAt = new Date().toISOString()): PeerBranchStatus {
+  const settings = normalizePeerPaymentSettings(state.peerOrderingSettings);
+  const today = new Date(checkedAt).toDateString();
+  const todayOrderCount = state.orders.filter((order) => order.p2pPayment && order.status !== "已反結帳" && order.status !== "已退貨" && new Date(order.createdAt).toDateString() === today).length;
   const pending = state.orders.filter((order) => order.p2pPayment && order.p2pPayment.status !== "paid"
     && order.status !== "已反結帳" && order.status !== "已退貨");
   return {
     branchId: identity.branchId,
     storeName: identity.displayName,
-    acceptingOrders: normalizePeerPaymentSettings(state.peerOrderingSettings).enabled,
+    acceptingOrders: settings.enabled && settings.businessOpen !== false,
+    businessOpen: settings.businessOpen !== false,
+    todayOrderCount,
     activeProductCount: state.products.filter((product) => product.active).length,
     pendingP2pOrderCount: pending.length,
     awaitingVerificationCount: pending.filter((order) => order.p2pPayment?.status === "awaiting-verification").length,
     awaitingCollectionCount: pending.filter((order) => order.p2pPayment?.status === "awaiting-collection").length,
     checkedAt,
   };
+}
+
+export function transitionPeerFulfillment(status: import("./types").PeerFulfillmentStatus, next: import("./types").PeerFulfillmentStatus): import("./types").PeerFulfillmentStatus {
+  const allowed: Record<import("./types").PeerFulfillmentStatus, import("./types").PeerFulfillmentStatus | undefined> = { "待接單": "製作中", "製作中": "已完成", "已完成": "已結案", "已結案": undefined };
+  if (allowed[status] !== next) throw new Error(`履約狀態不可由「${status}」變更為「${next}」。`);
+  return next;
 }
 
 export function calculatePeerLineTotal(line: { unitPrice: number; quantity: number; choices: Array<{ unitPrice: number; quantity: number }> }): number {

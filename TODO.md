@@ -207,12 +207,14 @@
 
 ## 獨立 PeerJS P2P 客人點餐（Android Chrome Web；2026-12-05）
 - [x] 保留既有 POS、SQLite／Web localStorage、LAN 點餐及原生列印流程；新增 PeerJS host 管理模組與客人 Web route，Android Chrome 可使用客人端頁面，原生端提供清楚的不可用提示。
-- [x] Host 同步目前分類／商品／客製群組；客人可選規格、即時計價並在購物車查看明細；Host 以現有 POS 菜單重算價格、驗證客製／桌號、去重並將有效訂單寫入同一份本機 POS 狀態。P2P 訂單沿用訂單資料型別，但從舊 LAN QR 未收款佇列排除。
+- [x] Host 同步目前分類／商品／客製群組；客人可選規格、即時計價並在購物車查看明細；Host 以現有 POS 菜單重算價格、驗證客製／桌號、去重並將有效訂單寫入同一份本機 POS 狀態；P2P 與同 Wi‑Fi QR 未收款單共用掃碼訂單列表，並由店員明確接單。
 - [x] 付款設定支援現場收款、銀行轉帳（銀行代碼／帳號／戶名）、LINE Pay QR 圖與金額門檻；上傳時以瀏覽器 canvas 壓縮至最大 300×300 px。
 - [x] 客人端驗證轉帳末五碼、LINE Pay 完成付款勾選及外帶稱呼／電話／取餐時間；Host 顯示紅色現場待收、黃色待核帳及綠色已收款狀態，並以核帳 callback 更新本機訂單／付款資料。
 - [x] 日結可選日期，統計已收款訂單金額與付款方式、待收／待核帳摘要及熱銷排行；CSV 使用 UTF-8 BOM 並匯出訂單、取餐、規格、付款／核帳及金額欄位；完整 JSON 匯入／匯出沿用嚴格備份流程，schema 升至 v34 並保留 v1–v33 相容。
 - [x] Android Chrome Web 提供 HTTPS／瀏覽器能力檢查後的 Web Serial（9600 baud）與 WebUSB Printer Class Bulk OUT adapter，另提供瀏覽器列印；不改動原生 Android 列印流程，且明示傳輸成功不等於實際出紙。
 - [x] PeerJS 公開 signaling、NAT／TURN 與 Android Chrome Serial／USB 限制已記錄於 `plan.md` 及 UI；不宣稱完全無伺服器、免費商用 SLA 或所有網路／印表機皆可用。
+- [x] 同 Wi‑Fi QR 與 PeerJS 顧客訂單僅在本機保存成功後自動開啟「掃碼訂單」列表；新單仍保持「待接單」，不自動接單或載入收銀車。PeerJS host 在掃碼列表期間隱藏但保持掛載，避免切頁中斷客人收到送單成功回覆。
+- [ ] 本次掃碼列表顯示 PeerJS 訂單與細節補齊後，尚待本輪全部功能完成時重跑 `pnpm check`、完整測試與 diff 驗證；不啟動 Preview／截圖、不建置 APK，亦不發布。
 - [x] 專項 Vitest 4 個檔案／29 項通過；完整 `pnpm test` 46 個檔案通過、335 passed／1 個既有 skipped；`pnpm check` 與 `git diff --check` 通過。未啟動 Preview／截圖、未建置 APK、未提交／推送／發布；Android Chrome 真機、PeerJS 公網連線及實體列印仍待現場驗收。
 
 
@@ -232,3 +234,20 @@
 - [x] 本機 POS 菜單／訂單／設定與各分店 localStorage namespace 流程保持不變；部署容器檔案系統不作持久化資料用途。未改網域、`auto_publish`、資料流程或 APK 設定。
 - [x] `pnpm check`、完整 `pnpm test`（48 個測試檔通過、344 passed／1 個既有 skipped）、`git diff --check` 通過；API bundle 與 `pnpm run build:web` Expo 靜態匯出成功，輸出含 7 個 route HTML；新增 4 項 Web route resolver 測試。未啟動 Preview／伺服器、未截圖、未建置 APK；Sandbox 沒有 Docker CLI，因此實際容器建置及正式 hosted publish 結果以平台回報為準。
 - 部署限制：deploy contract 採既有匿名健康路徑 `/api/health`；本次僅一次性發布，不啟用自動發布、不修改網域。
+
+
+## PeerJS Android Chrome 履約、提醒與出單擴充（2026-12-05）
+- [ ] 主機模式在支援的 HTTPS Android Chrome 嘗試 Screen Wake Lock；頁面可見時自動重取、顯示已持有／不支援／拒絕／已釋放狀態，不宣稱系統休眠一定可阻止。客人端 PeerJS 連線失敗或中斷時指數退避自動重連，顯示清楚連線燈號與狀態。
+- [ ] 將「營業中／暫停外帶」獨立於 PeerJS 主機啟用開關保存；暫停時 host 繼續在線並向客人顯示「目前暫停外帶接單」、鎖定送單，且接單服務端再次拒絕新單；恢復營業即更新客人菜單及狀態。
+- [ ] PeerJS 新單只在 POS 本機資料保存成功後顯示於共用「掃碼訂單」列表，仍須店員按「確認接單並載入收銀」；待確認新單卡片閃爍並循環嘗試播放提示音，接單保存成功才停止。阻擋自動播放時仍保持可見閃爍並揭露瀏覽器限制，不把失敗音效當成未保存。
+- [ ] 手動接單成功才回傳 host 保存的取餐號（如 `#001`）及「製作中」狀態；不因送單或接單把付款標記為已收款。
+- [ ] P2P 履約欄位與銷售／付款狀態分離，支援「待接單 → 製作中 → 已完成（通知取餐） → 已結案」並持久化／納入嚴格 JSON 備份。客人端接單時由使用者手勢要求 Notification 權限、保存訂單識別碼及號碼於 localStorage；重開頁面自動向 host 查詢狀態。已完成時更新綠色取餐畫面、嘗試震動／音效，並在權限允許且 Service Worker 可用時發系統通知；拒絕／不支援要明確顯示。
+- [ ] Android Chrome 出單區顯示 Web Serial／WebUSB 能力與連線狀態、接單自動列印開關、58／80mm、Big5／UTF-8 選擇；使用現有 Web Serial RFCOMM/SPP 與 WebUSB adapter。自動列印預設關閉，逐筆 PeerJS 訂單可手動補印。收據包含取餐號、分店名稱、取餐人與電話、預計取餐時間、品項及客製內容、總金額、付款方式與轉帳末五碼，最後依 ESC/POS formatter 走紙及切紙。傳輸成功只報 bytes 已交給 API，不宣稱實際出紙；不把 Web Bluetooth 誤作 Classic SPP。
+- [x] 單店 PeerJS 日結報表頁、日期選擇、有效已收款訂單統計、付款方式分類、熱銷排行、UTF-8 BOM CSV 與完整 POS JSON 匯入／匯出沿用原本 PeerOrderingPanel 功能，不另建重複資料系統。
+
+## HQ 巡店看板本機管理與狀態偵測擴充（2026-12-05）
+- [ ] HQ 模式首次建立自訂管理密碼並在重開後要求解鎖；使用 Web Crypto PBKDF2 salt/hash，不保存明文。畫面揭露此密碼只鎖住此瀏覽器的 HQ UI，不能替代伺服器身份驗證或防止裝置持有人清除／修改本機資料。
+- [ ] HQ 看板支援貼上或掃描綁定碼新增分店；本機保存清單並提供完整清單 JSON 匯出／匯入。業務 A/B 與其他 `op-<前綴>-` 依 ID 前綴自動分組；提供全部／各業務快速篩選及全部／僅未營業異常篩選。
+- [ ] HQ 狀態查詢改用 `PING_STATUS`；同時最多查詢 5 家並批次等待，單店逾時 5 秒判離線；顯示綠燈營業中及今日接單數、黃燈暫停、紅燈未營業／離線；異常紅燈分店置頂並提供狀態統計。
+- [ ] HQ 狀態回覆只含分店辨識、營業狀態及今日 P2P 接單總數，不傳顧客姓名、電話、取餐時間、品項、付款末五碼或訂單詳細資料。
+- [ ] 更新計畫與待辦；通過 `pnpm check`、全套 `pnpm test` 與 `git diff --check`。本輪不啟動 Preview／截圖、不建置 APK、不發布正式網站；Android Chrome 權限、通知顯示、Wake Lock、Web Serial SPP、WebUSB 及實際出紙須另以真機／印表機驗收。

@@ -118,6 +118,21 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
   const connectionRef = useRef<DataConnection | null>(null);
   const requestIdRef = useRef("");
   const requestTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const fulfillmentRef = useRef<{ clientRequestId: string; orderId?: string; number?: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) void navigator.serviceWorker.register("/peer-order-notifications-sw.js", { scope: "/" }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!peerId || typeof localStorage === "undefined") return;
+    try {
+      const saved = localStorage.getItem(`orangepos-peer-order:${peerId}`);
+      if (saved) { const parsed = JSON.parse(saved) as { clientRequestId?: string; orderId?: string; number?: string }; if (typeof parsed.clientRequestId === "string") { requestIdRef.current = parsed.clientRequestId; fulfillmentRef.current = { clientRequestId: parsed.clientRequestId, orderId: parsed.orderId, number: parsed.number }; } }
+    } catch { /* malformed tracking data is ignored, never used as an order payload */ }
+  }, [peerId]);
 
   useEffect(() => {
     let disposed = false;
@@ -146,6 +161,8 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
           setConnectionLabel("已連線，正在取得店家菜單…");
           try {
             sendBounded(connection!, { type: "HELLO", protocolVersion: PEER_PROTOCOL_VERSION });
+            if (fulfillmentRef.current) sendBounded(connection!, { type: "ORDER_STATUS_QUERY", clientRequestId: fulfillmentRef.current.clientRequestId });
+            reconnectAttemptRef.current = 0;
           } catch (error) {
             setConnectionError(error instanceof Error ? error.message : "無法送出連線訊息。");
           }
@@ -169,6 +186,18 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
               setHostMessage("");
               return;
             }
+            if (message.type === "ORDER_STATUS") {
+              const tracked = message as Extract<PeerMessage, { type: "ORDER_STATUS" }>;
+              if (tracked.clientRequestId !== fulfillmentRef.current?.clientRequestId) return;
+              fulfillmentRef.current = { ...fulfillmentRef.current, orderId: tracked.orderId, number: tracked.number };
+              if (tracked.fulfillmentStatus === "已完成") {
+                setNotice(`取餐提醒：訂單 ${tracked.pickupNumber || tracked.number} 已完成，請至櫃檯取餐。`);
+                try { navigator.vibrate?.([180, 80, 180]); } catch { /* vibration is optional */ }
+                try { if (Notification.permission === "granted" && "serviceWorker" in navigator) void navigator.serviceWorker.ready.then((registration) => registration.showNotification("橘點 POS｜請取餐", { body: `取餐號 #${tracked.pickupNumber || tracked.number} 已完成。`, tag: `peer-order-${tracked.orderId}` })); } catch { /* permission/service worker may be unavailable */ }
+              }
+              else setNotice(`訂單 ${tracked.number} 目前狀態：${tracked.fulfillmentStatus}。`);
+              return;
+            }
             if (message.type === "HOST_STATUS") {
               setHostMessage((message as Extract<PeerMessage, { type: "HOST_STATUS" }>).message || "店家更新了連線狀態。");
               return;
@@ -179,9 +208,10 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
               if (requestTimeoutRef.current) clearTimeout(requestTimeoutRef.current);
               requestTimeoutRef.current = null;
               setOrderPending(false);
-              setNotice(`店家已收到訂單 ${accepted.number}，金額 ${currency(accepted.subtotal)}。付款仍以店家核實為準。`);
+              fulfillmentRef.current = { clientRequestId: accepted.clientRequestId, orderId: accepted.orderId, number: accepted.number };
+              try { localStorage.setItem(`orangepos-peer-order:${peerId}`, JSON.stringify(fulfillmentRef.current)); } catch { /* tracking remains in memory */ }
+              setNotice(`店家已收到訂單 ${accepted.number}${accepted.pickupNumber ? `，取餐號 #${accepted.pickupNumber}` : ""}，金額 ${currency(accepted.subtotal)}。付款仍以店家核實為準。`);
               setCart([]);
-              requestIdRef.current = "";
               return;
             }
             if (message.type === "ORDER_REJECTED") {
@@ -200,7 +230,11 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
           if (!disposed) {
             connectionRef.current = null;
             setConnectionLabel("與店家的連線已中斷");
-            setConnectionError("連線中斷。請確認店家仍在線，然後重新連線。");
+            setConnectionError("連線中斷，正在自動重連…");
+            setConnectionLabel("🟡 正在自動重連");
+            if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+            const delay = Math.min(30_000, 1_000 * (2 ** reconnectAttemptRef.current++));
+            reconnectTimerRef.current = setTimeout(() => { if (!disposed) setRetryKey((value) => value + 1); }, delay);
           }
         });
         connection.on("error", (error) => {
@@ -217,6 +251,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
 
     return () => {
       disposed = true;
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (connectionRef.current === connection) connectionRef.current = null;
       try { connection?.close(); } catch { /* Connection may already be closed. */ }
       try { peer?.destroy(); } catch { /* Peer may already be closed. */ }
@@ -313,6 +348,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
       setNotice("尚未連上店家，請重新連線後再送出。");
       return;
     }
+    if (menu && menu.acceptingOrders === false) { setNotice("目前暫停外帶接單，暫時無法送單。"); return; }
     if (!menu || cart.length === 0) {
       setNotice("請先從店家菜單選擇餐點。");
       return;
@@ -339,6 +375,8 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
       return;
     }
     if (!requestIdRef.current) requestIdRef.current = newClientRequestId();
+    if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission().catch(() => undefined);
+    try { localStorage.setItem(`orangepos-peer-order:${peerId}`, JSON.stringify({ clientRequestId: requestIdRef.current })); } catch { /* order sending still works without storage */ }
     const payment: PeerPaymentSubmission = paymentMethod === "cash"
       ? { method: "cash" }
       : paymentMethod === "bank-transfer"

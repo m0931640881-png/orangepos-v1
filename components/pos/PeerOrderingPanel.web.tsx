@@ -73,6 +73,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   const [busyAction, setBusyAction] = useState("");
   const [reportDate, setReportDate] = useState(localDateString());
   const [printerSession, setPrinterSession] = useState<WebPrinterSession | null>(null);
+  const [wakeLockLabel, setWakeLockLabel] = useState("尚未啟用");
   const stateRef = useRef(state);
   const submitRef = useRef(onSubmitOrder);
   const peerRef = useRef<Peer | null>(null);
@@ -113,6 +114,22 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   }, []);
 
   useEffect(() => { setBranchNameDraft(identity?.displayName ?? ""); }, [identity?.displayName]);
+  useEffect(() => {
+    if (!settings.enabled) { setWakeLockLabel("主機未啟用"); return; }
+    let disposed = false;
+    let lock: { release(): Promise<void>; addEventListener?(name: string, handler: () => void): void } | null = null;
+    const wake = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<typeof lock> } }).wakeLock;
+    const acquire = async () => {
+      if (document.visibilityState !== "visible") { setWakeLockLabel("頁面背景中，等待回到前景重取"); return; }
+      if (!wake) { setWakeLockLabel("瀏覽器不支援 Wake Lock"); return; }
+      try { lock = await wake.request("screen"); if (disposed || !lock) return; setWakeLockLabel("螢幕喚醒鎖定中"); lock.addEventListener?.("release", () => { if (!disposed) { setWakeLockLabel("系統已釋放，嘗試重取"); void acquire(); } }); }
+      catch { setWakeLockLabel("無法取得 Wake Lock（HTTPS／可見頁面限制）"); }
+    };
+    const visibility = () => { if (document.visibilityState === "visible") void acquire(); };
+    void acquire(); document.addEventListener("visibilitychange", visibility);
+    return () => { disposed = true; document.removeEventListener("visibilitychange", visibility); if (lock) void lock.release().catch(() => undefined); };
+  }, [settings.enabled]);
+
 
   useEffect(() => {
     if (!settings.enabled) {
@@ -170,7 +187,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
           try { connection.send({ type: "HOST_STATUS", message: "訊息格式無效；請重新整理顧客點餐頁。" } satisfies PeerProtocolMessage); } catch { /* disconnected guest */ }
           return;
         }
-        if (record.type === "HQ_HELLO") {
+        if (record.type === "HQ_HELLO" || record.type === "PING_STATUS") {
           const currentIdentity = identityRef.current;
           if (!currentIdentity || record.protocolVersion !== PEER_PROTOCOL_VERSION || record.branchId !== currentIdentity.branchId || record.hqKey !== currentIdentity.hqKey) {
             try { connection.send({ type: "HOST_STATUS", message: "HQ 綁定驗證失敗；請由分店主機重新匯入有效的總部綁定碼。" } satisfies PeerProtocolMessage); } catch { /* disconnected HQ */ }
@@ -189,6 +206,12 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
           try { connection.send(menu); } catch (cause) { setHostError(`更新顧客菜單失敗：${errorText(cause)}`); }
           return;
         }
+        if (record.type === "ORDER_STATUS_QUERY") {
+          const requestId = typeof record.clientRequestId === "string" ? record.clientRequestId : "";
+          const order = stateRef.current.orders.find((item) => item.clientRequestId === requestId && item.p2pPayment);
+          if (order) try { connection.send({ type: "ORDER_STATUS", clientRequestId: requestId, orderId: order.id, number: order.number, pickupNumber: order.pickupNumber, fulfillmentStatus: order.fulfillmentStatus ?? "待接單" } satisfies PeerProtocolMessage); } catch { /* connection closed */ }
+          return;
+        }
         if (record.type !== "ORDER") {
           try { connection.send({ type: "HOST_STATUS", message: "主機僅接受版本握手與訂單送出訊息。" } satisfies PeerProtocolMessage); } catch { /* disconnected guest */ }
           return;
@@ -203,7 +226,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
           try {
             // The POS callback is the authority for product/choice validation, prices and payment state.
             const accepted = await submitRef.current(record.order as PeerCustomerOrderSubmission);
-            if (connection.open) connection.send({ type: "ORDER_ACCEPTED", clientRequestId, orderId: accepted.id, number: accepted.number, subtotal: accepted.subtotal } satisfies PeerProtocolMessage);
+            if (connection.open) connection.send({ type: "ORDER_ACCEPTED", clientRequestId, orderId: accepted.id, number: accepted.number, pickupNumber: accepted.pickupNumber, subtotal: accepted.subtotal, fulfillmentStatus: "待接單" } satisfies PeerProtocolMessage);
           } catch (cause) {
             if (connection.open) {
               const reason = errorText(cause).slice(0, 500) || "店家目前無法接單，請稍後再試。";

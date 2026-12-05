@@ -189,6 +189,7 @@ export function acceptQrOrderInState(
       ...order,
       status: "已接單",
       acceptedAt: changedAt,
+      ...(order.p2pPayment ? { fulfillmentStatus: "製作中" as const } : {}),
       statusHistory: [...(order.statusHistory?.length ? order.statusHistory : [{ status: "待接單" as const, changedAt: order.createdAt }]), { status: "已接單", changedAt }],
     }
     : order;

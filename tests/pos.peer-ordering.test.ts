@@ -6,9 +6,12 @@ import {
   createPeerMenuSnapshot,
   getPeerPaymentOptions,
   preparePeerCustomerOrder,
+  transitionPeerFulfillment,
 } from "../lib/pos/peer-ordering";
 import { normalizePosState, type PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
+import { acceptQrOrderInState } from "../lib/pos/qr-order";
+import { getOpenQrOrders } from "../lib/pos/orders";
 
 const createdAt = "2026-12-05T04:00:00.000Z";
 const fixture = (): PosState => {
@@ -64,6 +67,22 @@ describe("PeerJS customer ordering host validation", () => {
     expect(result.order.p2pPayment).toEqual({ method: "cash", status: "awaiting-collection" });
     expect(result.order.customerName).toBe("小明");
     expect(result.order.source).toBe("qr");
+  });
+
+  it("keeps a newly saved PeerJS order pending until a cashier explicitly accepts it", () => {
+    const state = fixture();
+    const prepared = preparePeerCustomerOrder(state, submission(), () => "peer-pending", createdAt);
+    const savedState = { ...state, orders: [prepared.order, ...state.orders] };
+
+    expect(prepared.order.status).toBe("待接單");
+    expect(prepared.order.acceptedAt).toBeUndefined();
+    expect(savedState.activeQrOrderId).toBeUndefined();
+    expect(getOpenQrOrders(savedState.orders)).toContain(prepared.order);
+
+    const accepted = acceptQrOrderInState(savedState, prepared.order.id, [], null, createdAt);
+    expect(accepted.order.status).toBe("已接單");
+    expect(accepted.state.activeQrOrderId).toBe(prepared.order.id);
+    expect(accepted.cart).toHaveLength(1);
   });
 
   it("allows dine-in without a table but rejects a removed host table", () => {
@@ -127,6 +146,12 @@ describe("PeerJS customer ordering host validation", () => {
       .toThrow("未開放");
   });
 
+  it("refuses orders when the host is online but business is paused", () => {
+    const state = fixture(); state.peerOrderingSettings!.businessOpen = false;
+    expect(() => preparePeerCustomerOrder(state, submission(), () => "paused", createdAt)).toThrow("暫停外帶接單");
+    expect(createPeerMenuSnapshot(state).acceptingOrders).toBe(false);
+  });
+
   it("provides an up-to-date active menu snapshot with only relevant modifier groups", () => {
     const state = fixture();
     const menu = createPeerMenuSnapshot(state);
@@ -149,13 +174,20 @@ describe("PeerJS customer ordering host validation", () => {
     expect(status).toEqual({
       branchId: "op-a-001", storeName: "台中店", acceptingOrders: true,
       activeProductCount: state.products.filter((product) => product.active).length,
-      pendingP2pOrderCount: 1, awaitingVerificationCount: 1, awaitingCollectionCount: 0, checkedAt: createdAt,
+      pendingP2pOrderCount: 1, awaitingVerificationCount: 1, awaitingCollectionCount: 0, todayOrderCount: 1, businessOpen: true, checkedAt: createdAt,
     });
     const serialized = JSON.stringify(status);
     expect(serialized).not.toContain("不應傳送");
     expect(serialized).not.toContain("0912345678");
     expect(serialized).not.toContain("98765");
     expect(serialized).not.toContain("奶茶");
+  });
+
+  it("enforces sequential fulfillment transitions separately from payment status", () => {
+    expect(transitionPeerFulfillment("待接單", "製作中")).toBe("製作中");
+    expect(transitionPeerFulfillment("製作中", "已完成")).toBe("已完成");
+    expect(transitionPeerFulfillment("已完成", "已結案")).toBe("已結案");
+    expect(() => transitionPeerFulfillment("待接單", "已完成")).toThrow("不可由");
   });
 
   it("keeps the line-pay QR image within 300 pixels while preserving aspect ratio", () => {

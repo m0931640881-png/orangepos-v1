@@ -12,6 +12,7 @@ export type OrderItemReturnEvent = { lineId: string; quantity: number; returnedA
 export type OrderSource = "pos" | "qr";
 export type PeerPaymentMethod = "cash" | "bank-transfer" | "line-pay";
 export type PeerPaymentStatus = "awaiting-collection" | "awaiting-verification" | "paid";
+export type PeerFulfillmentStatus = "待接單" | "製作中" | "已完成" | "已結案";
 export type PeerOrderPayment = {
   method: PeerPaymentMethod;
   status: PeerPaymentStatus;
@@ -20,6 +21,10 @@ export type PeerOrderPayment = {
 };
 export type PeerOrderingSettings = {
   enabled: boolean;
+  businessOpen?: boolean;
+  autoPrintOnAccept?: boolean;
+  remoteOrderPaperWidth?: 58 | 80;
+  remoteOrderEncoding?: "Big5" | "UTF-8";
   cashEnabled: boolean;
   cashHiddenAtAmount?: number;
   bankTransferEnabled: boolean;
@@ -46,6 +51,7 @@ export type Order = {
   source?: OrderSource;
   clientRequestId?: string;
   acceptedAt?: string;
+  fulfillmentStatus?: PeerFulfillmentStatus;
   lines: CartLine[];
   subtotal: number;
   payments: { method: string; amount: number }[];

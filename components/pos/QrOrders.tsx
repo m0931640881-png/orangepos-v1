@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getOrderStatus } from "@/lib/pos/orders";
 import { lineTotal, money } from "@/lib/pos/types";
@@ -23,6 +23,20 @@ function orderPlace(order: Order) {
 export function QrOrders({ orders, onAccept }: Props) {
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [flash, setFlash] = useState(false);
+  const notifiedRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    const pending = orders.filter((order) => order.p2pPayment && getOrderStatus(order) === "待接單");
+    const fresh = pending.filter((order) => !notifiedRef.current.has(order.id));
+    fresh.forEach((order) => notifiedRef.current.add(order.id));
+    if (!pending.length) return;
+    let audio: AudioContext | null = null;
+    const beep = () => { try { const Ctx = window.AudioContext; if (!Ctx) return; audio ??= new Ctx(); if (audio.state === "suspended") void audio.resume(); const oscillator = audio.createOscillator(); const gain = audio.createGain(); oscillator.frequency.value = 880; gain.gain.value = 0.04; oscillator.connect(gain); gain.connect(audio.destination); oscillator.start(); oscillator.stop(audio.currentTime + 0.12); } catch { /* autoplay policy may block; visual alert remains */ } };
+    beep(); setFlash(true);
+    const timer = setInterval(() => { setFlash((value) => !value); beep(); }, 1100);
+    return () => { clearInterval(timer); if (audio) void audio.close().catch(() => undefined); setFlash(false); };
+  }, [orders]);
 
   const loadOrder = async (orderId: string) => {
     if (busyOrderId) return;
@@ -40,7 +54,7 @@ export function QrOrders({ orders, onAccept }: Props) {
   return <View style={styles.container}>
     <View style={styles.intro}>
       <Text style={styles.title}>掃碼訂單作業區</Text>
-      <Text style={styles.copy}>同 Wi‑Fi 顧客送出的未收款訂單集中在這裡。接單只會把原訂單載入既有收銀車，不會視為已付款；完成人工收款後，原單才會出現在銷售單據。</Text>
+      <Text style={styles.copy}>同 Wi‑Fi QR 與 PeerJS 遠端顧客送出的未收款訂單集中在這裡。接單只會把原訂單載入既有收銀車，不會視為已付款；完成人工收款後，原單才會出現在銷售單據。</Text>
       {!!orders.length && <Text style={styles.count}>{orders.length} 筆未收款掃碼訂單</Text>}
     </View>
 
@@ -48,7 +62,7 @@ export function QrOrders({ orders, onAccept }: Props) {
       const status = getOrderStatus(order);
       const accepted = status === "已接單";
       const isBusy = busyOrderId === order.id;
-      return <View key={order.id} style={styles.card}>
+      return <View key={order.id} style={[styles.card, order.p2pPayment && getOrderStatus(order) === "待接單" && flash && styles.alertCard]}>
         <View style={styles.cardHeader}>
           <View style={styles.orderIdentity}>
             <Text style={styles.orderNumber}>#{order.number}</Text>
@@ -59,6 +73,15 @@ export function QrOrders({ orders, onAccept }: Props) {
           </View>
         </View>
         <Text style={styles.place}>{orderPlace(order)}</Text>
+        <Text style={styles.source}>{order.p2pPayment ? "PeerJS 遠端點餐" : "同 Wi‑Fi 掃碼點餐"}</Text>
+        {order.p2pPayment && <View style={styles.peerDetails}>
+          {!!order.customerName && <Text style={styles.peerDetail}>取餐人：{order.customerName}</Text>}
+          {!!order.phoneNumber && <Text style={styles.peerDetail}>電話：{order.phoneNumber}</Text>}
+          {!!order.pickupTime && <Text style={styles.peerDetail}>預計取餐：{order.pickupTime}</Text>}
+          <Text style={styles.peerPayment}>{order.p2pPayment.status === "awaiting-verification"
+            ? `待核帳：${order.p2pPayment.method === "bank-transfer" ? `轉帳末五碼 ${order.p2pPayment.transferLastFive ?? "未提供"}` : "LINE Pay"}`
+            : order.p2pPayment.status === "awaiting-collection" ? "現場付款待收款" : "已收款"}</Text>
+        </View>}
         {order.lines.map((line, index) => <View key={`${line.id}-${index}`} style={styles.line}>
           <View style={styles.lineInfo}>
             <Text style={styles.product}>{line.name} × {line.quantity}</Text>
@@ -79,7 +102,7 @@ export function QrOrders({ orders, onAccept }: Props) {
           onPress={() => void loadOrder(order.id)}
           style={[styles.action, busyOrderId !== null && styles.disabled]}
         >
-          <Text style={styles.actionText}>{isBusy ? "載入中…" : accepted ? "↻　恢復收銀車" : "✓　接單並載入收銀"}</Text>
+          <Text style={styles.actionText}>{isBusy ? "載入中…" : accepted ? "↻　恢復收銀車" : "✓　確認接單並載入收銀"}</Text>
         </Pressable>
       </View>;
     }) : <View style={styles.empty}>
@@ -97,6 +120,7 @@ const styles = StyleSheet.create({
   copy: { color: "#716A64", fontSize: 12, lineHeight: 19 },
   count: { color: "#963B17", fontSize: 12, fontWeight: "900" },
   card: { padding: 14, gap: 10, borderRadius: 14, borderWidth: 1, borderColor: "#E7E1D9", backgroundColor: "white" },
+  alertCard: { borderColor: "#D83B32", borderWidth: 3, backgroundColor: "#FFF0EC" },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
   orderIdentity: { flex: 1, minWidth: 0, gap: 3 },
   orderNumber: { color: "#302A26", fontSize: 18, fontWeight: "900" },
@@ -108,6 +132,10 @@ const styles = StyleSheet.create({
   pendingText: { color: "#963B17" },
   acceptedText: { color: "#315E9E" },
   place: { color: "#5E5852", fontSize: 12, fontWeight: "800" },
+  source: { color: "#8B4D2D", fontSize: 11, fontWeight: "900" },
+  peerDetails: { padding: 9, gap: 4, borderRadius: 9, backgroundColor: "#F8F5F0" },
+  peerDetail: { color: "#5E5852", fontSize: 11, fontWeight: "700" },
+  peerPayment: { color: "#965016", fontSize: 11, fontWeight: "900", marginTop: 2 },
   line: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10, paddingVertical: 5, borderBottomWidth: 1, borderColor: "#F0ECE7" },
   lineInfo: { flex: 1, gap: 3 },
   product: { color: "#393633", fontSize: 13, fontWeight: "800" },
