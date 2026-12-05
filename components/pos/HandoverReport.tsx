@@ -5,10 +5,9 @@ import { sendHandoverEmail } from "@/lib/pos/handover-email";
 import { buildCurrentShiftReport, buildHandoverReport, formatRevenuePeriodLabel, getRevenuePeriodBounds, type RevenuePeriod } from "@/lib/pos/revenue";
 import { queryLocalOrders } from "@/lib/pos/database";
 import { money, type EmailRecipientGroups, type HandoverRecord, type MerchantProfile, type Order, type PrinterProfile } from "@/lib/pos/types";
-import { buildShiftReport, createShiftReportSample, type ShiftSettlementReport } from "@/lib/pos/shift-report-formatter";
+import { buildShiftReport, type ShiftSettlementReport } from "@/lib/pos/shift-report-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
 import { selectPrinterForShiftReport } from "@/lib/pos/printer-routing";
-import { ShiftReportPreview } from "./ShiftReportPreview";
 
 const C = {
   orange: "#F15A24",
@@ -270,7 +269,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   };
 
   const printSettlementReport = async (settlement: ShiftSettlementReport): Promise<string> => {
-    if (Platform.OS !== "android") throw new Error("實體報表列印需使用含原生出單模組的 Android 自訂 build；Web 僅提供 bytes 沙盒預覽。");
+    if (Platform.OS !== "android") throw new Error("Web 不支援實體交接班報表列印，請使用含原生出單模組的 Android 自訂 build。");
     const profile = selectPrinterForShiftReport(printerProfiles);
     if (!profile) throw new Error("找不到已啟用的 ESC/POS 印表機，請先在出單機設定中啟用並設定收據機與連線方式。");
     const paperWidth = profile.paperWidth ?? 80;
@@ -429,10 +428,6 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         </FeedbackPressable>
         <ProductSalesTable title="本班各商品銷售明細" products={queryUnavailable ? [] : shiftReport.productSales} emptyMessage={orderQueryError ? "訂單查詢失敗，商品營收明細不可用。" : orderQueryLoading ? "正在讀取本機訂單…" : "本班尚無商品銷售"} />
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
-        <View style={{ gap: 7, paddingTop: 8, borderTopWidth: 1, borderColor: "#C7E2D0" }}>
-          <Text style={styles.productSalesTitle}>交接班報表沙盒預覽（範例數據）</Text>
-          <ShiftReportPreview report={createShiftReportSample()} />
-        </View>
       </View>
       {report.handoverRecords.length > 0 && <View style={styles.historyBox}>
         <Text style={styles.historyTitle}>本期記錄時間</Text>
