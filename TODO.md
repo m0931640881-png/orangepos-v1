@@ -224,3 +224,11 @@
 - [x] UI 與方案明確揭露 PeerJS signaling、部分 NAT 可能需要 TURN，以及分店 ID／綁定碼不是雲端帳號或登入密碼；未宣稱完全無伺服器、具雲端身份驗證或保證永遠連線。
 - [x] 驗證：身份／PeerJS／登入聚焦測試 3 個檔案、26 項通過；完整 `pnpm test` 為 48 個測試檔中 47 個通過、340 passed／1 個既有 skipped；`pnpm check` 與 `git diff --check` 通過。未啟動 Preview／截圖、未建置 APK、未提交／推送／發布。
 - [ ] Android Chrome 真機首次設定／分店資料遷移、PeerJS 公網註冊衝突、跨網路 HQ 巡店、不同 NAT／TURN 環境及實際店內操作仍待現場驗收；自動化測試與程式碼檢查不等同真機或公網連線驗證。
+
+
+## 橘點 POS 正式 Web 容器 runtime（2026-12-05）
+- [x] 根目錄 Dockerfile 使用 Node.js 22.23.4、pnpm 9.12.0 與 frozen lockfile，建置 Express API 與 Expo Metro Web static export，再以 production Express 同源供應前端、靜態資產及既有 `/api` 路由；build 明確清空 `EXPO_PUBLIC_API_BASE_URL`，正式前端 tRPC／OAuth callback 走同源相對路徑，保留匿名 `GET /api/health`。
+- [x] Express 按 export HTML route 提供 `/`、`/customer-order`、`/oauth/callback` 等頁面，未知 App route 使用 Expo not-found 輸出；缺少資產維持 404、`/api/*` 不回傳前端 HTML，路由解析具 path-traversal 防護。伺服器遵循平台 `PORT`，預設 3000；不固定 deploy port。
+- [x] 本機 POS 菜單／訂單／設定與各分店 localStorage namespace 流程保持不變；部署容器檔案系統不作持久化資料用途。未改網域、`auto_publish`、資料流程或 APK 設定。
+- [x] `pnpm check`、完整 `pnpm test`（48 個測試檔通過、344 passed／1 個既有 skipped）、`git diff --check` 通過；API bundle 與 `pnpm run build:web` Expo 靜態匯出成功，輸出含 7 個 route HTML；新增 4 項 Web route resolver 測試。未啟動 Preview／伺服器、未截圖、未建置 APK；Sandbox 沒有 Docker CLI，因此實際容器建置及正式 hosted publish 結果以平台回報為準。
+- 部署限制：deploy contract 採既有匿名健康路徑 `/api/health`；本次僅一次性發布，不啟用自動發布、不修改網域。

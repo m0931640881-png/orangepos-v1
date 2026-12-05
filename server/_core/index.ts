@@ -8,6 +8,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { createCorsMiddleware } from "./cors";
 import { clearLegacySessionCookie } from "./cookies";
+import { registerWebStatic } from "./web-static";
 
 async function startServer() {
   const app = express();
@@ -33,6 +34,8 @@ async function startServer() {
       createContext,
     }),
   );
+
+  registerWebStatic(app);
 
   const port = parseInt(process.env.PORT || "3000");
   server.listen(port, () => {

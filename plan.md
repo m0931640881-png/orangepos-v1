@@ -251,3 +251,10 @@ Web POS 儲存層依已設定的分店 ID 命名空間化 localStorage 主狀態
 入口路由規則為 `?mode=hq` 優先進總部看板、其次 `?host=分店ID` 進客人點餐、其餘網址進既有 POS 主機流程；舊 `/customer-order?peer=...` 連結繼續可用。客人與 HQ 路由不要求 POS 啟用碼、員工登入或本機主機身分；預設主機仍保留既有 POS 授權與員工登入。客人以 `host` 值作固定 Peer ID 連線，菜單由主機即時送出並使用分店顯示名稱；所有價格仍由主機既有訂單驗價流程重算。
 
 主機後台產生專屬 `/?host=分店ID` QR／複製網址，以及版本化總部綁定 JSON（分店 ID、固定 Peer ID、顯示名稱）；綁定碼只是可分享的識別資料，不含密鑰。總部看板在 HQ 瀏覽器以貼上／匯入綁定碼建立本機分店清單，透過 PeerJS 對分店發出只讀狀態請求；主機只回傳分店名／ID、是否開放點餐、可售商品數、未完成 P2P 訂單數及待核帳數，不傳送訂單明細、客戶姓名、電話、取餐時間或付款末五碼。看板不提供跨店寫入、收款或 POS 管理指令；公開 PeerJS ID 與綁定碼並非存取控制，巡店看板僅顯示非個資狀態。PeerJS signaling／NAT／TURN 依前節限制，店家離線或 signaling 不通時標示未連線，不宣稱永遠直連。
+
+
+## 正式 Web 容器 runtime（2026-12-05）
+
+正式 Web 使用根目錄 `Dockerfile` 的 multi-stage build：Node.js 22.23.4 與鎖定的 pnpm 9.12.0 安裝依賴，先建置 Express/tRPC API，再以 Expo Metro static export 產生 `web-dist/`。build 階段明確令 `EXPO_PUBLIC_API_BASE_URL` 為空，讓 Web 版 `getApiBaseUrl()` 在正式網域採相對路徑，tRPC、OAuth callback 與前端請求都同源走 `/api`，不把 Preview 的 8081／3000 endpoint 固定到正式 bundle。production Express 先提供既有 `/api/health`、OAuth、storage proxy 與 `/api/trpc`，再以 `express.static` 提供 export 靜態資產；Expo route 的 `.html` 靜態頁由安全路由解析器對應，未知 App route 回傳 Expo `+not-found.html`，缺少的資產與 `/api/*` 不會被錯誤 fallback 成首頁。服務監聽平台注入 `PORT`，未提供時使用 3000；不設定固定 `deploy.port`，health path 使用既有匿名 `/api/health`。
+
+此 runtime 只提供程式檔與既有 API，不把 POS 訂單、菜單或設定改存入容器；分店 Web 資料仍由瀏覽器 localStorage namespace 保管，容器磁碟屬 ephemeral，故不能當 POS 備份或共享資料來源。網站網域、`publishing.auto_publish`、本機 SQLite／localStorage 流程及列印路徑維持不變。
