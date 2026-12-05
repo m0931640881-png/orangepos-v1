@@ -256,6 +256,14 @@
 ## Android APK 權限與客人端 P2P QR 網址（2026-12-05）
 - [x] `withOrangePosPrinter` config plugin 在 Expo／EAS 原生預建置明確保留／加入 `INTERNET`、`ACCESS_NETWORK_STATE`、`MODIFY_AUDIO_SETTINGS`、`BLUETOOTH`、`BLUETOOTH_ADMIN`、`BLUETOOTH_CONNECT`、`BLUETOOTH_SCAN` 及 Android 12 以下的 `ACCESS_FINE_LOCATION`；藍牙掃描／連線執行時權限流程沿用既有原生模組。
 - [x] Expo config introspection 確認上述 Manifest 權限均會輸出；`pnpm check`、完整 `pnpm test`（49 個檔案通過、353 passed／1 skipped）及 `git diff --check` 通過。
-- [ ] 原生 Android `PeerOrderingPanel` 明確不支援 PeerJS；目前原生掃碼點餐 QR 指向平板私有 LAN URL `http://<平板IP>:8765/order`，而 PeerJS `/?host=<分店ID>` 僅由 Web POS host 產生。不得將兩者混稱為原生 APK P2P。
-- [ ] 使用者提供的 `https://netlify.app` 尚未確認為其實際站點網域；Netlify 專案通常使用專屬 `<站點名稱>.netlify.app` 或自訂網域。取得確切 HTTPS 網址並決定沿用 LAN QR、由 Android Chrome Web POS 提供 PeerJS host，或另行實作原生 WebRTC/P2P 後，才可正確設定 QR 基底。
+- [ ] 原生 Android host 需使用 `react-native-peer`／`react-native-webrtc` 建立與 PeerJS 1.5.5 相容的 DataConnection，並設置 WebRTC Expo config plugin；SDK 58.1.0／RN 0.88.1 不在官方相容矩陣列出的 Expo SDK 範圍，需用 Dashboard build 與實機驗收確認，不可只憑 config 或 Web export 宣稱 APK 原生可用。
+- [x] 客人點餐 QR URL 基底已由使用者指定為 `https://visionary-centaur-f2540b.netlify.app`；Web／Android host 產生 `/?host=<分店ID>` 客人網址。靜態 ZIP 提供使用者更新 Netlify，不代表正式站點已部署。
 - [ ] Android APK 須由 Manus Dashboard 的 Mobile build UI 啟動；Sandbox 不執行 EAS／Android release build。新 APK build 尚未啟動，不能提供 APK 檔或宣稱已完成實機驗收。
+
+
+## HQ P2P 遠端讀取、編輯與推送分店菜單（2026-12-05）
+- [ ] HQ 卡片只在該分店目前 PeerJS 連線狀態為 online 時開放「遠端改菜單」；透過已驗證連線的 `GET_MENU` 讀取完整分類、商品與客製群組／選項 JSON，包含停用商品，不傳訂單或付款資料。HQ 視窗可新增／刪除商品、調整商品名稱／價格／分類／啟用狀態／客製群組關聯，並新增／刪除或修改客製群組與選項及價格。
+- [ ] `GET_MENU`／`UPDATE_MENU` 必須驗證協定版本、分店 ID、HQ 配對金鑰、request ID、JSON 形狀與 1 MB 訊息上限；商品、分類、群組與選項 ID 唯一，所有分類及群組關聯必須存在，價格為有限非負金額，欄位長度與陣列數量有界。拒絕錯誤 payload、未授權連線、超限資料和不相容版本，回傳對應成功 ACK／錯誤，不部分套用。
+- [ ] Web 與 Android host 僅接受先通過 `HQ_HELLO` 配對驗證之 PeerJS DataConnection。分店完整驗證並成功保存後，只替換 POS 最新狀態內的 categories／products／groups；其他設定、分店付款資訊及既有訂單快照保持不變。保存成功才更新 `dataRef`／POS React 狀態，立即刷新商品畫面並顯示「總部已更新本店菜單」；保存失敗不得改變畫面或持久化資料。
+- [ ] Android host 使用原生 PeerJS/WebRTC adapter，QR 預設網址為 `https://visionary-centaur-f2540b.netlify.app/?host=<分店ID>`；Web QR 亦使用該正式基底。HQ Web dashboard 可使用瀏覽器 PeerJS 連入 APK host。Expo config 需包含 WebRTC plugin 與依賴；官方 Expo plugin 版本矩陣未列 SDK 58，需把 Dashboard APK build／實機連線列為尚未驗證限制，不得在 Sandbox 執行 APK release build。
+- [ ] 為 schema validator、訊息大小／協定版本／配對金鑰拒絕、讀取回覆、保存成功／失敗 ACK、其他 state 欄位及訂單快照不變等新增測試；執行 `pnpm check`、`pnpm test`、`git diff --check`、Expo Web export，重建 Web 靜態 ZIP。不得發布正式網站。

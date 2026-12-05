@@ -13,6 +13,13 @@ import type { BranchIdentity } from "./branch-identity";
 export const PEER_PROTOCOL_VERSION = 1;
 export const MAX_PEER_MESSAGE_CHARACTERS = 1_000_000;
 
+export type PeerEditableMenu = {
+  protocolVersion: number;
+  categories: PosState["categories"];
+  products: Array<Omit<PosState["products"][number], "imageUri" | "kitchenPrinterIds"> & { imageUri?: string }>;
+  groups: PosState["groups"];
+};
+
 export type PeerMenuSnapshot = {
   protocolVersion: number;
   storeName: string;
@@ -80,6 +87,11 @@ export type PeerProtocolMessage =
   | { type: "ORDER_STATUS_QUERY"; clientRequestId: string }
   | { type: "ORDER_STATUS"; clientRequestId: string; orderId: string; number: string; pickupNumber?: string; fulfillmentStatus: import("./types").PeerFulfillmentStatus }
   | { type: "HQ_HELLO"; protocolVersion: number; branchId: string; hqKey: string }
+  | { type: "GET_MENU"; protocolVersion: number; branchId: string; hqKey: string; requestId: string }
+  | { type: "MENU_DATA"; protocolVersion: number; branchId: string; requestId: string; menu: PeerEditableMenu }
+  | { type: "UPDATE_MENU"; protocolVersion: number; branchId: string; hqKey: string; requestId: string; menu: PeerEditableMenu }
+  | { type: "MENU_UPDATE_ACK"; protocolVersion: number; branchId: string; requestId: string; ok: true }
+  | { type: "MENU_ERROR"; protocolVersion: number; branchId: string; requestId: string; code: string; message: string }
   | { type: "BRANCH_STATUS"; status: PeerBranchStatus }
   | { type: "MENU"; menu: PeerMenuSnapshot }
   | { type: "ORDER"; order: PeerCustomerOrderSubmission }
@@ -267,6 +279,152 @@ export function createPeerMenuSnapshot(state: PosState, displayName?: string): P
     payments: settings,
     acceptingOrders: settings.enabled && settings.businessOpen !== false,
   };
+}
+
+const MENU_LIMITS = { categories: 300, products: 500, groups: 200, optionsPerGroup: 200 } as const;
+const boundedText = (value: unknown, label: string, maximum: number, allowEmpty = false): string => {
+  if (typeof value !== "string" || value.length > maximum || (!allowEmpty && !value.trim())) {
+    throw new Error(`${label}欄位格式無效。`);
+  }
+  return value.trim();
+};
+const validId = (value: unknown, label: string): string => boundedText(value, label, 200);
+const validMenuPrice = (value: unknown, label: string): number => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1_000_000_000) {
+    throw new Error(`${label}必須是 0 至 1,000,000,000 之間的有限非負金額。`);
+  }
+  return value;
+};
+const uniqueIds = (items: Array<{ id: string }>, label: string) => {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (ids.has(item.id)) throw new Error(`${label} ID 重複：${item.id}`);
+    ids.add(item.id);
+  }
+  return ids;
+};
+
+/** Build a bounded editable payload; local image paths and printer-routing fields stay branch-local. */
+export function createPeerEditableMenu(state: PosState): PeerEditableMenu {
+  return validatePeerEditableMenu({
+    protocolVersion: PEER_PROTOCOL_VERSION,
+    categories: state.categories,
+    products: state.products.map(({ imageUri, kitchenPrinterIds: _kitchenPrinterIds, ...product }) => ({
+      ...product,
+      ...(typeof imageUri === "string" && imageUri.startsWith("data:image/") && imageUri.length <= 200_000 ? { imageUri } : {}),
+    })),
+    groups: state.groups,
+  });
+}
+
+/** Strictly validate and clone an entire remote menu before persistence or UI mutation. */
+export function validatePeerEditableMenu(value: unknown): PeerEditableMenu {
+  const source = asRecord(value);
+  if (!source || source.protocolVersion !== PEER_PROTOCOL_VERSION) throw new Error("菜單協定版本不相容。");
+  const categoriesRaw = source.categories;
+  const productsRaw = source.products;
+  const groupsRaw = source.groups;
+  if (!Array.isArray(categoriesRaw) || categoriesRaw.length > MENU_LIMITS.categories
+    || !Array.isArray(productsRaw) || productsRaw.length > MENU_LIMITS.products
+    || !Array.isArray(groupsRaw) || groupsRaw.length > MENU_LIMITS.groups) {
+    throw new Error("菜單資料格式無效或項目數量超過限制。");
+  }
+
+  const categories = categoriesRaw.map((candidate) => {
+    const item = asRecord(candidate);
+    if (!item) throw new Error("分類資料格式無效。");
+    if (typeof item.sort !== "number" || !Number.isSafeInteger(item.sort) || Math.abs(item.sort) > 1_000_000) {
+      throw new Error("分類排序值格式無效。");
+    }
+    return {
+      id: validId(item.id, "分類 ID"),
+      name: boundedText(item.name, "分類名稱", 120),
+      color: boundedText(item.color, "分類顏色", 40),
+      sort: item.sort,
+    };
+  });
+  const categoryIds = uniqueIds(categories, "分類");
+
+  const groups = groupsRaw.map((candidate) => {
+    const item = asRecord(candidate);
+    if (!item || typeof item.required !== "boolean" || typeof item.multi !== "boolean" || !Array.isArray(item.options)
+      || item.options.length < 1 || item.options.length > MENU_LIMITS.optionsPerGroup) {
+      throw new Error("客製群組資料格式無效，群組必須至少包含一個選項。");
+    }
+    const options = item.options.map((optionValue) => {
+      const option = asRecord(optionValue);
+      if (!option) throw new Error("客製選項資料格式無效。");
+      return {
+        id: validId(option.id, "客製選項 ID"),
+        name: boundedText(option.name, "客製選項名稱", 120),
+        price: validMenuPrice(option.price, "客製選項價格"),
+      };
+    });
+    uniqueIds(options, "客製選項");
+    return {
+      id: validId(item.id, "客製群組 ID"),
+      name: boundedText(item.name, "客製群組名稱", 120),
+      required: item.required,
+      multi: item.multi,
+      options,
+    };
+  });
+  const groupIds = uniqueIds(groups, "客製群組");
+
+  const products = productsRaw.map((candidate) => {
+    const item = asRecord(candidate);
+    if (!item || !Array.isArray(item.groupIds) || item.groupIds.length > 100 || typeof item.active !== "boolean") {
+      throw new Error("商品資料格式無效。");
+    }
+    const categoryId = validId(item.categoryId, "商品分類 ID");
+    if (!categoryIds.has(categoryId)) throw new Error(`商品「${String(item.name ?? "未命名").slice(0, 80)}」的分類不存在。`);
+    const productGroupIds = item.groupIds.map((groupId) => validId(groupId, "商品客製群組 ID"));
+    if (new Set(productGroupIds).size !== productGroupIds.length || productGroupIds.some((id) => !groupIds.has(id))) {
+      throw new Error("商品客製群組關聯重複或指向不存在的群組。");
+    }
+    const imageUri = item.imageUri;
+    if (imageUri !== undefined && (typeof imageUri !== "string" || imageUri.length > 200_000 || !imageUri.startsWith("data:image/"))) {
+      throw new Error("商品圖片只接受不超過 200 KB 的內嵌圖片資料；本機圖片路徑不可透過 HQ 傳送。");
+    }
+    return {
+      id: validId(item.id, "商品 ID"),
+      name: boundedText(item.name, "商品名稱", 120),
+      subtitle: boundedText(item.subtitle, "商品副標", 200, true),
+      price: validMenuPrice(item.price, "商品價格"),
+      categoryId,
+      groupIds: productGroupIds,
+      active: item.active,
+      ...(typeof imageUri === "string" ? { imageUri } : {}),
+    };
+  });
+  uniqueIds(products, "商品");
+
+  const menu: PeerEditableMenu = { protocolVersion: PEER_PROTOCOL_VERSION, categories, products, groups };
+  if (JSON.stringify(menu).length > MAX_PEER_MESSAGE_CHARACTERS - 2_000) throw new Error("完整菜單超過 PeerJS 1 MB 訊息上限。");
+  return menu;
+}
+
+export function assertPeerMessageSize(value: unknown): void {
+  let encoded: string;
+  try { encoded = typeof value === "string" ? value : JSON.stringify(value); }
+  catch { throw new Error("PeerJS 訊息無法序列化。"); }
+  if (typeof encoded !== "string" || encoded.length > MAX_PEER_MESSAGE_CHARACTERS) {
+    throw new Error("PeerJS 訊息超過 1 MB 大小限制。");
+  }
+}
+
+export function applyPeerEditableMenuToState(state: PosState, value: unknown): PosState {
+  const menu = validatePeerEditableMenu(value);
+  const existingProducts = new Map(state.products.map((product) => [product.id, product]));
+  const products = menu.products.map((product) => {
+    const existing = existingProducts.get(product.id);
+    return {
+      ...product,
+      ...(!product.imageUri && existing?.imageUri ? { imageUri: existing.imageUri } : {}),
+      ...(existing?.kitchenPrinterIds ? { kitchenPrinterIds: [...existing.kitchenPrinterIds] } : {}),
+    };
+  });
+  return { ...state, categories: menu.categories, products, groups: menu.groups };
 }
 
 /** A read-only HQ summary. It deliberately excludes customer identities, contact details and order lines. */

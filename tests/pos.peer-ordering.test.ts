@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { POS_BACKUP_VERSION, parsePosBackup, serializePosBackup } from "../lib/pos/backup";
 import {
+  applyPeerEditableMenuToState,
+  assertPeerMessageSize,
   calculateCompressedImageSize,
   createPeerBranchStatus,
+  createPeerEditableMenu,
   createPeerMenuSnapshot,
   getPeerPaymentOptions,
   preparePeerCustomerOrder,
   transitionPeerFulfillment,
+  validatePeerEditableMenu,
 } from "../lib/pos/peer-ordering";
 import { normalizePosState, type PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
@@ -159,6 +163,60 @@ describe("PeerJS customer ordering host validation", () => {
     expect(menu.products.some((product) => product.id === "p1")).toBe(true);
     expect(menu.groups.every((group) => state.products.some((product) => product.active && product.groupIds.includes(group.id)))).toBe(true);
     expect(menu.payments.linePayQrImage).toBe(state.peerOrderingSettings!.linePayQrImage);
+  });
+
+  it("exports all products including inactive products while omitting branch-local image paths and printer routing", () => {
+    const state = fixture();
+    state.products[0].imageUri = "file:///branch/private/product.png";
+    state.products[0].kitchenPrinterIds = ["kitchen-1"];
+    state.products[1].active = false;
+    const menu = createPeerEditableMenu(state);
+
+    expect(menu.products).toHaveLength(state.products.length);
+    expect(menu.products.find((product) => product.id === state.products[1].id)?.active).toBe(false);
+    expect(menu.products.find((product) => product.id === state.products[0].id)).not.toHaveProperty("imageUri");
+    expect(menu.products.find((product) => product.id === state.products[0].id)).not.toHaveProperty("kitchenPrinterIds");
+  });
+
+  it("rejects incompatible versions, duplicate IDs, invalid references, negative prices and oversized messages", () => {
+    const original = createPeerEditableMenu(fixture());
+    expect(() => validatePeerEditableMenu({ ...original, protocolVersion: 99 })).toThrow("版本不相容");
+
+    const duplicate = structuredClone(original);
+    duplicate.products[1].id = duplicate.products[0].id;
+    expect(() => validatePeerEditableMenu(duplicate)).toThrow("商品 ID 重複");
+
+    const missingGroup = structuredClone(original);
+    missingGroup.products[0].groupIds = ["missing-group"];
+    expect(() => validatePeerEditableMenu(missingGroup)).toThrow("不存在的群組");
+
+    const negativePrice = structuredClone(original);
+    negativePrice.products[0].price = -1;
+    expect(() => validatePeerEditableMenu(negativePrice)).toThrow("有限非負金額");
+
+    expect(() => assertPeerMessageSize({ content: "x".repeat(1_000_001) })).toThrow("超過 1 MB");
+  });
+
+  it("replaces only menu fields after validation and preserves settings, orders, local images and printer routing", () => {
+    const state = fixture();
+    state.products[0].imageUri = "file:///branch/private/product.png";
+    state.products[0].kitchenPrinterIds = ["kitchen-1"];
+    state.orders = [{
+      id: "historical-order", number: "A01", createdAt, mode: "內用", subtotal: 10,
+      lines: [{ id: "historical-line", productId: state.products[0].id, name: "舊商品快照", unitPrice: 10, quantity: 1, choices: [] }],
+      payments: [], received: 10, change: 0, note: "", status: "已結帳",
+    }];
+    const menu = createPeerEditableMenu(state);
+    menu.products[0].price += 5;
+
+    const updated = applyPeerEditableMenuToState(state, menu);
+    expect(updated.products[0].price).toBe(state.products[0].price + 5);
+    expect(updated.products[0].imageUri).toBe("file:///branch/private/product.png");
+    expect(updated.products[0].kitchenPrinterIds).toEqual(["kitchen-1"]);
+    expect(updated.peerOrderingSettings).toBe(state.peerOrderingSettings);
+    expect(updated.merchantProfile).toBe(state.merchantProfile);
+    expect(updated.orders).toBe(state.orders);
+    expect(updated.orders[0].lines[0].name).toBe("舊商品快照");
   });
 
   it("creates a read-only HQ summary containing no customer or order-line details", () => {

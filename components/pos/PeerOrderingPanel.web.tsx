@@ -15,9 +15,12 @@ import {
 import {
   compressPeerQrImage,
   createPeerMenuSnapshot,
+  createPeerEditableMenu,
   MAX_PEER_MESSAGE_CHARACTERS,
   normalizePeerPaymentSettings,
   PEER_PROTOCOL_VERSION,
+  assertPeerMessageSize,
+  type PeerEditableMenu,
   type PeerCustomerOrderSubmission,
   type PeerProtocolMessage,
 } from "@/lib/pos/peer-ordering";
@@ -29,7 +32,7 @@ import {
 } from "@/lib/pos/peer-ordering-report";
 import { formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { getWebPrinterSupport, requestWebSerialPrinter, requestWebUsbPrinter, type WebPrinterSession } from "@/lib/pos/web-printer";
-import { createBranchBindingCode, formatPeerRegistrationError, type BranchIdentity } from "@/lib/pos/branch-identity";
+import { buildPeerCustomerUrl, createBranchBindingCode, formatPeerRegistrationError, type BranchIdentity } from "@/lib/pos/branch-identity";
 import { getActiveBranchIdentity, saveBranchIdentity } from "@/lib/pos/branch-identity-store";
 import { createPeerBranchStatus } from "@/lib/pos/peer-ordering";
 
@@ -41,6 +44,7 @@ export type PeerOrderingPanelProps = {
   onUpdateFulfillment(orderId: string, status: PeerFulfillmentStatus): Promise<void>;
   onExportBackup(): Promise<string>;
   onImportBackup(): Promise<string>;
+  onApplyRemoteMenu(menu: PeerEditableMenu): Promise<void>;
 };
 
 const C = {
@@ -59,7 +63,7 @@ const errorText = (cause: unknown) => cause instanceof Error ? cause.message : S
 const localDateString = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const asRecord = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
-export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConfirmPayment, onUpdateFulfillment, onExportBackup, onImportBackup }: PeerOrderingPanelProps) {
+export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConfirmPayment, onUpdateFulfillment, onExportBackup, onImportBackup, onApplyRemoteMenu }: PeerOrderingPanelProps) {
   const [settings, setSettings] = useState<PeerOrderingSettings>(() => normalizePeerPaymentSettings(state.peerOrderingSettings ?? createDefaultPeerOrderingSettings()));
   const [identity, setIdentity] = useState<BranchIdentity | null>(() => getActiveBranchIdentity());
   const [branchNameDraft, setBranchNameDraft] = useState("");
@@ -78,6 +82,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   const [wakeLockLabel, setWakeLockLabel] = useState("尚未啟用");
   const stateRef = useRef(state);
   const submitRef = useRef(onSubmitOrder);
+  const applyMenuRef = useRef(onApplyRemoteMenu);
   const settingsRef = useRef(settings);
   const orderConnectionsRef = useRef(new Map<string, Set<DataConnection>>());
   const lastBroadcastStatusRef = useRef(new Map<string, string>());
@@ -86,6 +91,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   const identityRef = useRef(identity);
   identityRef.current = identity;
   const connectionsRef = useRef(new Set<DataConnection>());
+  const authorizedHqConnectionsRef = useRef(new Set<DataConnection>());
   const printerRef = useRef<WebPrinterSession | null>(null);
   const printerSupport = useMemo(() => getWebPrinterSupport(), []);
 
@@ -119,6 +125,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     }
   }, [state.orders]);
   useEffect(() => { submitRef.current = onSubmitOrder; }, [onSubmitOrder]);
+  useEffect(() => { applyMenuRef.current = onApplyRemoteMenu; }, [onApplyRemoteMenu]);
 
   const transmitPeerOrder = async (order: Order): Promise<void> => {
     const session = printerRef.current;
@@ -243,8 +250,49 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
             try { connection.send({ type: "HOST_STATUS", message: "HQ 綁定驗證失敗；請由分店主機重新匯入有效的總部綁定碼。" } satisfies PeerProtocolMessage); } catch { /* disconnected HQ */ }
             return;
           }
+          if (record.type === "HQ_HELLO") authorizedHqConnectionsRef.current.add(connection);
           const response: PeerProtocolMessage = { type: "BRANCH_STATUS", status: createPeerBranchStatus(stateRef.current, currentIdentity) };
           try { connection.send(response); } catch (cause) { setHostError(`無法回覆 HQ 巡店狀態：${errorText(cause)}`); }
+          return;
+        }
+        if (record.type === "GET_MENU" || record.type === "UPDATE_MENU") {
+          const currentIdentity = identityRef.current;
+          const requestId = typeof record.requestId === "string" && record.requestId.length <= 200 ? record.requestId : "";
+          const sendMenuError = (code: string, message: string) => {
+            if (!currentIdentity || !connection.open) return;
+            try {
+              const response: PeerProtocolMessage = { type: "MENU_ERROR", protocolVersion: PEER_PROTOCOL_VERSION, branchId: currentIdentity.branchId, requestId, code, message: message.slice(0, 300) };
+              assertPeerMessageSize(response);
+              connection.send(response);
+            } catch { /* connection has already closed */ }
+          };
+          if (!currentIdentity || !requestId || !authorizedHqConnectionsRef.current.has(connection)
+            || record.protocolVersion !== PEER_PROTOCOL_VERSION || record.branchId !== currentIdentity.branchId || record.hqKey !== currentIdentity.hqKey) {
+            sendMenuError("unauthorized", "HQ 配對驗證失敗，請重新連線並驗證綁定碼。");
+            return;
+          }
+          if (record.type === "GET_MENU") {
+            try {
+              const response: PeerProtocolMessage = {
+                type: "MENU_DATA", protocolVersion: PEER_PROTOCOL_VERSION, branchId: currentIdentity.branchId,
+                requestId, menu: createPeerEditableMenu(stateRef.current),
+              };
+              assertPeerMessageSize(response);
+              connection.send(response);
+            } catch (cause) { sendMenuError("menu-read-failed", errorText(cause)); }
+            return;
+          }
+          void (async () => {
+            try {
+              await applyMenuRef.current(record.menu as PeerEditableMenu);
+              if (!connection.open) return;
+              const response: PeerProtocolMessage = { type: "MENU_UPDATE_ACK", protocolVersion: PEER_PROTOCOL_VERSION, branchId: currentIdentity.branchId, requestId, ok: true };
+              assertPeerMessageSize(response);
+              connection.send(response);
+              setNotice("總部已更新本店菜單");
+              setError("");
+            } catch (cause) { sendMenuError("menu-update-failed", errorText(cause)); }
+          })();
           return;
         }
         if (record.type === "HELLO") {
@@ -298,6 +346,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
       });
       const removeConnection = () => {
         connectionsRef.current.delete(connection);
+        authorizedHqConnectionsRef.current.delete(connection);
         for (const [requestId, clients] of orderConnectionsRef.current) {
           clients.delete(connection);
           if (!clients.size) orderConnectionsRef.current.delete(requestId);

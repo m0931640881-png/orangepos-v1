@@ -290,4 +290,10 @@ P2P 訂單履約狀態獨立於付款／銷售狀態。POS 保存成功後由 Pe
 
 ## Android APK 權限與外部客人點餐網址（2026-12-05）
 
-Android printer Expo config plugin 於每次原生預建置保證網路（INTERNET、ACCESS_NETWORK_STATE）、音訊路由（MODIFY_AUDIO_SETTINGS）、Bluetooth Classic（BLUETOOTH／BLUETOOTH_ADMIN 僅至 API 30；BLUETOOTH_CONNECT／BLUETOOTH_SCAN 用於 API 31+）及舊版掃描所需 ACCESS_FINE_LOCATION（僅至 API 30）。HTTPS 靜態點餐網站可由外部瀏覽器載入，但原生 APK 的 PeerOrderingPanel 目前不支援 PeerJS；LAN 訂單服務的 QR 指向平板區網 HTTP server，與 Web POS 的 PeerJS 網址不同。未取得該 Netlify 專案的實際專屬 HTTPS 網域，且未決定使用同 Wi‑Fi LAN 或新增原生 WebRTC host 前，不把泛用 `https://netlify.app` 寫入 QR，也不承諾 App 原生 P2P 已可用。APK release 僅由 Mobile Dashboard build UI 啟動；本地檢查不等同 EAS build、安裝或硬體驗收。
+Android printer Expo config plugin 於每次原生預建置保證網路（INTERNET、ACCESS_NETWORK_STATE）、音訊路由（MODIFY_AUDIO_SETTINGS）、Bluetooth Classic（BLUETOOTH／BLUETOOTH_ADMIN 僅至 API 30；BLUETOOTH_CONNECT／BLUETOOTH_SCAN 用於 API 31+）及舊版掃描所需 ACCESS_FINE_LOCATION（僅至 API 30）。使用者已指定客人 QR 正式網址基底 `https://visionary-centaur-f2540b.netlify.app`；各平台產生 `/?host=<分店ID>` 並透過 PeerJS signaling 與 DataConnection 連線。靜態 ZIP 供使用者自行更新 Netlify，並不表示正式站已部署。原生 host 採 `react-native-peer`／`react-native-webrtc`，但目前 Expo 官方 config-plugin 相容表只列至 SDK 56，專案 Expo SDK 58.1.0／RN 0.88.1 組合未列其中；須由 Dashboard APK build 與真機連線確認，不得將 config／Web export 當作原生驗收。Android APK release 只由 Mobile Dashboard build UI 啟動。
+
+## HQ P2P 遠端讀取、編輯與推送菜單（2026-12-05）
+
+HQ 只在分店狀態為 online 時啟用「遠端改菜單」，透過 PeerJS 傳送帶協定版本、分店 ID、配對金鑰及 request ID 的 `GET_MENU`，取得分類、全部商品（含停用品）及客製群組／選項 JSON，不包含訂單、付款或商家其他設定。HQ modal 可新增／刪除商品、分類、群組與選項，並修改名稱、分類、價格、啟用狀態及商品—客製群組關聯；按「推送更新至分店」時送出 `UPDATE_MENU`。
+
+Web 與 Android host 僅接受已通過 `HQ_HELLO` 配對驗證的連線。兩端對協定版本、request ID、訊息大小上限及完整菜單關聯 schema 做驗證；任何欄位／ID／價格／引用錯誤都拒絕整包更新，並回覆 ACK 或錯誤。分店在保存成功前不改 UI；保存時以最新 PosState 為底，只替換 categories、products、groups，保持商家、付款、印表機等設定、其他欄位和所有舊訂單快照不變。保存成功後透過既有狀態更新入口立即刷新 POS 商品畫面，並提示「總部已更新本店菜單」。PeerJS 原生 adapter 對 Android APK 提供 host，HQ 仍使用 Web PeerJS client；PeerJS protocol 與 SDK 58 WebRTC plugin 組合要待 Dashboard build／實機連線確認。

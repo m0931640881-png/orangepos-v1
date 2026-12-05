@@ -110,6 +110,7 @@ const config: ExpoConfig & { logoUrl: string } = {
   plugins: [
     "./plugins/withOrangePosPrinter.js",
     "expo-asset",
+    "@config-plugins/react-native-webrtc",
     "expo-router",
     "expo-sqlite",
     ["expo-screen-orientation", { initialOrientation: "DEFAULT" }],

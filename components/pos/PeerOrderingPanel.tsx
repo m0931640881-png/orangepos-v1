@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import type { Order, PeerFulfillmentStatus, PeerOrderingSettings, PosState } from "@/lib/pos/types";
 import type { PeerCustomerOrderSubmission } from "@/lib/pos/peer-ordering";
+import type { PeerEditableMenu } from "@/lib/pos/peer-ordering";
 
 export type PeerOrderingPanelProps = {
   state: PosState;
@@ -10,6 +11,7 @@ export type PeerOrderingPanelProps = {
   onUpdateFulfillment(orderId: string, status: PeerFulfillmentStatus): Promise<void>;
   onExportBackup(): Promise<string>;
   onImportBackup(): Promise<string>;
+  onApplyRemoteMenu?(menu: PeerEditableMenu): Promise<void>;
 };
 
 export function PeerOrderingPanel(_props: PeerOrderingPanelProps) {

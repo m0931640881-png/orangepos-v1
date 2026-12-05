@@ -20,6 +20,13 @@ export type PeerRoute =
   | { mode: "customer"; branchId: string }
   | { mode: "pos" };
 
+export const PEER_CUSTOMER_URL_BASE = "https://visionary-centaur-f2540b.netlify.app";
+
+export function buildPeerCustomerUrl(branchIdValue: string): string {
+  const branchId = validateBranchId(branchIdValue);
+  return `${PEER_CUSTOMER_URL_BASE}/?host=${encodeURIComponent(branchId)}`;
+}
+
 const BRANCH_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export function validateBranchId(value: string): string {

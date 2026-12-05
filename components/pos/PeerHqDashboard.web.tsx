@@ -2,7 +2,8 @@ import { useCallback, useRef, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Peer, { type DataConnection } from "peerjs";
 import { parseBranchBindingCode, type BranchIdentity } from "@/lib/pos/branch-identity";
-import { PEER_PROTOCOL_VERSION, type PeerBranchStatus } from "@/lib/pos/peer-ordering";
+import { assertPeerMessageSize, PEER_PROTOCOL_VERSION, validatePeerEditableMenu, type PeerBranchStatus, type PeerEditableMenu, type PeerProtocolMessage } from "@/lib/pos/peer-ordering";
+import { PeerRemoteMenuEditor } from "@/components/pos/PeerRemoteMenuEditor.web";
 import { createHqPasswordRecord, parseHqBranchList, serializeHqBranchList, verifyHqPassword, type HqPasswordRecord } from "@/lib/pos/hq-local-security";
 
 const STORAGE_KEY = "orangepos-hq-branch-bindings-v1";
@@ -64,6 +65,12 @@ export function PeerHqDashboard() {
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const scanGeneration = useRef(0);
+  const [editorBranch, setEditorBranch] = useState<BranchIdentity | null>(null);
+  const [editorMenu, setEditorMenu] = useState<PeerEditableMenu | null>(null);
+  const [menuBusy, setMenuBusy] = useState(false);
+  const [menuError, setMenuError] = useState("");
+  const [menuNotice, setMenuNotice] = useState("");
+  const menuSessionRef = useRef<{ peer: Peer; connection: DataConnection; branch: BranchIdentity; pendingRequestId?: string; pendingResolve?: () => void; pendingReject?: (error: Error) => void } | null>(null);
 
   const submitPassword = async () => {
     setAuthBusy(true); setAuthError("");
@@ -244,6 +251,98 @@ export function PeerHqDashboard() {
     }
   }, [branches, busy]);
 
+  const closeMenuSession = () => {
+    const session = menuSessionRef.current;
+    menuSessionRef.current = null;
+    try { session?.connection.close(); } catch { /* best-effort cleanup */ }
+    try { session?.peer.destroy(); } catch { /* best-effort cleanup */ }
+  };
+
+  const openRemoteMenu = async (branch: BranchIdentity) => {
+    if (connectionState[branch.branchId]?.state !== "online" || menuBusy) return;
+    const hqKey = branch.hqKey;
+    if (!hqKey) { setMenuError("此分店缺少 HQ 配對金鑰，請重新匯入綁定碼。"); return; }
+    closeMenuSession(); setMenuBusy(true); setMenuError(""); setMenuNotice(""); setEditorMenu(null);
+    const peer = new Peer();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error("PeerJS signaling 連線逾時，請重新檢查分店狀態。")), 10_000);
+        peer.once("open", () => { window.clearTimeout(timer); resolve(); });
+        peer.once("error", (cause) => { window.clearTimeout(timer); reject(cause); });
+      });
+      const connection = peer.connect(branch.branchId, { reliable: true });
+      const initialMenu = await new Promise<PeerEditableMenu>((resolve, reject) => {
+        let timer = window.setTimeout(() => reject(new Error("分店未在時限內回傳菜單。請確認主機在線及 HQ 綁定碼正確。")), 15_000);
+        let statusReceived = false;
+        const requestId = `hq-get-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        connection.on("open", () => {
+          try {
+            const hello: PeerProtocolMessage = { type: "HQ_HELLO", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey };
+            assertPeerMessageSize(hello); connection.send(hello);
+          } catch (cause) { reject(cause instanceof Error ? cause : new Error("無法完成 HQ 配對握手。")); }
+        });
+        connection.on("data", (raw) => {
+          try {
+            assertPeerMessageSize(raw);
+            const message = (typeof raw === "string" ? JSON.parse(raw) : raw) as Record<string, unknown>;
+            if (message.type === "BRANCH_STATUS") {
+              if (!asStatus(message, branch.branchId)) throw new Error("分店回覆的識別資料不符。");
+              statusReceived = true;
+              const request: PeerProtocolMessage = { type: "GET_MENU", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey, requestId };
+              assertPeerMessageSize(request); connection.send(request); return;
+            }
+            if (message.type === "MENU_ERROR") throw new Error(typeof message.message === "string" ? message.message : "分店拒絕菜單讀取。");
+            if (message.type === "MENU_DATA") {
+              if (!statusReceived || message.branchId !== branch.branchId || message.protocolVersion !== PEER_PROTOCOL_VERSION || message.requestId !== requestId) throw new Error("菜單回覆的分店、協定版本或 request ID 不符。");
+              window.clearTimeout(timer);
+              resolve(validatePeerEditableMenu(message.menu));
+            }
+          } catch (cause) { window.clearTimeout(timer); reject(cause instanceof Error ? cause : new Error("分店菜單回覆格式無效。")); }
+        });
+        connection.on("error", (cause) => { window.clearTimeout(timer); reject(cause instanceof Error ? cause : new Error("PeerJS 菜單連線失敗。")); });
+        connection.on("close", () => { window.clearTimeout(timer); reject(new Error("分店已中斷連線。")); });
+      });
+      menuSessionRef.current = { peer, connection, branch };
+      connection.on("data", (raw) => {
+        try {
+          assertPeerMessageSize(raw);
+          const message = (typeof raw === "string" ? JSON.parse(raw) : raw) as Record<string, unknown>;
+          const session = menuSessionRef.current;
+          if (!session || session.connection !== connection) return;
+          if (message.type === "MENU_UPDATE_ACK" && message.branchId === branch.branchId && message.requestId === session.pendingRequestId && message.ok === true) {
+            session.pendingResolve?.(); session.pendingResolve = undefined; session.pendingReject = undefined; setMenuBusy(false); setMenuNotice("菜單已安全保存並推送至分店。");
+          } else if (message.type === "MENU_ERROR" && message.branchId === branch.branchId && message.requestId === session.pendingRequestId) {
+            session.pendingReject?.(new Error(typeof message.message === "string" ? message.message : "分店無法套用菜單。")); session.pendingResolve = undefined; session.pendingReject = undefined; setMenuBusy(false);
+          }
+        } catch { /* malformed late response is ignored */ }
+      });
+      setEditorBranch(branch); setEditorMenu(initialMenu); setMenuNotice("已透過 PeerJS 讀取分店完整菜單。"); setMenuError("");
+    } catch (cause) {
+      try { peer.destroy(); } catch { /* already closed */ }
+      setMenuError(cause instanceof Error ? cause.message : "無法讀取分店菜單。請重新檢查連線與 HQ 配對設定。");
+    } finally { setMenuBusy(false); }
+  };
+
+  const pushRemoteMenu = async () => {
+    const session = menuSessionRef.current;
+    if (!session || !editorMenu || menuBusy) return;
+    setMenuBusy(true); setMenuError(""); setMenuNotice("");
+    try {
+      const menu = validatePeerEditableMenu(editorMenu);
+      const requestId = `hq-update-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const response = new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => { session.pendingResolve = undefined; session.pendingReject = undefined; reject(new Error("分店未在時限內確認更新；請重新讀取菜單確認目前狀態。")); }, 20_000);
+        session.pendingResolve = () => { window.clearTimeout(timer); resolve(); };
+        session.pendingReject = (cause) => { window.clearTimeout(timer); reject(cause); };
+      });
+      session.pendingRequestId = requestId;
+      const packet: PeerProtocolMessage = { type: "UPDATE_MENU", protocolVersion: PEER_PROTOCOL_VERSION, branchId: session.branch.branchId, hqKey: session.branch.hqKey ?? "", requestId, menu };
+      assertPeerMessageSize(packet); session.connection.send(packet);
+      await response;
+    } catch (cause) { setMenuError(cause instanceof Error ? cause.message : "菜單推送失敗。"); }
+    finally { setMenuBusy(false); }
+  };
+
   const removeBranch = (branchId: string) => {
     setBranches((current) => {
       const next = current.filter((branch) => branch.branchId !== branchId);
@@ -266,7 +365,8 @@ export function PeerHqDashboard() {
     </View>
   </ScrollView>;
 
-  return <ScrollView style={s.root} contentContainerStyle={s.content}>
+  return <>
+  <ScrollView style={s.root} contentContainerStyle={s.content}>
     <View style={s.hero}>
       <Text style={s.eyebrow}>ORANGE POINT · HQ</Text>
       <Text style={s.title}>總部巡店看板</Text>
@@ -312,12 +412,15 @@ export function PeerHqDashboard() {
             <View style={s.metric}><Text style={s.metricValue}>{status.awaitingVerificationCount + status.awaitingCollectionCount}</Text><Text style={s.metricLabel}>待收／待核帳</Text></View>
           </View> : <Text style={s.hint}>尚無狀態資料。按「重新檢查全部」查詢主機。</Text>}
           {connection.checkedAt ? <Text style={s.lastCheck}>最後檢查：{new Date(connection.checkedAt).toLocaleTimeString("zh-TW", { hour12: false })}</Text> : null}
+          <View style={s.actions}><Pressable accessibilityRole="button" disabled={connection.state !== "online" || menuBusy} onPress={() => void openRemoteMenu(branch)} style={[s.button, s.primary, (connection.state !== "online" || menuBusy) && s.disabled]}><Text style={s.primaryText}>{menuBusy ? "連線中…" : "遠端改菜單"}</Text></Pressable></View>
         </View>;
       })}
       {!!branches.length && !filteredBranches.length ? <Text style={s.empty}>目前篩選條件下沒有分店。</Text> : null}
     </View>
     <Text style={s.footer}>顧客姓名、電話、取餐時間、訂單品項、末五碼與付款備註不會傳送至總部看板。</Text>
-  </ScrollView>;
+  </ScrollView>
+  <PeerRemoteMenuEditor visible={!!editorBranch} branchName={editorBranch?.displayName ?? ""} menu={editorMenu} busy={menuBusy} notice={menuNotice} error={menuError} onChange={setEditorMenu} onPush={() => void pushRemoteMenu()} onClose={() => { closeMenuSession(); setEditorBranch(null); setEditorMenu(null); setMenuError(""); setMenuNotice(""); }} />
+  </>;
 }
 
 const s = StyleSheet.create({
