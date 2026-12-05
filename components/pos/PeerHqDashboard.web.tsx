@@ -3,8 +3,10 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import Peer, { type DataConnection } from "peerjs";
 import { parseBranchBindingCode, type BranchIdentity } from "@/lib/pos/branch-identity";
 import { PEER_PROTOCOL_VERSION, type PeerBranchStatus } from "@/lib/pos/peer-ordering";
+import { createHqPasswordRecord, parseHqBranchList, serializeHqBranchList, verifyHqPassword, type HqPasswordRecord } from "@/lib/pos/hq-local-security";
 
 const STORAGE_KEY = "orangepos-hq-branch-bindings-v1";
+const AUTH_KEY = "orangepos-hq-local-auth-v1";
 const C = { ink: "#292724", muted: "#716B64", line: "#E2DED7", orange: "#F15A24", cream: "#F6F2EB", green: "#278052", red: "#B83D38", yellow: "#9A6A0A" };
 type BranchConnection = { state: "idle" | "checking" | "online" | "offline"; status?: PeerBranchStatus; checkedAt?: string };
 type BarcodeDetectorLike = { detect(source: ImageBitmap): Promise<Array<{ rawValue?: string }>> };
@@ -54,7 +56,62 @@ export function PeerHqDashboard() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [connectionState, setConnectionState] = useState<Record<string, BranchConnection>>({});
+  const [businessFilter, setBusinessFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "abnormal">("all");
+  const [authView, setAuthView] = useState<"setup" | "locked" | "unlocked">(() => typeof localStorage === "undefined" || !localStorage.getItem(AUTH_KEY) ? "setup" : "locked");
+  const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
   const scanGeneration = useRef(0);
+
+  const submitPassword = async () => {
+    setAuthBusy(true); setAuthError("");
+    try {
+      if (authView === "setup") {
+        if (password !== passwordConfirm) throw new Error("兩次輸入的密碼不一致。");
+        const record = await createHqPasswordRecord(password);
+        localStorage.setItem(AUTH_KEY, JSON.stringify(record));
+        setAuthView("unlocked"); setPassword(""); setPasswordConfirm("");
+      } else {
+        const stored = localStorage.getItem(AUTH_KEY);
+        if (!stored) { setAuthView("setup"); throw new Error("找不到本機 HQ 密碼紀錄，請重新設定。"); }
+        let record: HqPasswordRecord;
+        try { record = JSON.parse(stored) as HqPasswordRecord; } catch { throw new Error("本機 HQ 密碼紀錄格式無效。"); }
+        if (!await verifyHqPassword(password, record)) throw new Error("密碼錯誤，請再試一次。");
+        setAuthView("unlocked"); setPassword("");
+      }
+    } catch (cause) { setAuthError(cause instanceof Error ? cause.message : "無法設定或驗證 HQ 密碼。"); }
+    finally { setAuthBusy(false); }
+  };
+
+  const exportBranchList = () => {
+    try {
+      const contents = serializeHqBranchList(branches);
+      const url = URL.createObjectURL(new Blob([contents], { type: "application/json;charset=utf-8" }));
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `orangepos-hq-branches-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      setNotice("分店清單 JSON 已匯出；檔案含 HQ 配對金鑰，請以機密資料保存。"); setError("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "匯出失敗。"); }
+  };
+
+  const importBranchList = () => {
+    const picker = document.createElement("input"); picker.type = "file"; picker.accept = ".json,application/json";
+    picker.onchange = () => {
+      const file = picker.files?.[0]; if (!file) return;
+      if (file.size > 1_000_000) { setError("HQ 分店清單檔案超過 1 MB。"); return; }
+      void file.text().then((contents) => {
+        const imported = parseHqBranchList(contents);
+        setBranches((current) => {
+          const merged = new Map(current.map((item) => [item.branchId, item]));
+          imported.forEach((item) => merged.set(item.branchId, item));
+          const next = [...merged.values()].sort((a, b) => a.branchId.localeCompare(b.branchId));
+          persistBindings(next); return next;
+        });
+        setConnectionState({}); setNotice(`已匯入 ${imported.length} 家分店，並依 ID 合併到目前清單。`); setError("");
+      }).catch((cause) => setError(cause instanceof Error ? cause.message : "匯入 HQ 分店清單失敗。"));
+    };
+    picker.click();
+  };
 
   const addBinding = useCallback((code: string) => {
     try {
@@ -101,6 +158,25 @@ export function PeerHqDashboard() {
     picker.click();
   };
 
+  const businessGroup = (branchId: string) => {
+    const match = branchId.match(/^op-([a-z0-9]+)-/i);
+    return match ? `業務 ${match[1].toUpperCase()}` : "其他分店";
+  };
+  const businessOptions = [...new Set(branches.map((branch) => businessGroup(branch.branchId)))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
+  const filteredBranches = branches
+    .filter((branch) => businessFilter === "all" || businessGroup(branch.branchId) === businessFilter)
+    .filter((branch) => statusFilter === "all" || connectionState[branch.branchId]?.state !== "online" || connectionState[branch.branchId]?.status?.acceptingOrders === false)
+    .sort((a, b) => {
+      const rank = (branch: BranchIdentity) => {
+        const connection = connectionState[branch.branchId];
+        return connection?.state !== "online" ? 0 : connection.status?.acceptingOrders ? 2 : 1;
+      };
+      return rank(a) - rank(b) || a.branchId.localeCompare(b.branchId);
+    });
+  const openCount = branches.filter((branch) => connectionState[branch.branchId]?.state === "online" && connectionState[branch.branchId]?.status?.acceptingOrders).length;
+  const pausedCount = branches.filter((branch) => connectionState[branch.branchId]?.state === "online" && connectionState[branch.branchId]?.status?.acceptingOrders === false).length;
+  const offlineCount = branches.length - openCount - pausedCount;
+
   const scanBranches = useCallback(async () => {
     if (!branches.length || busy) return;
     const generation = ++scanGeneration.current;
@@ -117,11 +193,11 @@ export function PeerHqDashboard() {
         peer!.once("error", (cause) => { window.clearTimeout(timeout); reject(cause); });
       });
       const connection = peer;
-      const results = await Promise.all(branches.map((branch) => new Promise<[string, BranchConnection]>((resolve) => {
+      const queryBranch = (branch: BranchIdentity) => new Promise<[string, BranchConnection]>((resolve) => {
         let settled = false;
         let received = false;
         let dataConnection: DataConnection | null = null;
-        const timer = window.setTimeout(() => finish({ state: "offline", checkedAt: new Date().toISOString() }), 7000);
+        const timer = window.setTimeout(() => finish({ state: "offline", checkedAt: new Date().toISOString() }), 5_000);
         const finish = (result: BranchConnection) => {
           if (settled) return;
           settled = true;
@@ -132,7 +208,7 @@ export function PeerHqDashboard() {
         try {
           dataConnection = connection.connect(branch.branchId, { reliable: true });
           dataConnection.on("open", () => {
-            try { dataConnection?.send({ type: "HQ_HELLO", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey: branch.hqKey }); }
+            try { dataConnection?.send({ type: "PING_STATUS", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey: branch.hqKey }); }
             catch { finish({ state: "offline", checkedAt: new Date().toISOString() }); }
           });
           dataConnection.on("data", (raw) => {
@@ -147,7 +223,12 @@ export function PeerHqDashboard() {
         } catch {
           finish({ state: "offline", checkedAt: new Date().toISOString() });
         }
-      })));
+      });
+      const results: Array<[string, BranchConnection]> = [];
+      for (let index = 0; index < branches.length; index += 5) {
+        if (generation !== scanGeneration.current) break;
+        results.push(...await Promise.all(branches.slice(index, index + 5).map(queryBranch)));
+      }
       if (generation === scanGeneration.current) {
         setConnectionState(Object.fromEntries(results));
         setNotice(`巡店檢查完成：${results.filter(([, result]) => result.state === "online").length}／${branches.length} 家回應。`);
@@ -172,16 +253,31 @@ export function PeerHqDashboard() {
     setConnectionState((current) => { const next = { ...current }; delete next[branchId]; return next; });
   };
 
+  if (authView !== "unlocked") return <ScrollView style={s.root} contentContainerStyle={s.content}>
+    <View style={s.hero}><Text style={s.eyebrow}>ORANGE POINT · HQ</Text><Text style={s.title}>總部巡店看板</Text>
+      <Text style={s.copy}>{authView === "setup" ? "首次使用請設定 HQ 本機管理密碼。" : "請輸入 HQ 本機管理密碼以解鎖看板。"}</Text>
+      <Text style={s.warning}>密碼只用於此瀏覽器的本機 UI 解鎖，不能替代伺服器身份驗證，也不能防止裝置持有人清除或修改本機資料。密碼以 Web Crypto PBKDF2 雜湊保存，不保存明文。</Text>
+    </View>
+    <View style={s.card}><Text style={s.sectionTitle}>{authView === "setup" ? "設定管理密碼" : "解鎖 HQ 看板"}</Text>
+      <TextInput value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="輸入 8–128 字元密碼" style={s.input}/>
+      {authView === "setup" && <TextInput value={passwordConfirm} onChangeText={setPasswordConfirm} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="再次輸入密碼確認" style={s.input}/>}
+      <Pressable accessibilityRole="button" disabled={authBusy || password.length < 8 || (authView === "setup" && passwordConfirm.length < 8)} onPress={() => void submitPassword()} style={[s.button, s.primary, (authBusy || password.length < 8 || (authView === "setup" && passwordConfirm.length < 8)) && s.disabled]}><Text style={s.primaryText}>{authBusy ? "處理中…" : authView === "setup" ? "設定密碼並進入" : "解鎖"}</Text></Pressable>
+      {!!authError && <Text accessibilityRole="alert" style={s.error}>{authError}</Text>}
+    </View>
+  </ScrollView>;
+
   return <ScrollView style={s.root} contentContainerStyle={s.content}>
     <View style={s.hero}>
       <Text style={s.eyebrow}>ORANGE POINT · HQ</Text>
       <Text style={s.title}>總部巡店看板</Text>
       <Text style={s.copy}>透過分店固定 Peer ID 查詢只讀營運摘要；本看板不會寫入分店 POS，也不會接收訂單明細或顧客聯絡資料。</Text>
-      <Text style={s.warning}>連線仍依賴 PeerJS signaling；部分 NAT 網路可能需要 TURN。分店 ID 是公開識別資訊；HQ 配對金鑰只應分享給授權總部裝置。</Text>
+      <Text style={s.warning}>連線仍依賴 PeerJS signaling；部分 NAT 網路可能需要 TURN。分店 ID 是公開識別資訊；HQ 配對金鑰只應分享給授權總部裝置。</Text><Pressable accessibilityRole="button" onPress={() => { setPassword(""); setPasswordConfirm(""); setAuthError(""); setAuthView("locked"); }} style={s.button}><Text style={s.buttonText}>鎖定 HQ 看板</Text></Pressable>
     </View>
 
     <View style={s.card}>
       <Text style={s.sectionTitle}>加入分店</Text>
+      <View style={s.actions}><Pressable accessibilityRole="button" disabled={!branches.length} onPress={exportBranchList} style={[s.button, !branches.length && s.disabled]}><Text style={s.buttonText}>匯出分店清單 JSON</Text></Pressable><Pressable accessibilityRole="button" onPress={importBranchList} style={s.button}><Text style={s.buttonText}>匯入分店清單 JSON</Text></Pressable></View>
+      <Text style={s.warning}>匯出檔包含分店 HQ 配對金鑰，可用於其他 HQ 裝置；請勿公開分享。匯入會按分店 ID 合併，若同 ID 已存在則以匯入資料更新。</Text>
       <Text style={s.hint}>從分店主機貼上總部綁定碼，或掃描主機提供的綁定 QR。綁定碼包含分店 ID、顯示名稱及 HQ 配對金鑰；請勿公開分享。</Text>
       <TextInput value={bindingText} onChangeText={setBindingText} placeholder="貼上完整 JSON 總部綁定碼" multiline style={s.textArea} autoCapitalize="none" />
       <View style={s.actions}>
@@ -194,14 +290,19 @@ export function PeerHqDashboard() {
 
     <View style={s.card}>
       <View style={s.headingRow}><View><Text style={s.sectionTitle}>分店狀態（{branches.length}）</Text><Text style={s.hint}>狀態由各店主機即時回覆，離線或未回應會標示為未連線。</Text></View><Pressable accessibilityRole="button" disabled={!branches.length || busy} onPress={() => void scanBranches()} style={[s.button, s.primary, (!branches.length || busy) && s.disabled]}><Text style={s.primaryText}>{busy ? "檢查中…" : "重新檢查全部"}</Text></Pressable></View>
-      {!branches.length ? <Text style={s.empty}>尚未加入分店；請先匯入或掃描分店綁定碼。</Text> : branches.map((branch) => {
+      {branches.length > 0 ? <>
+        <View style={s.metrics}><View style={s.metric}><Text style={s.metricValue}>{openCount}</Text><Text style={s.metricLabel}>營業中</Text></View><View style={s.metric}><Text style={s.metricValue}>{pausedCount}</Text><Text style={s.metricLabel}>暫停接單</Text></View><View style={s.metric}><Text style={s.metricValue}>{offlineCount}</Text><Text style={s.metricLabel}>未營業／離線</Text></View></View>
+        <Text style={s.fieldLabel}>業務篩選</Text><View style={s.filters}><Pressable onPress={() => setBusinessFilter("all")} style={[s.filterButton, businessFilter === "all" && s.filterActive]}><Text style={[s.filterText, businessFilter === "all" && s.filterTextActive]}>全部業務</Text></Pressable>{businessOptions.map((group) => <Pressable key={group} onPress={() => setBusinessFilter(group)} style={[s.filterButton, businessFilter === group && s.filterActive]}><Text style={[s.filterText, businessFilter === group && s.filterTextActive]}>{group}</Text></Pressable>)}</View>
+        <Text style={s.fieldLabel}>營業狀態</Text><View style={s.filters}><Pressable onPress={() => setStatusFilter("all")} style={[s.filterButton, statusFilter === "all" && s.filterActive]}><Text style={[s.filterText, statusFilter === "all" && s.filterTextActive]}>全部狀態</Text></Pressable><Pressable onPress={() => setStatusFilter("abnormal")} style={[s.filterButton, statusFilter === "abnormal" && s.filterActive]}><Text style={[s.filterText, statusFilter === "abnormal" && s.filterTextActive]}>僅看未營業異常</Text></Pressable></View>
+      </> : null}
+      {!branches.length ? <Text style={s.empty}>尚未加入分店；請先匯入或掃描分店綁定碼。</Text> : filteredBranches.map((branch) => {
         const connection = connectionState[branch.branchId] ?? { state: "idle" as const };
         const status = connection.status;
-        const dotColor = connection.state === "online" ? C.green : connection.state === "checking" ? C.yellow : connection.state === "offline" ? C.red : C.muted;
-        const label = connection.state === "online" ? "在線" : connection.state === "checking" ? "檢查中" : connection.state === "offline" ? "未連線" : "尚未檢查";
+        const dotColor = connection.state === "online" ? (status?.acceptingOrders ? C.green : C.yellow) : connection.state === "checking" ? C.yellow : connection.state === "offline" ? C.red : C.muted;
+        const label = connection.state === "online" ? (status?.acceptingOrders ? "營業中" : "暫停接單") : connection.state === "checking" ? "檢查中" : connection.state === "offline" ? "未營業／離線" : "尚未檢查";
         return <View key={branch.branchId} style={s.branchCard}>
           <View style={s.branchHeading}>
-            <View style={s.branchNameBlock}><View style={[s.dot, { backgroundColor: dotColor }]} /><View style={{ flex: 1 }}><Text style={s.branchName}>{branch.displayName}</Text><Text style={s.branchId}>ID／Peer：{branch.branchId} · {label}</Text></View></View>
+            <View style={s.branchNameBlock}><View style={[s.dot, { backgroundColor: dotColor }]} /><View style={{ flex: 1 }}><Text style={s.branchName}>{branch.displayName}</Text><Text style={s.branchId}>{businessGroup(branch.branchId)} · ID／Peer：{branch.branchId} · {label}</Text></View></View>
             <Pressable accessibilityRole="button" onPress={() => removeBranch(branch.branchId)} style={s.remove}><Text style={s.removeText}>移除</Text></Pressable>
           </View>
           {status ? <View style={s.metrics}>
@@ -213,6 +314,7 @@ export function PeerHqDashboard() {
           {connection.checkedAt ? <Text style={s.lastCheck}>最後檢查：{new Date(connection.checkedAt).toLocaleTimeString("zh-TW", { hour12: false })}</Text> : null}
         </View>;
       })}
+      {!!branches.length && !filteredBranches.length ? <Text style={s.empty}>目前篩選條件下沒有分店。</Text> : null}
     </View>
     <Text style={s.footer}>顧客姓名、電話、取餐時間、訂單品項、末五碼與付款備註不會傳送至總部看板。</Text>
   </ScrollView>;
@@ -224,7 +326,7 @@ const s = StyleSheet.create({
   eyebrow: { color: C.orange, fontSize: 10, letterSpacing: 1.2, fontWeight: "900" }, title: { color: C.ink, fontSize: 22, fontWeight: "900" },
   copy: { color: "#514A43", fontSize: 13, lineHeight: 20 }, warning: { color: "#7C5B2A", fontSize: 11, lineHeight: 17 },
   card: { padding: 14, borderRadius: 14, backgroundColor: "white", borderWidth: 1, borderColor: C.line, gap: 10 }, sectionTitle: { color: C.ink, fontSize: 15, fontWeight: "900" },
-  hint: { color: C.muted, fontSize: 11, lineHeight: 17 }, textArea: { minHeight: 90, maxHeight: 180, padding: 11, borderWidth: 1, borderColor: C.line, borderRadius: 9, color: C.ink, backgroundColor: "#FFFEFC", fontSize: 12, textAlignVertical: "top" },
+  hint: { color: C.muted, fontSize: 11, lineHeight: 17 }, fieldLabel: { color: C.ink, fontSize: 11, fontWeight: "900" }, filters: { flexDirection: "row", flexWrap: "wrap", gap: 7 }, filterButton: { minHeight: 34, paddingHorizontal: 11, borderRadius: 18, borderWidth: 1, borderColor: C.line, justifyContent: "center", backgroundColor: "white" }, filterActive: { backgroundColor: C.orange, borderColor: C.orange }, filterText: { color: C.ink, fontSize: 11, fontWeight: "800" }, filterTextActive: { color: "white" }, input: { minHeight: 44, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFEFC", paddingHorizontal: 12, color: C.ink, fontSize: 14 }, textArea: { minHeight: 90, maxHeight: 180, padding: 11, borderWidth: 1, borderColor: C.line, borderRadius: 9, color: C.ink, backgroundColor: "#FFFEFC", fontSize: 12, textAlignVertical: "top" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 }, button: { minHeight: 42, justifyContent: "center", alignItems: "center", paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "white" },
   primary: { backgroundColor: C.orange, borderColor: C.orange }, disabled: { opacity: 0.5 }, buttonText: { color: C.ink, fontSize: 11, fontWeight: "800" }, primaryText: { color: "white", fontSize: 11, fontWeight: "900" },
   notice: { color: C.green, fontSize: 12, fontWeight: "800" }, error: { color: C.red, fontSize: 12, fontWeight: "800" }, headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 },

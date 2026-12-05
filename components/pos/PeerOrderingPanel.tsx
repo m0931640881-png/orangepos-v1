@@ -1,5 +1,5 @@
 import { StyleSheet, Text, View } from "react-native";
-import type { Order, PeerOrderingSettings, PosState } from "@/lib/pos/types";
+import type { Order, PeerFulfillmentStatus, PeerOrderingSettings, PosState } from "@/lib/pos/types";
 import type { PeerCustomerOrderSubmission } from "@/lib/pos/peer-ordering";
 
 export type PeerOrderingPanelProps = {
@@ -7,6 +7,7 @@ export type PeerOrderingPanelProps = {
   onSaveSettings(settings: PeerOrderingSettings): Promise<void>;
   onSubmitOrder(submission: PeerCustomerOrderSubmission): Promise<Order>;
   onConfirmPayment(orderId: string): Promise<void>;
+  onUpdateFulfillment(orderId: string, status: PeerFulfillmentStatus): Promise<void>;
   onExportBackup(): Promise<string>;
   onImportBackup(): Promise<string>;
 };

@@ -83,7 +83,7 @@ export type PeerProtocolMessage =
   | { type: "BRANCH_STATUS"; status: PeerBranchStatus }
   | { type: "MENU"; menu: PeerMenuSnapshot }
   | { type: "ORDER"; order: PeerCustomerOrderSubmission }
-  | { type: "ORDER_ACCEPTED"; clientRequestId: string; orderId: string; number: string; pickupNumber?: string; subtotal: number; fulfillmentStatus: "待接單" }
+  | { type: "ORDER_ACCEPTED"; clientRequestId: string; orderId: string; number: string; pickupNumber?: string; subtotal: number; fulfillmentStatus: import("./types").PeerFulfillmentStatus }
   | { type: "ORDER_REJECTED"; clientRequestId: string; reason: string }
   | { type: "HOST_STATUS"; message: string };
 

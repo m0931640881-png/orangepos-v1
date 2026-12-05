@@ -7,6 +7,7 @@ import type { Order } from "@/lib/pos/types";
 type Props = {
   orders: Order[];
   onAccept: (orderId: string) => Promise<void>;
+  onUpdateFulfillment?: (orderId: string, status: import("@/lib/pos/types").PeerFulfillmentStatus) => Promise<void>;
 };
 
 function orderTime(value: string) {
@@ -20,7 +21,7 @@ function orderPlace(order: Order) {
     .join(" · ");
 }
 
-export function QrOrders({ orders, onAccept }: Props) {
+export function QrOrders({ orders, onAccept, onUpdateFulfillment }: Props) {
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState(false);
@@ -104,6 +105,14 @@ export function QrOrders({ orders, onAccept }: Props) {
         >
           <Text style={styles.actionText}>{isBusy ? "載入中…" : accepted ? "↻　恢復收銀車" : "✓　確認接單並載入收銀"}</Text>
         </Pressable>
+        {order.p2pPayment && onUpdateFulfillment ? <View style={styles.fulfillmentBox}>
+          <Text style={styles.fulfillmentStatus}>履約：{order.fulfillmentStatus ?? "待接單"}</Text>
+          {order.fulfillmentStatus !== "已結案" ? <Pressable accessibilityRole="button" disabled={busyOrderId !== null} onPress={() => {
+            const next = order.fulfillmentStatus === "待接單" || !order.fulfillmentStatus ? "製作中" : order.fulfillmentStatus === "製作中" ? "已完成" : "已結案";
+            setBusyOrderId(order.id);
+            void onUpdateFulfillment(order.id, next).catch((cause) => setError(cause instanceof Error ? cause.message : "履約狀態更新失敗。" )).finally(() => setBusyOrderId(null));
+          }} style={[styles.fulfillmentAction, busyOrderId !== null && styles.disabled]}><Text style={styles.fulfillmentActionText}>{order.fulfillmentStatus === "待接單" || !order.fulfillmentStatus ? "開始製作" : order.fulfillmentStatus === "製作中" ? "已完成・通知取餐" : "已結案"}</Text></Pressable> : null}
+        </View> : null}
       </View>;
     }) : <View style={styles.empty}>
       <Text style={styles.emptyTitle}>目前沒有待處理掃碼訂單</Text>
@@ -132,6 +141,10 @@ const styles = StyleSheet.create({
   pendingText: { color: "#963B17" },
   acceptedText: { color: "#315E9E" },
   place: { color: "#5E5852", fontSize: 12, fontWeight: "800" },
+  fulfillmentBox: { gap: 7, padding: 10, borderRadius: 9, backgroundColor: "#F1F7F2" },
+  fulfillmentStatus: { color: "#345C40", fontSize: 12, fontWeight: "900" },
+  fulfillmentAction: { minHeight: 40, alignItems: "center", justifyContent: "center", borderRadius: 8, paddingHorizontal: 10, backgroundColor: "#278052" },
+  fulfillmentActionText: { color: "white", fontSize: 12, fontWeight: "900" },
   source: { color: "#8B4D2D", fontSize: 11, fontWeight: "900" },
   peerDetails: { padding: 9, gap: 4, borderRadius: 9, backgroundColor: "#F8F5F0" },
   peerDetail: { color: "#5E5852", fontSize: 11, fontWeight: "700" },

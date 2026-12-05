@@ -114,6 +114,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
   const [linePayNote, setLinePayNote] = useState("");
   const [orderPending, setOrderPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const [notificationInfo, setNotificationInfo] = useState("");
   const [paymentWarning, setPaymentWarning] = useState("");
   const connectionRef = useRef<DataConnection | null>(null);
   const requestIdRef = useRef("");
@@ -123,7 +124,11 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
   const fulfillmentRef = useRef<{ clientRequestId: string; orderId?: string; number?: string } | null>(null);
 
   useEffect(() => {
-    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) void navigator.serviceWorker.register("/peer-order-notifications-sw.js", { scope: "/" }).catch(() => undefined);
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) void navigator.serviceWorker.register("/peer-order-notifications-sw.js", { scope: "/" }).catch(() => setNotificationInfo("系統通知背景元件無法啟用；頁面內仍會顯示訂單狀態。"));
+    if (typeof Notification === "undefined") setNotificationInfo("此瀏覽器不支援系統通知；請保持訂單頁開啟查看取餐狀態。");
+    else if (Notification.permission === "denied") setNotificationInfo("系統通知權限目前已拒絕；請保持訂單頁開啟查看取餐狀態。");
+    else if (Notification.permission === "default") setNotificationInfo("送出訂單後會詢問是否允許取餐系統通知。");
+    else setNotificationInfo("系統通知已允許；仍建議保持訂單頁開啟以接收即時更新。");
   }, []);
 
   useEffect(() => {
@@ -193,6 +198,18 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
               if (tracked.fulfillmentStatus === "已完成") {
                 setNotice(`取餐提醒：訂單 ${tracked.pickupNumber || tracked.number} 已完成，請至櫃檯取餐。`);
                 try { navigator.vibrate?.([180, 80, 180]); } catch { /* vibration is optional */ }
+                try {
+                  const AudioContextConstructor = window.AudioContext;
+                  if (AudioContextConstructor) {
+                    const audio = new AudioContextConstructor();
+                    const oscillator = audio.createOscillator(); const gain = audio.createGain();
+                    oscillator.frequency.value = 880; gain.gain.value = 0.045;
+                    oscillator.connect(gain); gain.connect(audio.destination);
+                    if (audio.state === "suspended") void audio.resume();
+                    oscillator.start(); oscillator.stop(audio.currentTime + 0.18);
+                    oscillator.onended = () => { void audio.close().catch(() => undefined); };
+                  }
+                } catch { /* browser autoplay policy may block sound */ }
                 try { if (Notification.permission === "granted" && "serviceWorker" in navigator) void navigator.serviceWorker.ready.then((registration) => registration.showNotification("橘點 POS｜請取餐", { body: `取餐號 #${tracked.pickupNumber || tracked.number} 已完成。`, tag: `peer-order-${tracked.orderId}` })); } catch { /* permission/service worker may be unavailable */ }
               }
               else setNotice(`訂單 ${tracked.number} 目前狀態：${tracked.fulfillmentStatus}。`);
@@ -375,7 +392,9 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
       return;
     }
     if (!requestIdRef.current) requestIdRef.current = newClientRequestId();
-    if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission().catch(() => undefined);
+    if (typeof Notification === "undefined") setNotificationInfo("此瀏覽器不支援系統通知；訂單仍可送出，請保持頁面開啟。");
+    else if (Notification.permission === "default") void Notification.requestPermission().then((permission) => setNotificationInfo(permission === "granted" ? "已允許系統通知；完成取餐時會嘗試發出提醒。" : "未允許系統通知；訂單仍可送出，請保持頁面開啟查看取餐狀態。")).catch(() => setNotificationInfo("無法取得系統通知權限；訂單仍可送出，請保持頁面開啟。"));
+    else if (Notification.permission === "denied") setNotificationInfo("系統通知權限已拒絕；訂單仍可送出，請保持頁面開啟查看取餐狀態。");
     try { localStorage.setItem(`orangepos-peer-order:${peerId}`, JSON.stringify({ clientRequestId: requestIdRef.current })); } catch { /* order sending still works without storage */ }
     const payment: PeerPaymentSubmission = paymentMethod === "cash"
       ? { method: "cash" }
@@ -462,6 +481,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
         </View>
         {connectionError ? <Text accessibilityRole="alert" style={styles.errorBox}>{connectionError}</Text> : null}
         {hostMessage ? <Text accessibilityRole="alert" style={styles.warningBox}>{hostMessage}</Text> : null}
+        {notificationInfo ? <Text style={styles.notificationHint}>{notificationInfo}</Text> : null}
 
         {!menu ? (
           <View style={styles.stateCard}>
@@ -584,7 +604,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                   </View> : null}
                 </View>
 
-                {notice ? <Text accessibilityRole="alert" style={notice.startsWith("店家已收到") ? styles.successBox : styles.warningBox}>{notice}</Text> : null}
+                {notice ? <Text accessibilityRole="alert" style={(notice.startsWith("店家已收到") || notice.startsWith("取餐提醒")) ? styles.successBox : styles.warningBox}>{notice}</Text> : null}
                 <Pressable accessibilityRole="button" disabled={orderPending || cart.length === 0 || !menu || !connectionRef.current?.open} onPress={submitOrder} style={[styles.primaryButton, (orderPending || cart.length === 0 || !connectionRef.current?.open) && styles.buttonDisabled]}>
                   <Text style={styles.primaryButtonText}>{orderPending ? "等待店家回覆…" : requestIdRef.current ? "安全重試送出訂單" : "送出訂單"}</Text>
                 </Pressable>
@@ -636,6 +656,7 @@ const styles = StyleSheet.create({
   eyebrow: { fontSize: 12, color: "#bd4c2a", fontWeight: "800", letterSpacing: 1 },
   storeName: { fontSize: 29, lineHeight: 38, fontWeight: "900", color: "#28231f" },
   connectionLabel: { color: "#6e6962", fontSize: 13 },
+  notificationHint: { color: "#77716a", fontSize: 11, lineHeight: 16 },
   outlineButton: { borderWidth: 1, borderColor: "#dfd7cc", borderRadius: 12, minHeight: 44, justifyContent: "center", paddingHorizontal: 14 },
   outlineButtonText: { color: "#534b44", fontWeight: "700" },
   errorBox: { backgroundColor: "#fff0ed", color: "#a33220", borderColor: "#f0c2b8", borderWidth: 1, padding: 13, borderRadius: 12, lineHeight: 21 },

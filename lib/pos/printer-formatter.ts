@@ -190,6 +190,7 @@ function formatChoiceRows(
 }
 
 function formatReceiptContext(job: PrinterBatchJob): string {
+  if (job.order.p2pOrder && job.order.pickupNumber) return `${job.order.mode} 取餐號 #${cleanText(job.order.pickupNumber)}`;
   if (job.order.mode === "內用" && job.order.tableName)
     return `內用  ${cleanText(job.order.tableName)}`;
   if (job.order.mode === "電話")
@@ -227,7 +228,7 @@ function formatEscPos(job: PrinterBatchJob): string {
     kitchen: { ...defaults.kitchen, printerName: profile.receiptTitleSize ?? defaults.kitchen.printerName, items: profile.receiptItemSize ?? defaults.kitchen.items },
   };
   const feedLines = Math.max(0, Math.min(5, Math.trunc(profile.receiptTopFeedLines ?? 0)));
-  const lines: string[] = [`${ESC}@`, "\x1c&", LF.repeat(feedLines)];
+  const lines: string[] = [`${ESC}@`, ...(profile.fontMode === "utf8" ? [] : ["\x1c&"]), LF.repeat(feedLines)];
   const horizontalScale = (size: EscPosFontSize) => size === "doubleWidthHeight" ? 2 : 1;
   const lineSpacingCommand = () => `${ESC}3${String.fromCharCode(lineSpacingDots)}`;
   const line = (
@@ -274,7 +275,10 @@ function formatEscPos(job: PrinterBatchJob): string {
     if (visibility.receipt.orderContext) rowLine("receipt", "orderContext", formatReceiptContext(job), "doubleHeight", "center");
     if (visibility.receipt.source) rowLine("receipt", "source", `訂單來源：${sourceLabel}`);
     if (visibility.receipt.time) rowLine("receipt", "time", `時間：${formatTime(job.order.createdAt)}`, "standard", "left");
-    if (visibility.receipt.phone && job.order.mode === "電話" && phone) rowLine("receipt", "phone", `電話：${phone}`);
+    if (visibility.receipt.phone && (job.order.mode === "電話" || job.order.p2pOrder) && phone) rowLine("receipt", "phone", `電話：${phone}`);
+    if (job.order.p2pOrder && job.order.customerName) line(`取餐人：${cleanText(job.order.customerName)}`);
+    if (job.order.p2pOrder && job.order.pickupTime) line(`預計取餐：${cleanText(job.order.pickupTime)}`);
+    if (job.order.p2pOrder && job.order.paymentInfo) line(`付款方式：${cleanText(job.order.paymentInfo)}`);
     if (visibility.receipt.divider) dividerLine("receipt");
 
     const quantityWidth = Math.max(4, ...job.lines.map((item) => String(item.quantity).length));
@@ -321,9 +325,11 @@ function formatEscPos(job: PrinterBatchJob): string {
     if (visibility.receipt.paymentSummary) {
       const size = fontSizes.receipt.paymentSummary;
       const summaryColumns = Math.max(1, Math.floor(width / horizontalScale(size)));
-      const paymentSummary = job.order.precheckout
-        ? "付款：尚未結帳"
-        : rightAlign(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`, summaryColumns);
+      const paymentSummary = job.order.p2pOrder
+        ? "線上訂單"
+        : job.order.precheckout
+          ? "付款：尚未結帳"
+          : rightAlign(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`, summaryColumns);
       rowLine("receipt", "paymentSummary", paymentSummary, "doubleWidthHeight");
     }
     if (visibility.receipt.note && note) {
@@ -615,8 +621,8 @@ export function formatPrinterJobBytes(
   now = new Date(),
 ): Uint8Array {
   const payload = formatPrinterJob(job, now);
-  if (job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk")
-    return encodeGBK(payload);
+  if (job.profile.mode === "escpos" && job.profile.fontMode === "utf8") return new TextEncoder().encode(payload);
+  if (job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk") return encodeGBK(payload);
   return encodeBig5(payload);
 }
 

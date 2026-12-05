@@ -35,7 +35,7 @@ const auditEventSchema = z.object({
   employeeId: id,
   employeeName: z.string().min(1).max(200),
   role: employeeRoleSchema,
-  action: z.enum(["employee.create", "employee.disable", "employee.restore", "employee.role.change", "price.change", "order.checkout", "order.void", "order.return", "refund.record", "qr.reject", "handover.record", "settings.change", "backup.restore", "cash-drawer.command"]),
+  action: z.enum(["employee.create", "employee.disable", "employee.restore", "employee.role.change", "price.change", "order.checkout", "order.void", "order.return", "refund.record", "qr.reject", "handover.record", "settings.change", "backup.restore", "cash-drawer.command", "order.fulfillment"]),
   summary: z.string().max(2000),
   targetType: z.string().max(100).optional(),
   targetId: z.string().max(200).optional(),

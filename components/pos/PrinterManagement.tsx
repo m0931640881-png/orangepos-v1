@@ -1180,11 +1180,12 @@ export function PrinterManagement({
             option(
               "印表機字庫模式",
               draft.fontMode ?? "traditional-big5",
-              ["traditional-big5", "simplified-gbk", "raster"] as const,
+              ["traditional-big5", "simplified-gbk", "raster", "utf8"] as const,
               {
                 "traditional-big5": "台灣繁體（Big5）",
                 "simplified-gbk": "大陸簡體（繁轉簡＋GBK）",
                 raster: "光柵點陣（GS v 0）",
+                utf8: "UTF-8",
               },
               (fontMode) => patch({ fontMode }),
             )}

@@ -271,3 +271,18 @@ P2P 遠端履約狀態以 `Order.fulfillmentStatus` 單獨保存，不覆寫既�
 Web 出單沿用既有 `WebPrinterSession`、`formatPrinterJobBytes` 與 ESC/POS formatter。Bluetooth Classic RFCOMM/SPP 經 Android Chrome 138+ Web Serial；USB 使用 WebUSB Bulk OUT，僅在 HTTPS／使用者手勢／瀏覽器與裝置介面可用時嘗試。Web Bluetooth 是 BLE/GATT，不視作傳統 SPP。設定保存接單自動列印開關、58／80mm、Big5／UTF-8；自動列印預設關閉，逐單補印不受自動開關影響。收據納入取餐號、分店、取餐人／電話、建立與預計取餐時間、品項／客製、金額、付款方式及轉帳末五碼；formatter 走紙與切紙。成功僅表示 bytes 已交由瀏覽器傳輸 API，不等於實體出紙。日結 CSV／完整 JSON 備份已在既有 PeerOrderingPanel 提供，本輪沿用並檢查其連結與 schema 相容性，不重複另做。
 
 HQ 本機首次建立自訂管理密碼，使用 Web Crypto PBKDF2＋每裝置隨機 salt 保存驗證摘要；解鎖只作本機 UI lock，不是伺服器帳號或防篡改存取控制。綁定碼仍在 HQ 本機保存，並提供 JSON 清單匯出／匯入。巡店 ID 前綴導出業務分組，可篩選業務及未營業異常；`PING_STATUS` 每批最多同時探測 5 家，每次逾時 5 秒，回覆今日 P2P 接單數與營業狀態；離線紅燈店家置頂。狀態 API 只讀，不傳訂單明細或客戶個資。
+
+
+## HQ 本機解鎖、P2P 履約廣播與遠端收據列印（2026-12-05）
+
+HQ 管理密碼僅保護本機 UI，採 Web Crypto PBKDF2-SHA-256（含隨機 salt 與固定迭代參數）保存雜湊；不提供伺服器身份驗證。分店清單版本化 JSON 以 ID 合併、嚴格驗證，匯出包含敏感 HQ 配對金鑰。
+
+P2P 訂單履約狀態獨立於付款／銷售狀態。POS 保存成功後由 PeerJS host 透過 clientRequestId 對應連線，只傳送該訂單的狀態；客人頁在已完成時盡力提供畫面、震動、提示音與系統通知。遠端收據沿用 ESC/POS formatter 與 Web Serial RFCOMM/SPP／WebUSB session；自動列印預設關閉、只有使用者已配對並連線後才可使用，紙寬與 Big5／UTF-8 可選。傳輸 API 成功不代表印表機實際出紙。
+
+
+## HQ 巡店看板分組與狀態偵測（2026-12-05）
+
+- HQ 本機密碼使用 PBKDF2 salt/hash 驗證；店家清單 JSON 匯入先驗證並依分店 ID 合併，匯出含 HQ 配對金鑰時需視為機密。
+- HQ dashboard 依固定 Peer ID 的 `op-<前綴>-` 辨識業務組，提供業務與異常狀態篩選、營業／暫停／離線計數；狀態列按離線異常優先、暫停其次、正常營業最後排序。
+- 狀態掃描仍透過 PeerJS signaling 連線，並以 `PING_STATUS` 請求只讀狀態。每批最多連線五家，該批完成後才查下一批；每家五秒無回覆記離線。總掃描時間可能隨分店數及網路逾時而延長，不宣稱大量分店可在固定數秒內完成。
+- 回覆只提供分店辨識、點餐啟用狀態與今日 P2P 接單總數，不傳送顧客個資、付款識別資料或訂單明細；本機 HQ 密碼不是伺服器身份驗證。PeerJS 公網／跨 NAT 可達性與 Android Chrome 現場操作仍需實機驗收。

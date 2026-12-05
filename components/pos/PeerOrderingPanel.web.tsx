@@ -7,6 +7,7 @@ import {
   money,
   type Order,
   type PeerOrderingSettings,
+  type PeerFulfillmentStatus,
   type PosState,
   type PrinterBatchJob,
   type PrinterProfile,
@@ -37,6 +38,7 @@ export type PeerOrderingPanelProps = {
   onSaveSettings(settings: PeerOrderingSettings): Promise<void>;
   onSubmitOrder(submission: PeerCustomerOrderSubmission): Promise<Order>;
   onConfirmPayment(orderId: string): Promise<void>;
+  onUpdateFulfillment(orderId: string, status: PeerFulfillmentStatus): Promise<void>;
   onExportBackup(): Promise<string>;
   onImportBackup(): Promise<string>;
 };
@@ -57,7 +59,7 @@ const errorText = (cause: unknown) => cause instanceof Error ? cause.message : S
 const localDateString = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const asRecord = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
-export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConfirmPayment, onExportBackup, onImportBackup }: PeerOrderingPanelProps) {
+export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConfirmPayment, onUpdateFulfillment, onExportBackup, onImportBackup }: PeerOrderingPanelProps) {
   const [settings, setSettings] = useState<PeerOrderingSettings>(() => normalizePeerPaymentSettings(state.peerOrderingSettings ?? createDefaultPeerOrderingSettings()));
   const [identity, setIdentity] = useState<BranchIdentity | null>(() => getActiveBranchIdentity());
   const [branchNameDraft, setBranchNameDraft] = useState("");
@@ -76,6 +78,10 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   const [wakeLockLabel, setWakeLockLabel] = useState("尚未啟用");
   const stateRef = useRef(state);
   const submitRef = useRef(onSubmitOrder);
+  const settingsRef = useRef(settings);
+  const orderConnectionsRef = useRef(new Map<string, Set<DataConnection>>());
+  const lastBroadcastStatusRef = useRef(new Map<string, string>());
+  const autoPrintedOrderIdsRef = useRef(new Set<string>());
   const peerRef = useRef<Peer | null>(null);
   const identityRef = useRef(identity);
   identityRef.current = identity;
@@ -96,7 +102,51 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   }, []);
 
   useEffect(() => { stateRef.current = state; }, [state]);
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+  useEffect(() => {
+    for (const order of state.orders) {
+      if (!order.p2pPayment || !order.clientRequestId) continue;
+      const status = order.fulfillmentStatus ?? "待接單";
+      const previous = lastBroadcastStatusRef.current.get(order.clientRequestId);
+      if (previous === status) continue;
+      const connections = orderConnectionsRef.current.get(order.clientRequestId);
+      if (!connections?.size) continue;
+      const message: PeerProtocolMessage = { type: "ORDER_STATUS", clientRequestId: order.clientRequestId, orderId: order.id, number: order.number, pickupNumber: order.pickupNumber, fulfillmentStatus: status };
+      for (const connection of connections) {
+        if (connection.open) { try { connection.send(message); } catch { /* disconnected customer */ } }
+      }
+      lastBroadcastStatusRef.current.set(order.clientRequestId, status);
+    }
+  }, [state.orders]);
   useEffect(() => { submitRef.current = onSubmitOrder; }, [onSubmitOrder]);
+
+  const transmitPeerOrder = async (order: Order): Promise<void> => {
+    const session = printerRef.current;
+    if (!session) throw new Error("請先連接 Web Serial（SPP）或 WebUSB 印表機；自動列印不會自行彈出裝置配對視窗。");
+    const current = stateRef.current;
+    if (!current) throw new Error("POS 本機資料尚未就緒。");
+    const payment = order.p2pPayment;
+    const paymentInfo = `${payment ? formatPeerPaymentMethod(payment.method) : "線上付款"}${payment?.method === "bank-transfer" && payment.transferLastFive ? ` 末五碼 ${payment.transferLastFive}` : ""}`;
+    const job: PrinterBatchJob = {
+      id: `peer-order-${order.id}`,
+      profile: { id: "peer-remote-order", name: "遠端訂單收據", mode: "escpos", connection: session.kind === "usb" ? "usb" : "bluetooth-spp", paperWidth: settingsRef.current.remoteOrderPaperWidth ?? 80, fontMode: settingsRef.current.remoteOrderEncoding === "UTF-8" ? "utf8" : "traditional-big5" },
+      order: { id: order.id, number: order.number, createdAt: order.createdAt, mode: order.mode, tableName: order.tableName, pickupNumber: order.pickupNumber, phoneNumber: order.phoneNumber, customerName: order.customerName, pickupTime: order.pickupTime, note: order.note, received: order.received, change: order.change, totalAmount: order.subtotal, storeName: identityRef.current?.displayName || current.merchantProfile?.businessName || "橘點 POS", sourceLabel: "線上點餐", p2pOrder: true, paymentInfo },
+      lines: order.lines.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) })),
+      printFullOrder: true,
+    };
+    const bytes = formatPrinterJobBytes(job);
+    const sent = await session.send(bytes);
+    if (sent !== bytes.byteLength) throw new Error(`列印資料未完整交給傳輸 API（${sent}/${bytes.byteLength} bytes）。`);
+    setNotice(`訂單 ${order.number} 的 ${sent} bytes 已交給 ${session.kind === "serial" ? "Web Serial" : "WebUSB"} 傳輸 API；不代表印表機已實際出紙。`);
+    setError("");
+  };
+
+  const requestManualReprint = async (order: Order) => {
+    setBusyAction(`reprint:${order.id}`); setError(""); setNotice("");
+    try { await transmitPeerOrder(order); }
+    catch (cause) { setError(`訂單 ${order.number} 補印未完成：${errorText(cause)}`); }
+    finally { setBusyAction(""); }
+  };
 
   const shareMenu = useCallback(() => {
     const menu = createPeerMenuSnapshot(stateRef.current, identityRef.current?.displayName);
@@ -209,7 +259,11 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
         if (record.type === "ORDER_STATUS_QUERY") {
           const requestId = typeof record.clientRequestId === "string" ? record.clientRequestId : "";
           const order = stateRef.current.orders.find((item) => item.clientRequestId === requestId && item.p2pPayment);
-          if (order) try { connection.send({ type: "ORDER_STATUS", clientRequestId: requestId, orderId: order.id, number: order.number, pickupNumber: order.pickupNumber, fulfillmentStatus: order.fulfillmentStatus ?? "待接單" } satisfies PeerProtocolMessage); } catch { /* connection closed */ }
+          if (order) {
+            const clients = orderConnectionsRef.current.get(requestId) ?? new Set<DataConnection>();
+            clients.add(connection); orderConnectionsRef.current.set(requestId, clients);
+            try { connection.send({ type: "ORDER_STATUS", clientRequestId: requestId, orderId: order.id, number: order.number, pickupNumber: order.pickupNumber, fulfillmentStatus: order.fulfillmentStatus ?? "待接單" } satisfies PeerProtocolMessage); } catch { /* connection closed */ }
+          }
           return;
         }
         if (record.type !== "ORDER") {
@@ -226,7 +280,13 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
           try {
             // The POS callback is the authority for product/choice validation, prices and payment state.
             const accepted = await submitRef.current(record.order as PeerCustomerOrderSubmission);
-            if (connection.open) connection.send({ type: "ORDER_ACCEPTED", clientRequestId, orderId: accepted.id, number: accepted.number, pickupNumber: accepted.pickupNumber, subtotal: accepted.subtotal, fulfillmentStatus: "待接單" } satisfies PeerProtocolMessage);
+            const clients = orderConnectionsRef.current.get(clientRequestId) ?? new Set<DataConnection>();
+            clients.add(connection); orderConnectionsRef.current.set(clientRequestId, clients);
+            if (connection.open) connection.send({ type: "ORDER_ACCEPTED", clientRequestId, orderId: accepted.id, number: accepted.number, pickupNumber: accepted.pickupNumber, subtotal: accepted.subtotal, fulfillmentStatus: accepted.fulfillmentStatus ?? "待接單" } satisfies PeerProtocolMessage);
+            if (settingsRef.current.autoPrintOnAccept && !autoPrintedOrderIdsRef.current.has(accepted.id)) {
+              autoPrintedOrderIdsRef.current.add(accepted.id);
+              void transmitPeerOrder(accepted).catch((printError) => setError(`遠端訂單已受理，但自動列印失敗：${errorText(printError)}。請檢查印表機連線並逐單補印。`));
+            }
           } catch (cause) {
             if (connection.open) {
               const reason = errorText(cause).slice(0, 500) || "店家目前無法接單，請稍後再試。";
@@ -236,7 +296,13 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
           }
         })();
       });
-      const removeConnection = () => { connectionsRef.current.delete(connection); };
+      const removeConnection = () => {
+        connectionsRef.current.delete(connection);
+        for (const [requestId, clients] of orderConnectionsRef.current) {
+          clients.delete(connection);
+          if (!clients.size) orderConnectionsRef.current.delete(requestId);
+        }
+      };
       connection.on("close", removeConnection);
       connection.on("error", (cause) => { setHostError(`顧客連線發生錯誤：${errorText(cause)}`); removeConnection(); });
     });
@@ -313,6 +379,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   }, []);
 
   const persistSettings = useCallback(async (next: PeerOrderingSettings) => {
+    settingsRef.current = next;
     setSettings(next);
     setSaving(true);
     setError("");
@@ -595,7 +662,16 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
               {line.choices.length > 0 && <Text style={styles.choiceText}>{line.choices.map((choice) => `${choice.groupName}：${choice.optionName}${choice.quantity > 1 ? ` ×${choice.quantity}` : ""}`).join("、")}</Text>}
             </View>)}</View>
             {!!order.note && <Text style={styles.orderMeta}>備註：{order.note}</Text>}
-            {payment.status !== "paid" && action(busyAction === `confirm:${order.id}` ? "確認中…" : "確認已收款", () => void confirmPayment(order), true, busyAction === `confirm:${order.id}`)}
+            <Text style={styles.orderMeta}>履約狀態：{order.fulfillmentStatus ?? "待接單"}</Text>
+            <View style={styles.actionRow}>
+              {order.fulfillmentStatus !== "已結案" ? action(order.fulfillmentStatus === "待接單" || !order.fulfillmentStatus ? "開始製作" : order.fulfillmentStatus === "製作中" ? "已完成・通知取餐" : "已結案", () => {
+                const nextStatus: PeerFulfillmentStatus = order.fulfillmentStatus === "待接單" || !order.fulfillmentStatus ? "製作中" : order.fulfillmentStatus === "製作中" ? "已完成" : "已結案";
+                setBusyAction(`fulfillment:${order.id}`);
+                void onUpdateFulfillment(order.id, nextStatus).catch((cause) => setError(`履約狀態更新失敗：${errorText(cause)}`)).finally(() => setBusyAction(""));
+              }, order.fulfillmentStatus === "製作中", busyAction === `fulfillment:${order.id}`) : null}
+              {action(busyAction === `reprint:${order.id}` ? "傳輸中…" : "補印此單", () => void requestManualReprint(order), false, busyAction === `reprint:${order.id}`)}
+              {payment.status !== "paid" && action(busyAction === `confirm:${order.id}` ? "確認中…" : "確認已收款", () => void confirmPayment(order), true, busyAction === `confirm:${order.id}`)}
+            </View>
           </View>;
         })}
       </View>
@@ -626,6 +702,9 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
         <Text style={styles.sectionTitle}>Android Chrome Web 印表機</Text>
         <Text style={styles.hint}>能力偵測：安全環境（HTTPS）{printerSupport.secureContext ? "可用" : "不足"} · Web Serial {printerSupport.serialAvailable ? "可用" : "未提供"} · WebUSB {printerSupport.usbAvailable ? "可用" : "未提供"}。</Text>
         <Text style={styles.hint}>{printerSupport.limitations}</Text>
+        {settingSwitch("遠端訂單接單後自動列印（預設關閉）", settings.autoPrintOnAccept ?? false, (autoPrintOnAccept) => patchSettings({ autoPrintOnAccept }))}
+        <Text style={styles.fieldLabel}>遠端收據紙寬</Text><View style={styles.actionRow}>{action(`58 mm${(settings.remoteOrderPaperWidth ?? 80) === 58 ? " ✓" : ""}`, () => patchSettings({ remoteOrderPaperWidth: 58 }), (settings.remoteOrderPaperWidth ?? 80) === 58)}{action(`80 mm${(settings.remoteOrderPaperWidth ?? 80) === 80 ? " ✓" : ""}`, () => patchSettings({ remoteOrderPaperWidth: 80 }), (settings.remoteOrderPaperWidth ?? 80) === 80)}</View>
+        <Text style={styles.fieldLabel}>收據編碼</Text><View style={styles.actionRow}>{action(`Big5${(settings.remoteOrderEncoding ?? "Big5") === "Big5" ? " ✓" : ""}`, () => patchSettings({ remoteOrderEncoding: "Big5" }), (settings.remoteOrderEncoding ?? "Big5") === "Big5")}{action(`UTF-8${settings.remoteOrderEncoding === "UTF-8" ? " ✓" : ""}`, () => patchSettings({ remoteOrderEncoding: "UTF-8" }), settings.remoteOrderEncoding === "UTF-8")}</View>
         <View style={styles.actionRow}>
           {action("連接 Web Serial（SPP）", () => void connectPrinter("serial"), true, busyAction === "printer:serial")}
           {action("連接 WebUSB", () => void connectPrinter("usb"), false, busyAction === "printer:usb")}

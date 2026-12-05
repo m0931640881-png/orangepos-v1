@@ -587,4 +587,31 @@ describe("共用印表機 formatter", () => {
     expect(hiddenKitchen).not.toContain("少辣");
     expect(hiddenKitchen).not.toContain("150");
   });
+
+  it("遠端收據包含取餐、聯絡、付款末五碼與品項，且 UTF-8 bytes 可還原", () => {
+    const remoteOrder = {
+      ...baseJob,
+      profile: { ...baseJob.profile, paperWidth: 80 as const, fontMode: "utf8" as const },
+      order: {
+        ...baseJob.order, mode: "外帶" as const, tableName: undefined, customerName: "王小明",
+        pickupNumber: "A01", pickupTime: "12:45", phoneNumber: "0912345678",
+        p2pOrder: true, paymentInfo: "銀行轉帳 末五碼 54321", sourceLabel: "線上點餐",
+      },
+    };
+    const command = formatPrinterJob(remoteOrder);
+    const bytes = formatPrinterJobBytes(remoteOrder);
+    expect(command).toContain("王小明");
+    expect(command).toContain("取餐號");
+    expect(command).toContain("電話：0912345678");
+    expect(command).toContain("預計取餐：12:45");
+    expect(command).toContain("付款方式：銀行轉帳 末五碼 54321");
+    expect(command).toContain("珍珠奶茶");
+    expect(new TextDecoder("utf-8").decode(bytes)).toBe(command);
+    expect(command.startsWith("\x1b@" )).toBe(true);
+  });
+
+  it("UTF-8 印表機不送 Big5 繁體字庫切換指令", () => {
+    const utf8 = formatPrinterJob({ ...baseJob, profile: { ...baseJob.profile, fontMode: "utf8" } });
+    expect(utf8.startsWith("\x1b@\x1c&")).toBe(false);
+  });
 });

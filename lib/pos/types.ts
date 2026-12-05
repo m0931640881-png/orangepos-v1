@@ -76,7 +76,7 @@ export type HandoverRecord = {
 };
 export type EmployeeRole = "owner" | "manager" | "cashier" | "viewer";
 export type Employee = { id: string; employeeNumber: string; name: string; active?: boolean; role?: EmployeeRole };
-export type AuditAction = "employee.create" | "employee.disable" | "employee.restore" | "employee.role.change" | "price.change" | "order.checkout" | "order.void" | "order.return" | "refund.record" | "qr.reject" | "handover.record" | "settings.change" | "backup.restore" | "cash-drawer.command";
+export type AuditAction = "employee.create" | "employee.disable" | "employee.restore" | "employee.role.change" | "price.change" | "order.checkout" | "order.void" | "order.return" | "refund.record" | "qr.reject" | "handover.record" | "settings.change" | "backup.restore" | "cash-drawer.command" | "order.fulfillment";
 export type AuditEvent = {
   id: string;
   occurredAt: string;
@@ -117,7 +117,7 @@ export const createDefaultProductLabelTemplate = (): ProductLabelTemplate => ({
   alignment: "left",
 });
 export type PrinterMode = "escpos" | "tspl";
-export type PrinterFontMode = "traditional-big5" | "simplified-gbk" | "raster";
+export type PrinterFontMode = "traditional-big5" | "simplified-gbk" | "raster" | "utf8";
 export type PrinterConnection = "usb" | "bluetooth-spp" | "network";
 export type PrinterOrderSource = "桌邊掃碼" | "線上點餐" | "現場點餐";
 export type EscPosFontSize = "standard" | "doubleHeight" | "doubleWidthHeight";
@@ -244,7 +244,7 @@ export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "uni
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
-  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean };
+  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
   delegatedFromName?: string;
@@ -453,7 +453,7 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
     const legacyItemSize: EscPosFontSize = source.receiptItemSize === "standard" || source.receiptItemSize === "doubleHeight" || source.receiptItemSize === "doubleWidthHeight" ? source.receiptItemSize : "doubleHeight";
     const legacyTitleWeight: EscPosFontWeight = source.receiptTitleWeight === "regular" ? "regular" : "bold";
     const legacyItemWeight: EscPosFontWeight = source.receiptItemWeight === "regular" ? "regular" : "bold";
-    const fontMode: PrinterFontMode = source.fontMode === "simplified-gbk" || source.fontMode === "raster" ? source.fontMode : "traditional-big5";
+    const fontMode: PrinterFontMode = source.fontMode === "simplified-gbk" || source.fontMode === "raster" || source.fontMode === "utf8" ? source.fontMode : "traditional-big5";
     const legacyLabelSize = typeof source.labelSize === "string" ? source.labelSize.match(/^(\d{1,3})x(\d{1,3})$/) : null;
     const boundedMm = (candidate: unknown, fallback: number, max: number) =>
       typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 1 && candidate <= max ? candidate : fallback;
