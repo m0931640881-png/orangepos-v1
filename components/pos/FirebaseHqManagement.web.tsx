@@ -6,6 +6,7 @@ import {
   createStoreAccount,
   listenStores,
   removeStoreDevice,
+  deleteStoreAccount,
   resetStoreDeviceBinding,
   readStoreMenuForExport,
   writeStoreMenu,
@@ -41,14 +42,14 @@ export function FirebaseHqManagement() {
   const [password, setPassword] = useState("");
   const [storeName, setStoreName] = useState("");
   const [maxDevices, setMaxDevices] = useState("1");
-  const [expiryDate, setExpiryDate] = useState("");
-  const [licenseDrafts, setLicenseDrafts] = useState<Record<string, { maxDevices: string; expiryDate: string }>>({});
+  const [licenseDrafts, setLicenseDrafts] = useState<Record<string, { maxDevices: string }>>({});
   const [menuActionStoreId, setMenuActionStoreId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [resettingStoreId, setResettingStoreId] = useState("");
   const [savingAuthorizationStoreId, setSavingAuthorizationStoreId] = useState("");
+  const [deletingStoreId, setDeletingStoreId] = useState("");
   const [deviceNameDrafts, setDeviceNameDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => listenStores(
@@ -66,12 +67,11 @@ export function FirebaseHqManagement() {
     setError("");
     setNotice("");
     try {
-      await withTimeout(createStoreAccount({ username, password, storeName, maxDevices: Number(maxDevices), expiryDate }), 5000, "建立分店 Firebase 帳號");
+      await withTimeout(createStoreAccount({ username, password, storeName, maxDevices: Number(maxDevices) }), 5000, "建立分店 Firebase 帳號");
       setUsername("");
       setPassword("");
       setStoreName("");
       setMaxDevices("1");
-      setExpiryDate("");
       setNotice("分店帳號已建立於 Firebase stores 節點。");
     } catch (cause) {
       setError(errorMessage(cause, "建立分店帳號失敗。"));
@@ -81,17 +81,34 @@ export function FirebaseHqManagement() {
   };
 
   const saveAuthorization = async (store: FirebaseStoreRecord) => {
-    const draft = licenseDrafts[store.storeId] ?? { maxDevices: String(store.maxDevices), expiryDate: store.expiryDate ?? "" };
+    const draft = licenseDrafts[store.storeId] ?? { maxDevices: String(store.maxDevices) };
     setSavingAuthorizationStoreId(store.storeId);
     setError("");
     setNotice("");
     try {
-      await withTimeout(updateStoreAuthorization(store.storeId, Number(draft.maxDevices), draft.expiryDate), 5000, "儲存分店台數與到期日");
-      setNotice(`${store.storeName} 的台數上限與授權到期日已更新。`);
+      await withTimeout(updateStoreAuthorization(store.storeId, Number(draft.maxDevices)), 5000, "儲存分店綁定台數");
+      setNotice(`${store.storeName} 的綁定台數上限已更新。`);
     } catch (cause) {
       setError(errorMessage(cause, "更新分店授權失敗。"));
     } finally {
       setSavingAuthorizationStoreId("");
+    }
+  };
+
+  const deleteAccount = async (store: FirebaseStoreRecord) => {
+    const confirmed = window.confirm(`確定要永久刪除『${store.storeName}』嗎？刪除後前台將立即強制登出且無法復原。`);
+    if (!confirmed) return;
+    setDeletingStoreId(store.storeId);
+    setError("");
+    setNotice("");
+    try {
+      await withTimeout(deleteStoreAccount(store.storeId), 5000, "刪除 Firebase 商家帳號與菜單");
+      setLicenseDrafts((current) => { const next = { ...current }; delete next[store.storeId]; return next; });
+      setNotice(`已永久刪除「${store.storeName}」帳號與分店菜單，前台會因帳號節點移除而立即登出。`);
+    } catch (cause) {
+      setError(errorMessage(cause, "刪除商家帳號失敗。"));
+    } finally {
+      setDeletingStoreId("");
     }
   };
 
@@ -236,7 +253,6 @@ export function FirebaseHqManagement() {
         <TextInput style={s.input} value={username} onChangeText={setUsername} placeholder="登入帳號" autoCapitalize="none" />
         <TextInput style={s.input} value={password} onChangeText={setPassword} placeholder="登入密碼（至少 4 位）" secureTextEntry autoCapitalize="none" />
         <TextInput style={s.input} value={maxDevices} onChangeText={setMaxDevices} placeholder="允許台數上限（預設 1）" keyboardType="number-pad" />
-        <TextInput style={s.input} value={expiryDate} onChangeText={setExpiryDate} placeholder="授權到期日（YYYY-MM-DD）" {...({ type: "date" } as any)} />
         <FeedbackPressable disabled={busy} onPress={() => void createAccount()} style={[s.button, s.primary, busy && s.disabled]}>
           <Text style={s.primaryText}>{busy ? "處理中…" : "建立帳號"}</Text>
         </FeedbackPressable>
@@ -269,17 +285,19 @@ export function FirebaseHqManagement() {
               <Switch value={store.enableScan} onValueChange={(value) => void toggleFlag(store, "enableScan", value)} />
             </View>
             <View style={s.subcard}>
-              <Text style={s.deviceBindingText}>已綁定 {store.boundDevices.length} / {store.maxDevices} 台 · 到期日：{store.expiryDate ?? "未設定"}{store.expiryDate ? `（剩餘 ${Math.max(0, Math.ceil((new Date(`${store.expiryDate}T23:59:59`).getTime() - Date.now()) / 86_400_000))} 天）` : ""}</Text>
-              <TextInput style={s.input} value={licenseDrafts[store.storeId]?.maxDevices ?? String(store.maxDevices)} onChangeText={(value) => setLicenseDrafts((current) => ({ ...current, [store.storeId]: { maxDevices: value, expiryDate: current[store.storeId]?.expiryDate ?? store.expiryDate ?? "" } }))} placeholder="允許設備台數" keyboardType="number-pad" />
-              <TextInput style={s.input} value={licenseDrafts[store.storeId]?.expiryDate ?? store.expiryDate ?? ""} onChangeText={(value) => setLicenseDrafts((current) => ({ ...current, [store.storeId]: { maxDevices: current[store.storeId]?.maxDevices ?? String(store.maxDevices), expiryDate: value } }))} placeholder="授權到期日（YYYY-MM-DD）" {...({ type: "date" } as any)} />
+              <Text style={s.deviceBindingText}>已綁定 {store.boundDevices.length} / {store.maxDevices} 台</Text>
+              <TextInput style={s.input} value={licenseDrafts[store.storeId]?.maxDevices ?? String(store.maxDevices)} onChangeText={(value) => setLicenseDrafts((current) => ({ ...current, [store.storeId]: { maxDevices: value } }))} placeholder="允許設備台數" keyboardType="number-pad" />
               <FeedbackPressable disabled={savingAuthorizationStoreId === store.storeId} onPress={() => void saveAuthorization(store)} style={[s.button, s.secondary, savingAuthorizationStoreId === store.storeId && s.disabled]}>
-                <Text style={s.secondaryText}>{savingAuthorizationStoreId === store.storeId ? "儲存中…" : "儲存台數與到期日"}</Text>
+                <Text style={s.secondaryText}>{savingAuthorizationStoreId === store.storeId ? "儲存中…" : "儲存綁定台數"}</Text>
               </FeedbackPressable>
             </View>
             <View style={s.deviceBindingRow}>
               <Text style={s.deviceBindingText}>{store.boundDevices.length ? `已綁定 ${store.boundDevices.length} 台設備` : "尚未綁定裝置"}</Text>
-              <FeedbackPressable disabled={!store.boundDevices.length || resettingStoreId === store.storeId} onPress={() => void resetDeviceBinding(store)} style={[s.button, s.danger, (!store.boundDevices.length || resettingStoreId === store.storeId) && s.disabled]}>
+              <FeedbackPressable disabled={!store.boundDevices.length || resettingStoreId === store.storeId || deletingStoreId === store.storeId} onPress={() => void resetDeviceBinding(store)} style={[s.button, s.danger, (!store.boundDevices.length || resettingStoreId === store.storeId || deletingStoreId === store.storeId) && s.disabled]}>
                 <Text style={s.dangerText}>{resettingStoreId === store.storeId ? "解除中…" : "重置／解除裝置綁定"}</Text>
+              </FeedbackPressable>
+              <FeedbackPressable disabled={deletingStoreId === store.storeId} onPress={() => void deleteAccount(store)} style={[s.button, s.deleteAccountButton, deletingStoreId === store.storeId && s.disabled]}>
+                <Text style={s.deleteAccountText}>{deletingStoreId === store.storeId ? "刪除中…" : "刪除帳號"}</Text>
               </FeedbackPressable>
             </View>
             <View style={s.actionRow}>
@@ -329,6 +347,8 @@ const s = StyleSheet.create({
   buttonText: { color: C.ink, fontWeight: "800", fontSize: 11 },
   danger: { borderColor: "#E6C4C0", backgroundColor: "#FFF4F2" },
   dangerText: { color: C.red, fontSize: 11, fontWeight: "900" },
+  deleteAccountButton: { backgroundColor: "#B42318", borderColor: "#941D16" },
+  deleteAccountText: { color: "white", fontSize: 11, fontWeight: "900" },
   disabled: { opacity: 0.5 },
   notice: { color: C.green, fontWeight: "800", fontSize: 11, lineHeight: 16 },
   error: { color: C.red, fontWeight: "800", fontSize: 11, lineHeight: 16 },

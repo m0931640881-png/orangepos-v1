@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { seedState } from "./seed";
-import { classifyDeviceBinding, findStoreByCredentials, hasActiveConnections, isStoreAccountActive, isStoreLeaseExpired, isValidExpiryDate, isValidSharedMenu, mergeRemoteMenuPreservingLocalImages, needsDefaultSharedMenu, normalizeBoundDevices, parseSharedMenuJson, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu } from "./firebase-realtime-model";
+import { classifyDeviceBinding, findStoreByCredentials, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, mergeRemoteMenuPreservingLocalImages, needsDefaultSharedMenu, normalizeBoundDevices, parseSharedMenuJson, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu } from "./firebase-realtime-model";
 
 const defaultMenu: FirebaseSharedMenu = {
   categories: seedState.categories,
@@ -25,6 +25,7 @@ describe("Firebase Realtime Database data model", () => {
 
   it("treats either explicit disabled flag as inactive while accepting either active flag", () => {
     expect(isStoreAccountActive({ isActive: true })).toBe(true);
+    expect(isStoreAccountActive({ isActive: true, expiry_date: "2000-01-01" })).toBe(true);
     expect(isStoreAccountActive({ enabled: true })).toBe(true);
     expect(isStoreAccountActive({ isActive: true, enabled: false })).toBe(false);
     expect(isStoreAccountActive({ isActive: false, enabled: true })).toBe(false);
@@ -54,17 +55,13 @@ describe("Firebase Realtime Database data model", () => {
     expect(classifyDeviceBinding(42, "device-a")).toBe("other-device");
   });
 
-  it("normalizes current and legacy device bindings and validates lease dates", () => {
+  it("normalizes current and legacy device bindings", () => {
     expect(normalizeBoundDevices({ bound_device_id: "legacy-device", bound_device_at: 123 })).toEqual([
       { deviceId: "legacy-device", deviceName: "舊版已綁定裝置", boundAt: 123 },
     ]);
     expect(normalizeBoundDevices({ bound_devices: [{ device_id: "tablet-1", device_name: "櫃台機", bound_at: 456 }] })).toEqual([
       { deviceId: "tablet-1", deviceName: "櫃台機", boundAt: 456 },
     ]);
-    expect(isValidExpiryDate("2027-02-28")).toBe(true);
-    expect(isValidExpiryDate("2027-02-30")).toBe(false);
-    expect(isStoreLeaseExpired("2027-01-01", new Date(2027, 0, 2))).toBe(true);
-    expect(isStoreLeaseExpired("2027-01-02", new Date(2027, 0, 2))).toBe(false);
   });
 
   it("serializes only categories, products and modifier groups, excluding POS state and unrelated fields", () => {

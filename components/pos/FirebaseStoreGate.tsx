@@ -2,7 +2,6 @@ import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { authorizeStoreDeviceChange, connectStorePresence, listenStoreMenu, readStoreAccountStatus, setStoreOpen, StoreDeviceAlreadyBoundError, StoreDeviceLimitError, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime.web";
-import { isStoreLeaseExpired } from "@/lib/pos/firebase-realtime-model";
 import { getOrCreateDeviceId } from "@/lib/pos/device-id";
 import { withTimeout } from "@/lib/pos/timeout";
 import { clearLocalFirebaseStoreInfo, saveLocalFirebaseStoreInfo } from "@/lib/pos/firebase-store-session";
@@ -40,10 +39,6 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       forceLogout("此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。");
       return false;
     }
-    if (isStoreLeaseExpired(latest.expiryDate)) {
-      forceLogout(`您的系統授權已於 ${latest.expiryDate} 到期，請聯繫總部續約。`);
-      return false;
-    }
     const allowed = latest.boundDevices.length ? latest.boundDevices.some((item) => item.deviceId === deviceId) : latest.boundDeviceId === deviceId;
     if (!allowed) {
       forceLogout("此裝置的綁定已被總部或新裝置取代，POS 已自動登出。");
@@ -61,21 +56,12 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     return connectStorePresence(subscribedStoreId, (next) => {
       if (!isSessionRevisionCurrent(subscribedRevision)) return;
       if (!next || !next.isActive) { forceLogout("此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。"); return; }
-      if (isStoreLeaseExpired(next.expiryDate)) { forceLogout(`您的系統授權已於 ${next.expiryDate} 到期，請聯繫總部續約。`); return; }
       const allowed = next.boundDevices.length ? next.boundDevices.some((item) => item.deviceId === deviceId) : next.boundDeviceId === deviceId;
       if (!allowed) { forceLogout("此裝置的綁定已被總部或新裝置取代，POS 已自動登出。"); return; }
       void saveLocalFirebaseStoreInfo(next).catch((cause) => setError(`分店資料本機保存失敗：${cause instanceof Error ? cause.message : "未知錯誤"}`));
       setStore(next);
     }, (cause) => setError(`Firebase 連線失敗：${cause.message}`));
   }, [store?.storeId, deviceId, forceLogout, isSessionRevisionCurrent]);
-  useEffect(() => {
-    if (!store?.expiryDate) return;
-    const timer = setInterval(() => {
-      if (!isStoreLeaseExpired(store.expiryDate)) return;
-      forceLogout(`您的系統授權已於 ${store.expiryDate} 到期，請聯繫總部續約。`);
-    }, 60_000);
-    return () => clearInterval(timer);
-  }, [store?.storeId, store?.expiryDate, forceLogout]);
   useEffect(() => { if (!store) return; return listenStoreMenu(store.storeId, setMenu, (cause) => setError(`分店菜單同步失敗：${cause.message}`)); }, [store?.storeId]);
 
   const acceptLogin = async (record: FirebaseStoreRecord) => {
@@ -90,7 +76,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   const value = useMemo<FirebaseSession | null>(() => store ? ({ store, menu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, setOpen: async (open) => { if (!(await ensureStoreActive())) return; await withTimeout(setStoreOpen(store.storeId, open), 5000, "更新 Firebase 營業狀態"); }, logout }) : null, [store, menu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive]);
 
   if (!store) return <View style={s.root}><View style={s.card}>
-    <Text style={s.title}>商家系統登入</Text><Text style={s.copy}>請輸入系統配發的商家帳號與密碼，不需手動輸入 Firebase ID。停用、授權過期或網路不可用時無法登入。</Text>
+    <Text style={s.title}>商家系統登入</Text><Text style={s.copy}>請輸入系統配發的商家帳號與密碼，不需手動輸入 Firebase ID。停用或網路不可用時無法登入。</Text>
     <Text style={s.label}>商家帳號</Text><TextInput autoCapitalize="none" autoCorrect={false} value={username} onChangeText={setUsername} placeholder="商家帳號" style={s.input}/>
     <Text style={s.label}>商家密碼</Text><TextInput secureTextEntry autoCapitalize="none" value={password} onChangeText={setPassword} placeholder="商家密碼" style={s.input}/>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}{!!notice && <Text style={s.notice}>{notice}</Text>}

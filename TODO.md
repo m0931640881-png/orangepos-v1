@@ -327,13 +327,15 @@
 - [x] HQ 與分店 Excel 共用同一精簡 `.xlsx` 結構：商品清單工作表含分類、品項名稱、售價與客製群組；客製選項工作表含群組、選項、加價、必選／多選及適用商品；不匯出圖片、成本或庫存。保留舊版「分類／商品／金額」三欄匯入相容。
 - [x] HQ 提供 XLSX 匯入／匯出及空白 Excel 菜單範本下載；Firebase 菜單投影不再寫入 `imageUri`。分店同步依商品 ID 優先、分類名稱＋品項名稱後備，合併本機圖片。
 - [x] 驗證：`pnpm check`、`pnpm test -- --run`（54 passed、389 passed、1 skipped）與 `git diff --check` 通過；`pnpm build:web` 與 Cloudflare Pages 靜態 ZIP 產生成功。僅 Web 靜態匯出警告既有 `@noble/hashes/crypto.js` exports 與 Web push listener 支援訊息。
-- [ ] 本輪尚未完成多裝置上限／裝置管理面板、到期日與剩餘天數控管、HQ 雲端 Master Password 管理／授權換機流程、雲端狀態燈號及手動同步按鈕；前版單一裝置欄位不代表多裝置需求完成。
+- [ ] 本輪尚未完成多裝置上限／裝置管理面板、HQ 雲端 Master Password 管理／授權換機流程、雲端狀態燈號及手動同步按鈕；前版單一裝置欄位不代表多裝置需求完成。本專案不再提供授權到期日功能。
 - [ ] 本輪未建置 Android APK、未部署網站；原生 APK build／實機驗收與獨立需求待後續處理。
 
 
 ## 商家帳號刪除／停用即時撤銷與操作前檢查（2026-12-06）
 - [x] 前台持續監聽 Firebase `stores/{storeId}`；節點刪除（快照 `null`）、`isActive === false` 或 `enabled === false` 都視為帳號撤銷，立即清除登入 key 與本機商家摘要、清空 Gate session 並返回「商家系統登入」。提示為「此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。」；原生使用 `Alert.alert`，Web 使用 `window.alert`。
-- [x] 結帳保存訂單之前、Firebase 每店菜單套用及 Peer 菜單同步之前，即時重新讀取商家帳號；不存在／停用／到期／裝置授權撤銷時阻擋操作並登出，Firebase 狀態讀取失敗時採 fail-closed，不保存交易或菜單更新。營業狀態更新亦走同一檢查。 Firebase 讀取前後與 SQLite transaction 開始／提交邊界均比對 session 世代；presence listener 也綁定建立時的世代，登出、租約逾期或切換登入後，舊查詢或舊 listener 不得復活 Gate，失效中的結帳／菜單交易會回滾。
-- [x] 新增商家狀態旗標、Firebase null 快照、原生／Web Gate 提示與登出清理、結帳與菜單同步守門回歸測試。
-- [x] 驗證：`pnpm check` 通過；`pnpm test` 為 57 個測試檔通過、401 passed／1 個既有 skipped；`pnpm build:web` 成功；`git diff --check` 通過。Web build 只有既有 `@noble/hashes/crypto.js` exports 解析 fallback 與 Web push listener 支援提示。
-- [ ] 本輪未建置 Android APK、未部署網站、未另產 Cloudflare Pages ZIP；原生 Alert 與商家狀態實際斷線／撤銷尚未在 Android 實機驗收。
+- [x] 結帳保存訂單之前、Firebase 每店菜單套用及 Peer 菜單同步之前，即時重新讀取商家帳號；不存在／停用／裝置授權撤銷時阻擋操作並登出，Firebase 狀態讀取失敗時採 fail-closed，不保存交易或菜單更新。營業狀態更新亦走同一檢查。Firebase 讀取前後與 SQLite transaction 開始／提交邊界均比對 session 世代；presence listener 也綁定建立時的世代，登出或切換登入後，舊查詢或舊 listener 不得復活 Gate，失效中的結帳／菜單交易會回滾。
+- [x] 全面移除授權到期日：HQ 新增商家表單、商家卡片、商家型別、本機 session、建立／台數更新及登入／綁定／操作前驗證均不再顯示或檢查到期日；舊 Firebase 日期值會被忽略，帳號啟用且存在即可繼續登入與作業。台數按鈕顯示「儲存綁定台數」。
+- [x] HQ 商家卡片在解除裝置綁定旁提供醒目紅色「刪除帳號」按鈕，依指定文字二次確認；以單次多路徑更新永久刪除 Firebase `stores/{ID}` 與 `store_menus/{ID}`，並讀回確認兩個節點均不存在。Presence listener 使用商家節點交易，避免刪除競態時把已刪帳號重新建立。
+- [x] 新增商家狀態旗標、Firebase null 快照、原生／Web Gate 提示與登出清理、永久刪除雙節點、刪除競態保護、結帳與菜單同步守門回歸測試；完整 `pnpm test` 為 57 個測試檔通過、403 passed／1 個既有 skipped，`pnpm check` 與 `git diff --check` 通過。
+- [x] 執行 `pnpm build:web` 並將 `web-dist` 內容打包為 Cloudflare 靜態 ZIP；`unzip -t` 通過且 `index.html` 位於 ZIP 根目錄。僅有既有 `@noble/hashes/crypto.js` exports fallback 與 Web push listener 支援提示。
+- [ ] Android APK 未在 Sandbox 建置：Expo 專案的 APK 發佈建置須由使用者透過 Manus Dashboard 的 Android APK build action 執行；目前只完成原生 TypeScript 程式修改，尚無新 APK／實機 1–2 秒撤銷延遲驗收。本輪未部署網站。

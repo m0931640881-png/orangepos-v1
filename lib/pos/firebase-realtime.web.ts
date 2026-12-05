@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { getDatabase, get, onValue, onDisconnect, push, ref, remove, runTransaction, serverTimestamp, set, update } from "firebase/database";
-import { findStoreByCredentials, hasActiveConnections, isStoreAccountActive, isStoreLeaseExpired, isValidExpiryDate, isValidSharedMenu, needsDefaultSharedMenu, normalizeBoundDevices, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
+import { findStoreByCredentials, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, needsDefaultSharedMenu, normalizeBoundDevices, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
 
 export const FIREBASE_DATABASE_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
 const config = {
@@ -35,7 +35,6 @@ function toStoreRecord(storeId: string, raw: Record<string, unknown>): FirebaseS
     boundDeviceAt: typeof raw.bound_device_at === "number" && Number.isFinite(raw.bound_device_at) ? raw.bound_device_at : undefined,
     boundDevices: normalizeBoundDevices(raw),
     maxDevices: Number.isSafeInteger(raw.max_devices) && Number(raw.max_devices) >= 1 ? Number(raw.max_devices) : 1,
-    expiryDate: typeof raw.expiry_date === "string" && isValidExpiryDate(raw.expiry_date) ? raw.expiry_date : undefined,
     updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : undefined,
     lastSeen: typeof raw.lastSeen === "number" ? raw.lastSeen : undefined,
     connections,
@@ -58,13 +57,12 @@ export async function readStoreAccountStatus(storeId: string): Promise<FirebaseS
   return toStoreRecord(key(storeId), raw as Record<string, unknown>);
 }
 
-export async function createStoreAccount(input: { username: string; password: string; storeName: string; maxDevices: number; expiryDate: string }) {
+export async function createStoreAccount(input: { username: string; password: string; storeName: string; maxDevices: number }) {
   const username = input.username.trim();
   const password = input.password;
   const storeName = input.storeName.trim();
   if (!username || password.length < 4 || !storeName) throw new Error("請填寫分店名稱、登入帳號及至少 4 位登入密碼。");
   if (!Number.isSafeInteger(input.maxDevices) || input.maxDevices < 1 || input.maxDevices > 100) throw new Error("允許台數上限須為 1 到 100 的整數。");
-  if (!isValidExpiryDate(input.expiryDate)) throw new Error("請輸入有效到期日，格式為 YYYY-MM-DD。");
   const storesSnapshot = await get(ref(firebaseDatabase, "stores"));
   const stores = storesSnapshot.val() as Record<string, Record<string, unknown>> | null;
   if (Object.values(stores ?? {}).some((store) => typeof store.username === "string" && store.username.trim().toLowerCase() === username.toLowerCase())) {
@@ -75,12 +73,11 @@ export async function createStoreAccount(input: { username: string; password: st
   const target = ref(firebaseDatabase, `stores/${storeId}`);
   const current = await get(target);
   if (current.exists()) throw new Error("無法產生唯一分店代碼，請稍後重試。");
-  await set(target, { storeId, username, password, storeName, max_devices: input.maxDevices, expiry_date: input.expiryDate, bound_devices: [], isActive: true, enableScan: false, online: false, isOpen: false, updatedAt: serverTimestamp() });
+  await set(target, { storeId, username, password, storeName, max_devices: input.maxDevices, bound_devices: [], isActive: true, enableScan: false, online: false, isOpen: false, updatedAt: serverTimestamp() });
 }
 
-export async function updateStoreAuthorization(storeId: string, maxDevices: number, expiryDate: string): Promise<void> {
+export async function updateStoreAuthorization(storeId: string, maxDevices: number): Promise<void> {
   if (!Number.isSafeInteger(maxDevices) || maxDevices < 1 || maxDevices > 100) throw new Error("允許台數上限須為 1 到 100 的整數。");
-  if (!isValidExpiryDate(expiryDate)) throw new Error("請輸入有效到期日，格式為 YYYY-MM-DD。");
   const result = await runTransaction(ref(firebaseDatabase, `stores/${key(storeId)}`), (value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
     const current = value as Record<string, unknown>;
@@ -91,7 +88,6 @@ export async function updateStoreAuthorization(storeId: string, maxDevices: numb
     return {
       ...current,
       max_devices: maxDevices,
-      expiry_date: expiryDate,
       bound_devices: remaining,
       bound_device_id: legacyStillBound ? current.bound_device_id : newest?.deviceId ?? null,
       bound_device_at: legacyStillBound ? current.bound_device_at ?? null : newest?.boundAt ?? null,
@@ -130,8 +126,6 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
     const current = value as Record<string, unknown>;
     if (!isStoreAccountActive(current) || typeof current.username !== "string" || current.username.trim().toLowerCase() !== username.trim().toLowerCase() || current.password !== password) return;
-    const expiryDate = typeof current.expiry_date === "string" && isValidExpiryDate(current.expiry_date) ? current.expiry_date : undefined;
-    if (isStoreLeaseExpired(expiryDate)) return;
     const devices = normalizeBoundDevices(current);
     if (devices.some((device) => device.deviceId === deviceId)) return;
     const maxDevices = Number.isSafeInteger(current.max_devices) && Number(current.max_devices) >= 1 ? Number(current.max_devices) : 1;
@@ -149,8 +143,6 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
   const raw = latest as Record<string, unknown>;
   if (!isStoreAccountActive(raw)) throw new Error("此分店帳號已停用，請聯絡總部。");
   if (typeof raw.username !== "string" || raw.username.trim().toLowerCase() !== username.trim().toLowerCase() || raw.password !== password) throw new Error("登入資訊已變更，請重新輸入帳號密碼。");
-  const expiryDate = typeof raw.expiry_date === "string" && isValidExpiryDate(raw.expiry_date) ? raw.expiry_date : undefined;
-  if (isStoreLeaseExpired(expiryDate)) throw new Error(`您的系統授權已於 ${expiryDate} 到期，請聯繫總部續約。`);
   const boundDevices = normalizeBoundDevices(raw);
   if (!boundDevices.some((device) => device.deviceId === deviceId)) {
     const maxDevices = Number.isSafeInteger(raw.max_devices) && Number(raw.max_devices) >= 1 ? Number(raw.max_devices) : 1;
@@ -182,6 +174,21 @@ export async function authorizeStoreDeviceChange(storeId: string, username: stri
   }
   if (masterPassword !== configuredMasterPassword) throw new Error("管理員萬用密碼錯誤。");
   return bindStoreDevice(storeId, username, password, deviceId, true);
+}
+
+/** Atomically deletes this merchant account and its independent Firebase menu. */
+export async function deleteStoreAccount(storeId: string): Promise<void> {
+  const storeKey = key(storeId);
+  if (!storeKey) throw new Error("商家 ID 無效，未執行刪除。");
+  await update(ref(firebaseDatabase), {
+    [`stores/${storeKey}`]: null,
+    [`store_menus/${storeKey}`]: null,
+  });
+  const [storeSnapshot, menuSnapshot] = await Promise.all([
+    get(ref(firebaseDatabase, `stores/${storeKey}`)),
+    get(ref(firebaseDatabase, `store_menus/${storeKey}`)),
+  ]);
+  if (storeSnapshot.exists() || menuSnapshot.exists()) throw new Error("Firebase 尚未確認商家與菜單節點均已刪除，請重試。");
 }
 
 export async function resetStoreDeviceBinding(storeId: string): Promise<void> {
@@ -246,7 +253,6 @@ export function connectStorePresence(storeId: string, onStoreChanged: (store: Fi
   const storePath = `stores/${key(storeId)}`;
   const storeRef = ref(firebaseDatabase, storePath);
   const connectionsRef = ref(firebaseDatabase, `${storePath}/connections`);
-  const onlineRef = ref(firebaseDatabase, `${storePath}/online`);
   const unsubscribeStore = onValue(storeRef, (snapshot) => {
     const raw = snapshot.val() as Record<string, unknown> | null;
     onStoreChanged(raw && typeof raw === "object" && !Array.isArray(raw) ? toStoreRecord(key(storeId), raw) : null);
@@ -254,8 +260,12 @@ export function connectStorePresence(storeId: string, onStoreChanged: (store: Fi
   const unsubscribePresence = onValue(connectionsRef, (snapshot) => {
     const connections = snapshot.val() as Record<string, unknown> | null;
     const online = hasActiveConnections(connections);
-    // Keep the convenience field consistent while deriving the actual UI state from connections.
-    void runTransaction(onlineRef, (current) => current === online ? undefined : online).catch(onError);
+    // Transaction on the account parent: if HQ deleted the merchant, never recreate a child node.
+    void runTransaction(storeRef, (value: unknown) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      const current = value as Record<string, unknown>;
+      return current.online === online ? undefined : { ...current, online };
+    }).catch(onError);
   }, onError);
   let connectionRef: ReturnType<typeof ref> | null = null;
   const unsubscribeConnection = onValue(ref(firebaseDatabase, ".info/connected"), (snapshot) => {
@@ -263,8 +273,22 @@ export function connectStorePresence(storeId: string, onStoreChanged: (store: Fi
     const ownConnection = push(connectionsRef);
     connectionRef = ownConnection;
     void onDisconnect(ownConnection).remove()
-      .then(() => set(ownConnection, { connectedAt: serverTimestamp() }))
-      .then(() => update(storeRef, { online: true, lastSeen: serverTimestamp() }))
+      .then(() => runTransaction(storeRef, (value: unknown) => {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return;
+        const current = value as Record<string, unknown>;
+        const rawConnections = current.connections;
+        const connections = rawConnections && typeof rawConnections === "object" && !Array.isArray(rawConnections)
+          ? rawConnections as Record<string, unknown> : {};
+        return {
+          ...current,
+          connections: { ...connections, [ownConnection.key ?? ""]: { connectedAt: serverTimestamp() } },
+          online: true,
+          lastSeen: serverTimestamp(),
+        };
+      }))
+      .then((result) => {
+        if (!result.committed && !result.snapshot.exists()) connectionRef = null;
+      })
       .catch((error: unknown) => onError(error instanceof Error ? error : new Error("無法建立分店在線狀態。")));
   }, onError);
   return () => {

@@ -8,7 +8,6 @@ export type LocalFirebaseStoreInfo = {
   isActive: boolean;
   enableScan: boolean;
   maxDevices: number;
-  expiryDate?: string;
 };
 
 export async function saveLocalFirebaseStoreInfo(info: LocalFirebaseStoreInfo): Promise<void> {
@@ -18,7 +17,6 @@ export async function saveLocalFirebaseStoreInfo(info: LocalFirebaseStoreInfo): 
     isActive: info.isActive,
     enableScan: info.enableScan,
     maxDevices: info.maxDevices,
-    ...(info.expiryDate ? { expiryDate: info.expiryDate } : {}),
   };
   const serialized = JSON.stringify(safeInfo);
   if (Platform.OS === "web") {

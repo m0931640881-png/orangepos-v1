@@ -7,6 +7,7 @@ const firebase = read("../lib/pos/firebase-realtime.web.ts");
 const database = read("../lib/pos/database.ts");
 const nativeGate = read("../components/pos/FirebaseStoreGate.tsx");
 const webGate = read("../components/pos/FirebaseStoreGate.web.tsx");
+const hq = read("../components/pos/FirebaseHqManagement.web.tsx");
 const pos = read("../app/(tabs)/index.tsx");
 
 const revokedMessage = "此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。";
@@ -23,6 +24,22 @@ describe("商家帳號刪除／停用即時撤銷", () => {
     expect(firebase).toContain("onStoreChanged: (store: FirebaseStoreRecord | null)");
     expect(firebase).toContain("onStoreChanged(raw && typeof raw === \"object\" && !Array.isArray(raw) ? toStoreRecord(key(storeId), raw) : null)");
     expect(firebase).toContain("export async function readStoreAccountStatus(storeId: string)");
+  });
+
+  it("總店可二次確認並原子刪除商家帳號與該店專屬菜單", () => {
+    expect(firebase).toContain("export async function deleteStoreAccount(storeId: string)");
+    expect(firebase).toContain("[`stores/${storeKey}`]: null");
+    expect(firebase).toContain("[`store_menus/${storeKey}`]: null");
+    expect(hq).toContain("確定要永久刪除『${store.storeName}』嗎？刪除後前台將立即強制登出且無法復原。");
+    expect(hq).toContain("刪除帳號");
+    expect(hq).toContain("deleteStoreAccount(store.storeId)");
+  });
+
+  it("移除所有到期日檢查，且連線狀態交易不會重建已刪除商家節點", () => {
+    expect(firebase).not.toContain("expiry_date");
+    expect(model).not.toContain("expiryDate");
+    expect(firebase).toContain("runTransaction(storeRef");
+    expect(firebase).toContain("if (!value || typeof value !== \"object\" || Array.isArray(value)) return;");
   });
 
   it("原生與 Web Gate 清除 session 摘要並將強制登出訊息呈現給使用者", () => {

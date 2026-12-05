@@ -13,7 +13,6 @@ export type FirebaseStoreRecord = {
   boundDeviceAt?: number;
   boundDevices: FirebaseBoundDevice[];
   maxDevices: number;
-  expiryDate?: string;
   updatedAt?: number;
   lastSeen?: number;
   connections?: Record<string, unknown>;
@@ -67,19 +66,6 @@ export function normalizeBoundDevices(raw: Record<string, unknown>): FirebaseBou
     }];
   }
   return [];
-}
-
-export function isValidExpiryDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
-
-export function isStoreLeaseExpired(expiryDate: string | undefined, now = new Date()): boolean {
-  if (!expiryDate || !isValidExpiryDate(expiryDate)) return false;
-  const today = `${now.getFullYear().toString().padStart(4, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  return expiryDate < today;
 }
 
 export function isValidSharedMenu(value: unknown): value is FirebaseSharedMenu {
