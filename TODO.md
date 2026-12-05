@@ -336,6 +336,7 @@
 - [x] 結帳保存訂單之前、Firebase 每店菜單套用及 Peer 菜單同步之前，即時重新讀取商家帳號；不存在／停用／裝置授權撤銷時阻擋操作並登出，Firebase 狀態讀取失敗時採 fail-closed，不保存交易或菜單更新。營業狀態更新亦走同一檢查。Firebase 讀取前後與 SQLite transaction 開始／提交邊界均比對 session 世代；presence listener 也綁定建立時的世代，登出或切換登入後，舊查詢或舊 listener 不得復活 Gate，失效中的結帳／菜單交易會回滾。
 - [x] 全面移除授權到期日：HQ 新增商家表單、商家卡片、商家型別、本機 session、建立／台數更新及登入／綁定／操作前驗證均不再顯示或檢查到期日；舊 Firebase 日期值會被忽略，帳號啟用且存在即可繼續登入與作業。台數按鈕顯示「儲存綁定台數」。
 - [x] HQ 商家卡片在解除裝置綁定旁提供醒目紅色「刪除帳號」按鈕，依指定文字二次確認；以單次多路徑更新永久刪除 Firebase `stores/{ID}` 與 `store_menus/{ID}`，並讀回確認兩個節點均不存在。Presence listener 使用商家節點交易，避免刪除競態時把已刪帳號重新建立。
-- [x] 新增商家狀態旗標、Firebase null 快照、原生／Web Gate 提示與登出清理、永久刪除雙節點、刪除競態保護、結帳與菜單同步守門回歸測試；完整 `pnpm test` 為 57 個測試檔通過、403 passed／1 個既有 skipped，`pnpm check` 與 `git diff --check` 通過。
-- [x] 執行 `pnpm build:web` 並將 `web-dist` 內容打包為 Cloudflare 靜態 ZIP；`unzip -t` 通過且 `index.html` 位於 ZIP 根目錄。僅有既有 `@noble/hashes/crypto.js` exports fallback 與 Web push listener 支援提示。
+- [x] 每張 HQ 商家卡在名稱下方顯示「商家 ID、商家名稱、登入帳號、登入密碼」，密碼預設明文；「複製帳密」可複製四欄完整資訊，成功提示不回顯密碼值。
+- [x] 新增撤銷與商家卡片欄位／複製帳密回歸測試；完整 `pnpm test` 為 58 個測試檔通過、405 passed／1 個既有 skipped，`pnpm check` 與 `git diff --check` 通過。
+- [x] 最新 `pnpm build:web` 成功並打包 Cloudflare 靜態 ZIP；`unzip -t` 通過且 `index.html` 位於 ZIP 根目錄。僅有既有 `@noble/hashes/crypto.js` exports fallback 與 Web push listener 支援提示。
 - [ ] Android APK 未在 Sandbox 建置：Expo 專案的 APK 發佈建置須由使用者透過 Manus Dashboard 的 Android APK build action 執行；目前只完成原生 TypeScript 程式修改，尚無新 APK／實機 1–2 秒撤銷延遲驗收。本輪未部署網站。

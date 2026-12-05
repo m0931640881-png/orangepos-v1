@@ -95,6 +95,23 @@ export function FirebaseHqManagement() {
     }
   };
 
+  const copyStoreCredentials = async (store: FirebaseStoreRecord) => {
+    const credentials = [
+      `商家 ID：${store.storeId}`,
+      `商家名稱：${store.storeName}`,
+      `登入帳號：${store.username}`,
+      `登入密碼：${store.password}`,
+    ].join("\n");
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(credentials);
+      setError("");
+      setNotice(`「${store.storeName}」的商家帳密已複製。`);
+    } catch {
+      setError("無法複製帳密；請在商家資料區手動選取並複製。");
+    }
+  };
+
   const deleteAccount = async (store: FirebaseStoreRecord) => {
     const confirmed = window.confirm(`確定要永久刪除『${store.storeName}』嗎？刪除後前台將立即強制登出且無法復原。`);
     if (!confirmed) return;
@@ -265,7 +282,7 @@ export function FirebaseHqManagement() {
             <View style={s.storeHead}>
               <View style={s.storeIdentity}>
                 <Text style={s.storeTitle}>{store.storeName}</Text>
-                <Text style={s.storeMeta}>{store.storeId} · 登入帳號 {store.username}</Text>
+                <Text style={s.storeMeta}>商家資料與即時狀態</Text>
               </View>
               <View style={s.badgeStack}>
                 <View style={[s.statusBadge, store.online ? s.onlineBadge : s.offlineBadge]}>
@@ -277,6 +294,18 @@ export function FirebaseHqManagement() {
                   <Text style={s.badgeText}>{store.isOpen ? "營業中" : "已打烊"}</Text>
                 </View>
               </View>
+            </View>
+            <View style={s.merchantInfo}>
+              <View style={s.merchantInfoHead}>
+                <Text style={s.merchantInfoTitle}>商家資料</Text>
+                <FeedbackPressable onPress={() => void copyStoreCredentials(store)} style={[s.button, s.copyButton]}>
+                  <Text style={s.copyButtonText}>複製帳密</Text>
+                </FeedbackPressable>
+              </View>
+              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>商家 ID</Text><Text selectable style={s.merchantInfoValue}>{store.storeId}</Text></View>
+              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>商家名稱</Text><Text selectable style={s.merchantInfoValue}>{store.storeName}</Text></View>
+              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>登入帳號</Text><Text selectable style={s.merchantInfoValue}>{store.username}</Text></View>
+              <View style={s.merchantInfoRow}><Text style={s.merchantInfoLabel}>登入密碼</Text><Text selectable style={s.merchantInfoPassword}>{store.password || "（未設定）"}</Text></View>
             </View>
             <View style={s.switchRow}>
               <Text style={s.switchText}>帳號啟用</Text>
@@ -349,6 +378,15 @@ const s = StyleSheet.create({
   dangerText: { color: C.red, fontSize: 11, fontWeight: "900" },
   deleteAccountButton: { backgroundColor: "#B42318", borderColor: "#941D16" },
   deleteAccountText: { color: "white", fontSize: 11, fontWeight: "900" },
+  merchantInfo: { padding: 10, gap: 6, borderRadius: 9, borderWidth: 1, borderColor: "#E8C9B8", backgroundColor: "#FFF9F5" },
+  merchantInfoHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 2 },
+  merchantInfoTitle: { color: C.ink, fontSize: 12, fontWeight: "900" },
+  merchantInfoRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, flexWrap: "wrap" },
+  merchantInfoLabel: { minWidth: 68, color: C.muted, fontSize: 11, fontWeight: "800" },
+  merchantInfoValue: { flex: 1, color: C.ink, fontSize: 11, fontWeight: "700" },
+  merchantInfoPassword: { flex: 1, color: "#8F1D16", fontSize: 12, fontWeight: "900" },
+  copyButton: { minHeight: 30, borderColor: "#E8AF92", backgroundColor: "#FFF1E9" },
+  copyButtonText: { color: "#8E3818", fontSize: 10, fontWeight: "900" },
   disabled: { opacity: 0.5 },
   notice: { color: C.green, fontWeight: "800", fontSize: 11, lineHeight: 16 },
   error: { color: C.red, fontWeight: "800", fontSize: 11, lineHeight: 16 },
