@@ -1,8 +1,12 @@
-import { useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { sendHandoverEmail } from "@/lib/pos/handover-email";
-import { buildCurrentShiftReport, buildHandoverReport, formatRevenuePeriodLabel, type RevenuePeriod } from "@/lib/pos/revenue";
-import { money, type EmailRecipientGroups, type HandoverRecord, type Order } from "@/lib/pos/types";
+import { buildCurrentShiftReport, buildHandoverReport, formatRevenuePeriodLabel, getRevenuePeriodBounds, type RevenuePeriod } from "@/lib/pos/revenue";
+import { queryLocalOrders } from "@/lib/pos/database";
+import { money, type EmailRecipientGroups, type HandoverRecord, type MerchantProfile, type Order, type PrinterProfile } from "@/lib/pos/types";
+import { buildShiftReport, createShiftReportSample, type ShiftSettlementReport } from "@/lib/pos/shift-report-formatter";
+import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
+import { ShiftReportPreview } from "./ShiftReportPreview";
 
 const C = {
   orange: "#F15A24",
@@ -24,9 +28,11 @@ const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
 
 type Props = {
-  orders: Order[];
   handoverRecords: HandoverRecord[];
   emailGroups: EmailRecipientGroups;
+  printerProfiles?: PrinterProfile[];
+  merchantProfile?: MerchantProfile;
+  currentEmployeeName?: string;
   onRecordHandover: (record: HandoverRecord) => Promise<void>;
   onEmailGroupsChange: (groups: EmailRecipientGroups) => void;
   onHandoverComplete?: () => void;
@@ -95,6 +101,67 @@ function parseRecipients(value: string): { recipients: string[]; invalid: string
   };
 }
 
+function shiftTimeLabel(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "未記錄";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function liveShiftPrintData(
+  report: ReturnType<typeof buildCurrentShiftReport>,
+  orders: Order[],
+  handoverRecords: HandoverRecord[],
+  merchantProfile?: MerchantProfile,
+  employeeName?: string,
+  closedAt = new Date(),
+): ShiftSettlementReport {
+  const salesEvents = report.events.filter((event) => event.kind === "銷售");
+  const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
+  const shiftOrders = orders.filter((order) => salesOrderIds.has(order.id));
+  const paymentTotals = new Map<string, { count: number; amount: number }>();
+  for (const order of shiftOrders) {
+    for (const payment of order.payments ?? []) {
+      const name = payment.method.trim() || "其他";
+      const entry = paymentTotals.get(name) ?? { count: 0, amount: 0 };
+      paymentTotals.set(name, { count: entry.count + 1, amount: entry.amount + payment.amount });
+    }
+  }
+  const sourceTotals = new Map<string, { count: number; amount: number }>();
+  for (const event of salesEvents) {
+    const name = event.source === "qr" ? "桌邊掃碼" : "現場點餐";
+    const entry = sourceTotals.get(name) ?? { count: 0, amount: 0 };
+    sourceTotals.set(name, { count: entry.count + 1, amount: entry.amount + event.amount });
+  }
+  const sameDayHandovers = handoverRecords.filter((record) => {
+    const date = new Date(record.recordedAt);
+    return date.getFullYear() === closedAt.getFullYear() && date.getMonth() === closedAt.getMonth() && date.getDate() === closedAt.getDate();
+  }).length;
+  const dayCode = `${closedAt.getFullYear()}${String(closedAt.getMonth() + 1).padStart(2, "0")}${String(closedAt.getDate()).padStart(2, "0")}`;
+  const refundEvents = report.events.filter((event) => event.kind !== "銷售");
+  const payments = [...paymentTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) }));
+  const cashSales = payments.filter((payment) => payment.name.includes("現金")).reduce((sum, payment) => sum + payment.amount, 0);
+  return {
+    storeName: merchantProfile?.businessName?.trim() || "橘點 POS",
+    shiftNumber: `SH-${dayCode}-${String(sameDayHandovers + 1).padStart(2, "0")}`,
+    handoverStaff: employeeName?.trim() || "未記錄",
+    shiftStart: shiftTimeLabel(report.startAt),
+    shiftEnd: shiftTimeLabel(closedAt.toISOString()),
+    transactionCount: report.settledOrderCount,
+    salesTotal: Math.round(report.salesAmount),
+    discountTotal: null,
+    reversalCount: refundEvents.length,
+    reversalAmount: Math.round(report.reversalAmount + report.itemReturnAmount),
+    netRevenue: Math.round(report.netRevenue),
+    paymentMethods: payments,
+    orderSources: [...sourceTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) })),
+    openingCash: null,
+    cashSales: payments.length ? cashSales : null,
+    cashRefunds: null,
+    expectedCash: null,
+  };
+}
+
 function MetricCard({ label, value, detail, tone = "default" }: { label: string; value: string; detail?: string; tone?: "default" | "orange" | "green" | "danger" }) {
   const toneStyle = tone === "orange" ? styles.metricOrange : tone === "green" ? styles.metricGreen : tone === "danger" ? styles.metricDanger : null;
   const valueStyle = tone === "orange" ? styles.metricValueOrange : tone === "green" ? styles.metricValueGreen : tone === "danger" ? styles.metricValueDanger : null;
@@ -107,17 +174,59 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordHandover, onEmailGroupsChange, onHandoverComplete }: Props) {
+export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, onRecordHandover, onEmailGroupsChange, onHandoverComplete }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
+  const [reportOrders, setReportOrders] = useState<Order[]>([]);
+  const [orderQueryLoading, setOrderQueryLoading] = useState(true);
+  const [orderQueryError, setOrderQueryError] = useState("");
+  const [queryRetry, setQueryRetry] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerDate, setPickerDate] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [notice, setNotice] = useState("");
+  const [handoverChoiceOpen, setHandoverChoiceOpen] = useState(false);
   const recordGuard = useRef(false);
-  const report = useMemo(() => buildHandoverReport(orders, period, anchor, handoverRecords), [orders, period, anchor, handoverRecords]);
-  const shiftReport = useMemo(() => buildCurrentShiftReport(orders, new Date(), handoverRecords), [orders, handoverRecords]);
+  const orderQueryRanges = useMemo(() => {
+    const now = new Date();
+    const periodBounds = getRevenuePeriodBounds(anchor, period);
+    const shift = buildCurrentShiftReport([], now, handoverRecords);
+    const ranges = [{ startAt: periodBounds.start.toISOString(), endBefore: periodBounds.end.toISOString() }];
+    if (Date.parse(shift.startAt) < periodBounds.start.getTime() || Date.parse(shift.endAt) > periodBounds.end.getTime()) {
+      ranges.push({ startAt: shift.startAt, endBefore: shift.endAt });
+    }
+    return ranges;
+  }, [anchor, period, handoverRecords]);
+  const orderQueryRequestRef = useRef(0);
+  useEffect(() => {
+    const requestId = ++orderQueryRequestRef.current;
+    let active = true;
+    setOrderQueryLoading(true);
+    setOrderQueryError("");
+    setReportOrders([]);
+    Promise.all(orderQueryRanges.map((range) => queryLocalOrders({ ...range, includeOpenQr: true })))
+      .then((results) => {
+        const matchingOrders = [...new Map(results.flatMap((result) => result.orders).map((order) => [order.id, order])).values()];
+        if (active && requestId === orderQueryRequestRef.current) setReportOrders(matchingOrders);
+      })
+      .catch((cause) => {
+        if (active && requestId === orderQueryRequestRef.current) {
+          setReportOrders([]);
+          setOrderQueryError(cause instanceof Error ? cause.message : "本機營收訂單查詢失敗。");
+        }
+      })
+      .finally(() => {
+        if (active && requestId === orderQueryRequestRef.current) setOrderQueryLoading(false);
+      });
+    return () => { active = false; };
+  }, [orderQueryRanges, queryRetry]);
+  const report = useMemo(() => buildHandoverReport(reportOrders, period, anchor, handoverRecords), [reportOrders, period, anchor, handoverRecords]);
+  const shiftReport = useMemo(() => buildCurrentShiftReport(reportOrders, new Date(), handoverRecords), [reportOrders, handoverRecords]);
+  const queryUnavailable = orderQueryLoading || Boolean(orderQueryError);
+  const displayedMoney = (amount: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : money(amount);
+  const displayedCount = (count: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : count.toLocaleString("zh-TW");
   const metricWidth = width < 580 ? "48%" : "31.5%";
   const pickerYear = pickerDate.getFullYear();
   const pickerMonth = pickerDate.getMonth();
@@ -158,19 +267,34 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
     setNotice("");
   };
 
+  const printSettlementReport = async (settlement: ShiftSettlementReport): Promise<string> => {
+    if (Platform.OS !== "android") throw new Error("實體報表列印需使用含原生出單模組的 Android 自訂 build；Web 僅提供 bytes 沙盒預覽。");
+    const profile = printerProfiles.find((item) => item.enabled !== false && item.mode === "escpos" && item.printFullOrder === true && (item.paperWidth ?? 80) === 80);
+    if (!profile) throw new Error("找不到已啟用的 80mm ESC/POS 收據機，請先在出單機設定中設定收據機與連線方式。");
+    const bytes = buildShiftReport(settlement, { paperWidth: 80, titleSize: "doubleWidthHeight", lineSpacingDots: profile.lineSpacingDots });
+    const result = await sendRawBytesToBridge(profile, bytes);
+    return `交接班報表已送出 ${result.bytesWritten} bytes（僅代表資料已寫入傳輸通道，請確認實際出紙）。`;
+  };
+
+  const printCurrentShift = async () => {
+    if (printing || queryUnavailable) return;
+    setPrinting(true);
+    setNotice("");
+    try {
+      const settlement = liveShiftPrintData(shiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName);
+      setNotice(await printSettlementReport(settlement));
+    } catch (error) {
+      setNotice(`交接班報表列印失敗：${error instanceof Error ? error.toString() : String(error)}`);
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const completeHandover = async () => {
-    if (recordGuard.current || busy) return;
+    if (recordGuard.current || busy || queryUnavailable) return;
     const parsedGroups = emailGroups.map(parseRecipients);
     const invalid = parsedGroups.flatMap((group, index) => group.invalid.map((email) => `收件組 ${index + 1}：${email}`));
-    const recipients = [...new Set(parsedGroups.flatMap((group) => group.recipients))];
-    if (invalid.length) {
-      setNotice(`Email 格式不正確：${invalid.join("、")}`);
-      return;
-    }
-    if (recipients.length === 0) {
-      setNotice("請先填寫至少一組 Email 收件人；設定一次後即可一鍵交班並準備郵件。");
-      return;
-    }
+    const recipients = [...new Set(parsedGroups.flatMap((group) => group.recipients.filter((email) => EMAIL_PATTERN.test(email))))];
 
     recordGuard.current = true;
     setBusy(true);
@@ -178,7 +302,7 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
     let handoverSaved = false;
     try {
       const recordedDate = new Date();
-      const closingShiftReport = buildCurrentShiftReport(orders, recordedDate, handoverRecords);
+      const closingShiftReport = buildCurrentShiftReport(reportOrders, recordedDate, handoverRecords);
       const record: HandoverRecord = {
         id: `handover-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
         recordedAt: recordedDate.toISOString(),
@@ -189,7 +313,7 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         totalSalesAmount: closingShiftReport.salesAmount,
         productSales: closingShiftReport.productSales,
       };
-      const emailReport = buildHandoverReport(orders, period, anchor, [...handoverRecords, record]);
+      const emailReport = buildHandoverReport(reportOrders, period, anchor, [...handoverRecords, record]);
       emailReport.shiftQrSalesAmount = closingShiftReport.qrSalesAmount;
       emailReport.shiftPosSalesAmount = closingShiftReport.posSalesAmount;
       emailReport.shiftSalesAmount = closingShiftReport.salesAmount;
@@ -197,8 +321,17 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
       emailReport.shiftProductSales = closingShiftReport.productSales;
       await onRecordHandover(record);
       handoverSaved = true;
-      const result = await sendHandoverEmail(emailReport, recipients);
-      setNotice(`交班完成，已保存本班各商品的銷售數量與金額；新班營收已從 NT$ 0 重新起算。${result}`);
+      let printResult = "";
+      try {
+        printResult = await printSettlementReport(liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate));
+      } catch (error) {
+        printResult = `報表未能實體列印：${error instanceof Error ? error.message : String(error)}。`;
+      }
+      const emailResult = recipients.length
+        ? await sendHandoverEmail(emailReport, recipients)
+        : "未設定有效 Email，已略過郵件通知。";
+      const invalidResult = invalid.length ? `忽略格式不正確的 Email：${invalid.join("、")}。` : "";
+      setNotice(`交班完成，已保存本班各商品的銷售數量與金額；新班營收已從 NT$ 0 重新起算。${printResult} ${emailResult} ${invalidResult}`);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "未知錯誤";
       setNotice(handoverSaved
@@ -217,6 +350,8 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         <Text style={styles.title}>交接班營收</Text>
         <Text style={styles.caption}>依本機訂單與退貨／反結帳歷程計算；不讀取雲端資料。</Text>
       </View>
+      {orderQueryLoading && <Text accessibilityLiveRegion="polite" style={styles.notice}>正在讀取所選報表期間與本班所需的本機訂單；查詢完成前不會顯示或列印營收數字。</Text>}
+      {!!orderQueryError && <View style={styles.queryErrorBox}><Text accessibilityLiveRegion="polite" style={styles.notice}>本機訂單查詢失敗，營收資料目前不可用（不會以 NT$ 0 代替）：{orderQueryError}</Text><Pressable accessibilityRole="button" onPress={() => setQueryRetry((retry) => retry + 1)} style={styles.recordButton}><Text style={styles.recordButtonText}>重新查詢</Text></Pressable></View>}
 
       <View style={styles.periodTabs}>
         {PERIODS.map((option) => {
@@ -274,20 +409,27 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
           <Text style={styles.handoverCountLabel}>本期交接班記錄</Text>
           <Text style={styles.handoverCount}>{report.handoverCount.toLocaleString("zh-TW")} 次</Text>
         </View>
-        <Pressable accessibilityRole="button" disabled={busy} onPress={() => void completeHandover()} style={[styles.recordButton, busy && styles.disabledButton]}>
-          <Text style={styles.recordButtonText}>{busy ? "正在交班…" : "交班並寄送 Excel"}</Text>
+        <Pressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => setHandoverChoiceOpen(true)} style={[styles.recordButton, (busy || queryUnavailable) && styles.disabledButton]}>
+          <Text style={styles.recordButtonText}>{busy ? "正在交班…" : "交接班"}</Text>
         </Pressable>
       </View>
       <View style={styles.shiftSummary}>
         <Text style={styles.shiftTitle}>本班銷售金額</Text>
         <View style={styles.shiftBreakdown}>
-          <Text style={styles.shiftBreakdownItem}>掃碼 {money(shiftReport.qrSalesAmount)}</Text>
-          <Text style={styles.shiftBreakdownItem}>前台 {money(shiftReport.posSalesAmount)}</Text>
-          <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {money(shiftReport.salesAmount)}</Text>
+          <Text style={styles.shiftBreakdownItem}>掃碼 {displayedMoney(shiftReport.qrSalesAmount)}</Text>
+          <Text style={styles.shiftBreakdownItem}>前台 {displayedMoney(shiftReport.posSalesAmount)}</Text>
+          <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {displayedMoney(shiftReport.salesAmount)}</Text>
         </View>
-        <Text style={styles.shiftNetLine}>本班淨營收：{money(shiftReport.netRevenue)}</Text>
-        <ProductSalesTable title="本班各商品銷售明細" products={shiftReport.productSales} emptyMessage="本班尚無商品銷售" />
+        <Text style={styles.shiftNetLine}>本班淨營收：{displayedMoney(shiftReport.netRevenue)}</Text>
+        <Pressable accessibilityRole="button" disabled={printing || busy || queryUnavailable} onPress={() => void printCurrentShift()} style={[styles.recordButton, (printing || busy || queryUnavailable) && styles.disabledButton]}>
+          <Text style={styles.recordButtonText}>{printing ? "正在列印…" : "列印交接班結算報表（80mm）"}</Text>
+        </Pressable>
+        <ProductSalesTable title="本班各商品銷售明細" products={queryUnavailable ? [] : shiftReport.productSales} emptyMessage={orderQueryError ? "訂單查詢失敗，商品營收明細不可用。" : orderQueryLoading ? "正在讀取本機訂單…" : "本班尚無商品銷售"} />
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
+        <View style={{ gap: 7, paddingTop: 8, borderTopWidth: 1, borderColor: "#C7E2D0" }}>
+          <Text style={styles.productSalesTitle}>交接班報表沙盒預覽（範例數據）</Text>
+          <ShiftReportPreview report={createShiftReportSample()} />
+        </View>
       </View>
       {report.handoverRecords.length > 0 && <View style={styles.historyBox}>
         <Text style={styles.historyTitle}>本期記錄時間</Text>
@@ -300,16 +442,16 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
       </View>}
 
       <View style={styles.metricGrid}>
-        <View style={{ width: metricWidth }}><MetricCard label="掃碼訂單金額" value={money(report.qrSalesAmount)} detail="已結帳 QR 訂單" tone="orange" /></View>
-        <View style={{ width: metricWidth }}><MetricCard label="前台訂單金額" value={money(report.posSalesAmount)} detail="櫃檯收銀訂單" /></View>
-        <View style={{ width: metricWidth }}><MetricCard label="總銷售金額" value={money(report.salesAmount)} detail="掃碼＋前台" tone="orange" /></View>
-        <View style={{ width: metricWidth }}><MetricCard label="已結帳訂單數" value={report.settledOrderCount.toLocaleString("zh-TW")} detail="每張單據計 1 筆" /></View>
-        <View style={{ width: metricWidth }}><MetricCard label="反結帳金額" value={money(report.reversalAmount)} detail={`${report.reversalCount} 筆反結帳`} tone="danger" /></View>
-        <View style={{ width: metricWidth }}><MetricCard label="品項退貨金額" value={money(report.itemReturnAmount)} detail="依退貨事件時間" tone="danger" /></View>
-        <View style={{ width: metricWidth }}><MetricCard label="淨營收" value={money(report.netRevenue)} detail="銷售 − 反結帳 − 退貨" tone="green" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="掃碼訂單金額" value={displayedMoney(report.qrSalesAmount)} detail="已結帳 QR 訂單" tone="orange" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="前台訂單金額" value={displayedMoney(report.posSalesAmount)} detail="櫃檯收銀訂單" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="總銷售金額" value={displayedMoney(report.salesAmount)} detail="掃碼＋前台" tone="orange" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="已結帳訂單數" value={displayedCount(report.settledOrderCount)} detail="每張單據計 1 筆" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="反結帳金額" value={displayedMoney(report.reversalAmount)} detail={queryUnavailable ? "筆數不可用" : `${report.reversalCount} 筆反結帳`} tone="danger" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="品項退貨金額" value={displayedMoney(report.itemReturnAmount)} detail="依退貨事件時間" tone="danger" /></View>
+        <View style={{ width: metricWidth }}><MetricCard label="淨營收" value={displayedMoney(report.netRevenue)} detail="銷售 − 反結帳 − 退貨" tone="green" /></View>
       </View>
 
-      <ProductSalesTable title={`${report.periodLabel} 各商品銷售明細`} products={report.productSales} emptyMessage="所選期間沒有商品銷售" />
+      <ProductSalesTable title={`${report.periodLabel} 各商品銷售明細`} products={queryUnavailable ? [] : report.productSales} emptyMessage={orderQueryError ? "訂單查詢失敗，商品營收明細不可用。" : orderQueryLoading ? "正在讀取本機訂單…" : "所選期間沒有商品銷售"} />
 
       <View style={styles.ruleBox}>
         <Text style={styles.ruleText}>反結帳按狀態歷程日期列帳；若此前已退品項，反結帳金額會先扣除已退金額，避免重複計算。</Text>
@@ -343,6 +485,20 @@ export function HandoverReport({ orders, handoverRecords, emailGroups, onRecordH
         {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
         <Text style={styles.emailFootnote}>上方按鈕會一次記錄交班、產生 Excel 並開啟郵件流程。手機郵件 App 仍需按「寄出」；Web 若不支援檔案分享，會下載 Excel 並開啟郵件草稿，需手動附加檔案。</Text>
       </View>
+      <Modal transparent visible={handoverChoiceOpen} animationType="fade" onRequestClose={() => setHandoverChoiceOpen(false)}>
+        <View style={styles.choiceBackdrop}>
+          <View style={styles.choiceCard}>
+            <Text style={styles.choiceTitle}>要如何處理本班？</Text>
+            <Text style={styles.choiceDescription}>選「繼續營業」不會保存交班或登出；選「交接並登出」會保存本班結算，完成後登出目前員工。</Text>
+            <Pressable accessibilityRole="button" onPress={() => setHandoverChoiceOpen(false)} style={styles.continueButton}>
+              <Text style={styles.continueButtonText}>繼續營業</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => { setHandoverChoiceOpen(false); void completeHandover(); }} style={[styles.confirmHandoverButton, (busy || queryUnavailable) && styles.disabledButton]}>
+              <Text style={styles.confirmHandoverButtonText}>{busy ? "正在交班…" : "交接並登出"}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -431,5 +587,14 @@ const styles = StyleSheet.create({
   sendButtonText: { color: "white", fontSize: 12, fontWeight: "900" },
   disabledButton: { opacity: 0.55 },
   notice: { color: C.orangeDark, fontSize: 11, lineHeight: 16, fontWeight: "700" },
+  queryErrorBox: { gap: 8, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: "#F0C7BA", backgroundColor: "#FFF4EF" },
   emailFootnote: { color: C.muted, fontSize: 10, lineHeight: 15 },
+  choiceBackdrop: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, backgroundColor: "rgba(25, 22, 20, 0.55)" },
+  choiceCard: { width: "100%", maxWidth: 420, borderRadius: 16, padding: 20, gap: 12, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC" },
+  choiceTitle: { color: C.ink, fontSize: 18, fontWeight: "900" },
+  choiceDescription: { color: C.muted, fontSize: 12, lineHeight: 19 },
+  continueButton: { minHeight: 46, alignItems: "center", justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white" },
+  continueButtonText: { color: C.ink, fontSize: 13, fontWeight: "800" },
+  confirmHandoverButton: { minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: C.orange },
+  confirmHandoverButtonText: { color: "white", fontSize: 13, fontWeight: "900" },
 });

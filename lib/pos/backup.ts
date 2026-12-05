@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 29;
+export const POS_BACKUP_VERSION = 34;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -54,6 +54,7 @@ const cashDrawerOperationSchema = z.object({
   message: z.string().max(1000),
 }).strict();
 const fontSizeSchema = z.enum(["small", "medium", "large"]);
+const printerFontWeightSchema = z.enum(["bold", "regular"]);
 const productDisplayFontSizeSchema = z.enum(["small", "medium", "large", "extraLarge", "xxLarge"]);
 const printerLayoutSchema = z.object({
   fontSize: fontSizeSchema,
@@ -107,6 +108,7 @@ const printerProfileSchema = z.object({
   categoryIds: z.array(id).max(500).optional(),
   mode: z.enum(["escpos", "tspl"]),
   connection: z.enum(["usb", "bluetooth-spp", "network"]),
+  fontMode: z.enum(["traditional-big5", "simplified-gbk", "raster"]).optional(),
   host: z.string().max(100).optional(),
   port: z.number().int().min(1).max(65535).optional(),
   bluetoothName: z.string().max(200).optional(),
@@ -122,6 +124,48 @@ const printerProfileSchema = z.object({
   receiptItemWeight: z.enum(["bold", "regular"]).optional(),
   receiptLeftMarginSpaces: z.number().int().min(0).max(6).optional(),
   receiptTopFeedLines: z.number().int().min(0).max(5).optional(),
+  lineSpacingDots: z.number().int().min(24).max(60).optional(),
+  lineVisibility: z.object({
+    receipt: z.object({
+      storeName: z.boolean(), orderContext: z.boolean(), source: z.boolean(), time: z.boolean(), phone: z.boolean(),
+      divider: z.boolean(), header: z.boolean(), items: z.boolean(), choices: z.boolean(), amountSummary: z.boolean(),
+      paymentSummary: z.boolean(), note: z.boolean(),
+    }).strict(),
+    kitchen: z.object({
+      printerName: z.boolean(), source: z.boolean(), orderContext: z.boolean(), time: z.boolean(), phone: z.boolean(),
+      divider: z.boolean(), items: z.boolean(), choices: z.boolean(), note: z.boolean(),
+    }).strict(),
+  }).strict().optional(),
+  lineFontSizes: z.object({
+    receipt: z.object({
+      storeName: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), orderContext: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      source: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), time: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      phone: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), divider: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      header: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), items: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      choices: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), amountSummary: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      paymentSummary: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), note: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+    }).strict(),
+    kitchen: z.object({
+      printerName: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), source: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      orderContext: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), time: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      phone: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), divider: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      items: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]), choices: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+      note: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]),
+    }).strict(),
+  }).strict().optional(),
+  lineFontWeights: z.object({
+    receipt: z.object({
+      storeName: printerFontWeightSchema, orderContext: printerFontWeightSchema, source: printerFontWeightSchema,
+      time: printerFontWeightSchema, phone: printerFontWeightSchema, divider: printerFontWeightSchema,
+      header: printerFontWeightSchema, items: printerFontWeightSchema, choices: printerFontWeightSchema,
+      amountSummary: printerFontWeightSchema, paymentSummary: printerFontWeightSchema, note: printerFontWeightSchema,
+    }).strict(),
+    kitchen: z.object({
+      printerName: printerFontWeightSchema, source: printerFontWeightSchema, orderContext: printerFontWeightSchema,
+      time: printerFontWeightSchema, phone: printerFontWeightSchema, divider: printerFontWeightSchema,
+      items: printerFontWeightSchema, choices: printerFontWeightSchema, note: printerFontWeightSchema,
+    }).strict(),
+  }).strict().optional(),
   labelWidthMm: z.number().int().min(1).max(250).optional(),
   labelHeightMm: z.number().int().min(1).max(500).optional(),
   labelGapMm: z.number().int().min(0).max(50).optional(),
@@ -231,6 +275,15 @@ const stateSchema = z.object({
   attendanceRecords: z.array(z.object({ id, employeeId: id, clockIn: z.string().datetime(), clockOut: z.string().datetime().optional() }).strict()).max(1000000).optional(),
   auditEvents: z.array(auditEventSchema).max(1000000).optional(),
   activeQrOrderId: id.optional(),
+  heldOrders: z.array(z.object({
+    id,
+    heldAt: z.string().datetime(),
+    mode: z.enum(["內用", "外帶", "電話"]),
+    tableName: z.string().optional(),
+    phoneNumber: z.string().max(100).optional(),
+    note: z.string(),
+    lines: z.array(lineSchema).max(1000),
+  }).strict()).max(1000).optional(),
   merchantProfile: z.object({
     businessName: z.string().max(200),
     contactName: z.string().max(200),
@@ -252,6 +305,17 @@ const stateSchema = z.object({
     environment: z.enum(["test", "production"]),
     donationCodes: z.array(z.object({ label: z.string().min(1).max(80), code: z.string().regex(/^\d{1,16}$/) }).strict()).max(100).optional(),
   }).strict().optional(),
+  peerOrderingSettings: z.object({
+    enabled: z.boolean(),
+    cashEnabled: z.boolean(),
+    cashHiddenAtAmount: amount.optional(),
+    bankTransferEnabled: z.boolean(),
+    bankCode: z.string().max(30),
+    bankAccount: z.string().max(100),
+    bankHolder: z.string().max(100),
+    linePayEnabled: z.boolean(),
+    linePayQrImage: z.string().max(500000).optional(),
+  }).strict().optional(),
   printerSettings: printerSettingsSchema.optional(),
   cashDrawerCommandCount: z.number().int().nonnegative().optional(),
   cashDrawerOperations: z.array(cashDrawerOperationSchema).max(1000).optional(),
@@ -262,7 +326,15 @@ const stateSchema = z.object({
     mode: z.enum(["內用", "外帶", "電話"]),
     tableName: z.string().optional(),
     pickupNumber: z.string().optional(),
-    phoneNumber: z.string().optional(),
+    phoneNumber: z.string().max(100).optional(),
+    customerName: z.string().max(100).optional(),
+    pickupTime: z.string().max(100).optional(),
+    p2pPayment: z.object({
+      method: z.enum(["cash", "bank-transfer", "line-pay"]),
+      status: z.enum(["awaiting-collection", "awaiting-verification", "paid"]),
+      transferLastFive: z.string().regex(/^\d{5}$/).optional(),
+      linePayNote: z.string().max(300).optional(),
+    }).strict().optional(),
     status: orderStatusSchema.optional(),
     statusHistory: z.array(z.object({ status: orderStatusSchema, changedAt: z.string().datetime() }).strict()).max(100).optional(),
     itemReturns: z.array(z.object({ lineId: id, quantity: z.number().int().positive(), returnedAt: z.string().datetime() }).strict()).max(1000).optional(),
@@ -294,7 +366,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(27), z.literal(28), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(27), z.literal(28), z.literal(29), z.literal(30), z.literal(31), z.literal(32), z.literal(33), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

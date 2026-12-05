@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DateRangePicker } from "@/components/pos/DateRangePicker";
 import { getOrderStatus, ORDER_FILTERS, remainingReturnQuantity, returnedQuantity } from "@/lib/pos/orders";
+import { getLocalOrderById, queryLocalOrders } from "@/lib/pos/database";
 import { emailSalesDocuments } from "@/lib/pos/sales-documents-email";
-import { filterSalesDocumentsByDateRange, getDefaultSalesDocumentDateRange, getMaximumSalesDocumentEndDate, getSalesDocumentOrders, localDateStart } from "@/lib/pos/sales-documents-query";
+import { getDefaultSalesDocumentDateRange, getMaximumSalesDocumentEndDate, localDateStart } from "@/lib/pos/sales-documents-query";
 import { buildSalesDocumentWorkbook, getSalesDocumentEmailBody, getSalesDocumentEmailSubject, getSalesDocumentFileName } from "@/lib/pos/sales-documents-workbook";
 import { lineTotal, money } from "@/lib/pos/types";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
@@ -12,7 +13,6 @@ import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
 type Filter = (typeof ORDER_FILTERS)[number];
 type ReversalStatus = "已反結帳";
 type SalesDocumentsProps = {
-  orders: Order[];
   emailGroups: EmailRecipientGroups;
   onStatusChange: (orderId: string) => Promise<void>;
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
@@ -53,10 +53,15 @@ function ActionButton({ label, onPress, tone = "normal" }: { label: string; onPr
 
 const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
+const ORDER_PAGE_SIZE = 50;
 
-export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemReturn, onReprint }: SalesDocumentsProps) {
+export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onReprint }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [totalOrders, setTotalOrders] = useState(0);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [queryError, setQueryError] = useState("");
   const [emailGroup, setEmailGroup] = useState<0 | 1>(0);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportNotice, setExportNotice] = useState("");
@@ -66,19 +71,44 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
   const [pendingItemReturnId, setPendingItemReturnId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const queryRequestRef = useRef(0);
+  const loadedCountRef = useRef(0);
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? null;
   const today = localDateStart(new Date());
   const maximumEndDate = getMaximumSalesDocumentEndDate(dateRange.startDate);
   const maxEndDate = maximumEndDate < today ? maximumEndDate : today;
-  const salesOrders = useMemo(() => getSalesDocumentOrders(orders), [orders]);
-  const dateFilteredOrders = useMemo(
-    () => filterSalesDocumentsByDateRange(salesOrders, dateRange.startDate, dateRange.endDate),
-    [salesOrders, dateRange.startDate, dateRange.endDate],
-  );
-  const filteredOrders = useMemo(
-    () => filter === "全部" ? dateFilteredOrders : dateFilteredOrders.filter((order) => getOrderStatus(order) === filter),
-    [dateFilteredOrders, filter],
-  );
+  const loadPage = useCallback(async (reset: boolean) => {
+    const requestId = ++queryRequestRef.current;
+    if (reset) {
+      loadedCountRef.current = 0;
+      setOrders([]);
+      setTotalOrders(0);
+    }
+    setQueryLoading(true);
+    setQueryError("");
+    const startAt = localDateStart(dateRange.startDate);
+    const endBefore = localDateStart(dateRange.endDate);
+    endBefore.setDate(endBefore.getDate() + 1);
+    try {
+      const result = await queryLocalOrders({
+        startAt: startAt.toISOString(),
+        endBefore: endBefore.toISOString(),
+        status: filter,
+        offset: reset ? 0 : loadedCountRef.current,
+        limit: ORDER_PAGE_SIZE,
+      });
+      if (requestId !== queryRequestRef.current) return;
+      setOrders((current) => reset ? result.orders : [...current, ...result.orders]);
+      loadedCountRef.current = (reset ? 0 : loadedCountRef.current) + result.orders.length;
+      setTotalOrders(result.total);
+    } catch (cause) {
+      if (requestId === queryRequestRef.current) setQueryError(cause instanceof Error ? cause.message : "本機銷售單據查詢失敗。");
+    } finally {
+      if (requestId === queryRequestRef.current) setQueryLoading(false);
+    }
+  }, [dateRange, filter]);
+
+  useEffect(() => { void loadPage(true); }, [loadPage]);
 
   const changeStartDate = (value: Date) => {
     const startDate = localDateStart(value);
@@ -108,15 +138,34 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
     setExportBusy(true);
     setExportNotice("");
     try {
+      const startAt = localDateStart(dateRange.startDate);
+      const endBefore = localDateStart(dateRange.endDate);
+      endBefore.setDate(endBefore.getDate() + 1);
+      const exportOrders: Order[] = [];
+      let offset = 0;
+      let exportTotal = 0;
+      do {
+        const page = await queryLocalOrders({
+          startAt: startAt.toISOString(),
+          endBefore: endBefore.toISOString(),
+          status: filter,
+          offset,
+          limit: 200,
+        });
+        exportOrders.push(...page.orders);
+        exportTotal = page.total;
+        offset += page.orders.length;
+        if (!page.orders.length) break;
+      } while (offset < exportTotal);
       const fileName = getSalesDocumentFileName(dateRange.startDate, dateRange.endDate);
       const result = await emailSalesDocuments({
         fileName,
-        bytes: buildSalesDocumentWorkbook(filteredOrders, dateRange.startDate, dateRange.endDate, filter),
+        bytes: buildSalesDocumentWorkbook(exportOrders, dateRange.startDate, dateRange.endDate, filter),
         recipients: validRecipients,
         subject: getSalesDocumentEmailSubject(dateRange.startDate, dateRange.endDate),
-        body: getSalesDocumentEmailBody(filteredOrders, dateRange.startDate, dateRange.endDate, filter),
+        body: getSalesDocumentEmailBody(exportOrders, dateRange.startDate, dateRange.endDate, filter),
       });
-      setExportNotice(`${result}${recipientNotice ? ` ${recipientNotice}，未開啟郵件流程。` : ""} 本次依日期與單據狀態篩選 ${filteredOrders.length} 筆。`);
+      setExportNotice(`${result}${recipientNotice ? ` ${recipientNotice}，未開啟郵件流程。` : ""} 本次依日期與單據狀態篩選 ${exportOrders.length} 筆。`);
     } catch (cause) {
       setExportNotice(`Excel 產生、保存或郵件流程未完成：${cause instanceof Error ? cause.message : "未知錯誤"}`);
     } finally {
@@ -151,6 +200,10 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
     try {
       if (pendingItemReturnId) await onItemReturn(selectedOrder.id, pendingItemReturnId);
       else await onStatusChange(selectedOrder.id);
+      const updatedOrder = await getLocalOrderById(selectedOrder.id);
+      if (updatedOrder) setOrders((current) => current.some((order) => order.id === updatedOrder.id)
+        ? current.map((order) => order.id === updatedOrder.id ? updatedOrder : order)
+        : [updatedOrder, ...current]);
       setPendingStatus(null);
       setPendingItemReturnId(null);
       setView("details");
@@ -181,6 +234,7 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
     setPendingStatus(null);
     setPendingItemReturnId(null);
     setError("");
+    void loadPage(true);
   };
 
   if (view !== "list" && selectedOrder) {
@@ -212,7 +266,7 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
 
     if (view === "receipt") {
       return <View style={styles.subPage}>
-        <View style={styles.subPageHeader}><Pressable onPress={() => setView("list")} style={styles.backButton}><Text style={styles.backText}>‹　返回單據</Text></Pressable><Text style={styles.previewOnly}>預覽模式 · 不會列印</Text></View>
+        <View style={styles.subPageHeader}><Pressable onPress={backToList} style={styles.backButton}><Text style={styles.backText}>‹　返回單據</Text></Pressable><Text style={styles.previewOnly}>預覽模式 · 不會列印</Text></View>
         <View style={styles.receiptPaper}>
           <Text style={styles.receiptBrand}>橘點 POS</Text>
           <Text style={styles.receiptTitle}>銷售單據</Text>
@@ -293,19 +347,21 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
         onStartDateChange={changeStartDate}
         onEndDateChange={changeEndDate}
       />
-      <Text style={styles.querySummary}>日期範圍 {dateFilteredOrders.length} 筆 · 目前狀態篩選 {filteredOrders.length} 筆</Text>
+      <Text style={styles.querySummary}>符合條件 {totalOrders} 筆 · 已載入 {orders.length} 筆 · 狀態：{filter}</Text>
+      {queryLoading ? <Text style={styles.exportNotice}>正在查詢本機符合條件的單據…</Text> : null}
+      {queryError ? <Text style={styles.errorText}>查詢失敗：{queryError}</Text> : null}
     </View>
     <View style={styles.exportPanel}>
       <Text style={styles.exportTitle}>匯出目前篩選結果</Text>
       <View style={styles.recipientChoices}>{([0, 1] as const).map((index) => <Pressable key={index} accessibilityRole="button" accessibilityState={{ selected: emailGroup === index }} onPress={() => { setEmailGroup(index); setExportNotice(""); }} style={[styles.recipientChip, emailGroup === index && styles.recipientChipActive]}><Text style={[styles.recipientChipText, emailGroup === index && styles.recipientChipTextActive]}>收件組 {index + 1}</Text></Pressable>)}</View>
-      <Pressable accessibilityRole="button" disabled={exportBusy} onPress={() => void createWorkbookAndEmail()} style={[styles.exportButton, exportBusy && styles.disabled]}><Text style={styles.exportButtonText}>{exportBusy ? "正在產生並保存 Excel…" : "產生 Excel、保存本機並寄送 Email"}</Text></Pressable>
+      <Pressable accessibilityRole="button" disabled={exportBusy || queryLoading} onPress={() => void createWorkbookAndEmail()} style={[styles.exportButton, (exportBusy || queryLoading) && styles.disabled]}><Text style={styles.exportButtonText}>{exportBusy ? "正在讀取查詢資料並產生 Excel…" : "產生 Excel、保存本機並寄送 Email"}</Text></Pressable>
       {!!exportNotice && <Text accessibilityLiveRegion="polite" style={styles.exportNotice}>{exportNotice}</Text>}
       <Text style={styles.exportHint}>原生檔案保存於 App 文件區；Web 會下載到裝置。郵件由郵件 App／系統分享開啟；系統分享需手動填入收件人，Web 郵件草稿需手動附加檔案，請核對後自行寄出。</Text>
     </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroller} contentContainerStyle={styles.filterRow}>
       {ORDER_FILTERS.map((item) => <Pressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, filter === item && styles.filterChipActive]}><Text style={[styles.filterText, filter === item && styles.filterTextActive]}>{item}</Text></Pressable>)}
     </ScrollView>
-    {filteredOrders.length ? filteredOrders.map((order) => {
+    {orders.length ? orders.map((order) => {
       const status = getOrderStatus(order);
       const canChangeStatus = status === "已結帳";
       return <View key={order.id} style={styles.salesCard}>
@@ -325,7 +381,8 @@ export function SalesDocuments({ orders, emailGroups, onStatusChange, onItemRetu
           <ActionButton label="▣　單據預覽" onPress={() => openOrder(order, "receipt")}/>
         </View>
       </View>;
-    }) : <View style={styles.emptyState}><Text style={styles.emptyTitle}>此狀態沒有本機單據</Text><Text style={styles.emptyCopy}>{filter === "全部" ? "完成付款後，銷售單據會顯示在這裡；未收款掃碼單請至「掃碼訂單」。" : `目前沒有「${filter}」的銷售單據。未收款 QR 訂單請至「掃碼訂單」處理。`}</Text></View>}
+    }) : !queryLoading && !queryError ? <View style={styles.emptyState}><Text style={styles.emptyTitle}>此條件沒有本機單據</Text><Text style={styles.emptyCopy}>{filter === "全部" ? "完成付款後，銷售單據會顯示在這裡；未收款掃碼單請至「掃碼訂單」。" : `目前沒有「${filter}」的銷售單據。未收款 QR 訂單請至「掃碼訂單」處理。`}</Text></View> : null}
+    {orders.length < totalOrders ? <Pressable accessibilityRole="button" disabled={queryLoading} onPress={() => void loadPage(false)} style={[styles.loadMoreButton, queryLoading && styles.disabled]}><Text style={styles.loadMoreText}>{queryLoading ? "載入中…" : `載入更多（${orders.length}／${totalOrders}）`}</Text></Pressable> : null}
   </View>;
 }
 
@@ -336,6 +393,8 @@ const styles = StyleSheet.create({
   queryTitle: { color: "#29272A", fontSize: 15, fontWeight: "900" },
   queryLimit: { overflow: "hidden", color: "#CE4B1D", backgroundColor: "#FFF0E9", borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: "900" },
   querySummary: { color: "#77716C", fontSize: 11, fontWeight: "700" },
+  loadMoreButton: { minHeight: 44, borderRadius: 11, borderWidth: 1, borderColor: "#E9E5DF", backgroundColor: "white", alignItems: "center", justifyContent: "center" },
+  loadMoreText: { color: "#CE4B1D", fontSize: 13, fontWeight: "900" },
   exportPanel: { padding: 12, gap: 8, borderRadius: 14, borderWidth: 1, borderColor: "#F2C1A7", backgroundColor: "#FFF8F3" },
   exportTitle: { color: "#29272A", fontSize: 13, fontWeight: "900" },
   recipientChoices: { flexDirection: "row", gap: 8 },

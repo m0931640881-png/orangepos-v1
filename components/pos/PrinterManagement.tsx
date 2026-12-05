@@ -14,13 +14,15 @@ import type {
   EscPosFontSize,
   EscPosFontWeight,
   MerchantProfile,
-  PendingPrinterJob,
   PrinterBatchJob,
   PrinterConnection,
-  PrinterOrderSource,
+  PrinterLineVisibility,
+  PrinterLineFontSizes,
+  PrinterLineFontWeights,
   PrinterProfile,
   TsplFontScale,
 } from "@/lib/pos/types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility } from "@/lib/pos/types";
 import {
   getPrinterRole,
   getPrinterRoleSettings,
@@ -32,7 +34,9 @@ import {
   type PrinterHealthTone,
 } from "@/lib/pos/printer-health-status";
 import {
+  checkBluetoothPrinter,
   checkTcpPrinter,
+  checkUsbPrinter,
   getPairedBluetoothDevices,
   printPrinterBatch,
   requestUsbPermission,
@@ -43,17 +47,15 @@ import {
   exportPrinterProfiles,
   importPrinterProfiles,
 } from "@/lib/pos/printer-profile-files";
-import { formatPrinterJob, formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
-import { bytesToBase64 } from "@/lib/pos/big5-codec";
-import { createPrinterSandboxJob, PrinterLayoutPreview } from "./PrinterLayoutPreview";
+import { formatPrinterJob } from "@/lib/pos/printer-formatter";
+import { PrinterLayoutPreview } from "./PrinterLayoutPreview";
+import { ShiftReportPreview } from "./ShiftReportPreview";
 
 type Props = {
   profiles: PrinterProfile[];
   categories: Category[];
   merchantProfile?: MerchantProfile;
-  pendingJobs: PendingPrinterJob[];
   onSave: (profiles: PrinterProfile[]) => Promise<void>;
-  onRetry: (id: string) => Promise<void>;
 };
 const C = {
   ink: "#292724",
@@ -80,10 +82,6 @@ const SCALE_LABELS: Record<TsplFontScale, string> = {
   "1x2": "中字",
   "2x2": "大字",
 };
-const WEIGHT_LABELS: Record<EscPosFontWeight, string> = {
-  bold: "粗體",
-  regular: "細體",
-};
 const PRINTER_ROLE_LABELS: Record<PrinterRole, string> = {
   receipt: "收據機",
   kitchen: "廚房機",
@@ -109,21 +107,47 @@ function PrinterHealthIndicator({
       accessible
       accessibilityRole="text"
       accessibilityLabel={status.accessibilityLabel}
-      style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }}
+      style={{
+        minHeight: 40,
+        alignSelf: "flex-start",
+        flexDirection: "row",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: 8,
+        paddingHorizontal: 9,
+        paddingVertical: 5,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: C.line,
+        backgroundColor:
+          status.tone === "healthy"
+            ? "#F0F8F2"
+            : status.tone === "disconnected"
+              ? "#FFF1F0"
+              : status.tone === "checking"
+                ? "#FFF7EE"
+                : "#F5F3F0",
+      }}
     >
       <View
         style={{
-          width: 10,
-          height: 10,
-          borderRadius: 5,
+          width: 20,
+          height: 20,
+          borderRadius: 10,
           backgroundColor: color,
+          borderWidth: 2,
+          borderColor: "#FFFFFF",
+          shadowColor: color,
+          shadowOpacity: 0.4,
+          shadowRadius: 3,
+          elevation: 3,
         }}
       />
-      <Text style={{ color, fontWeight: "900", fontSize: 10 }}>
+      <Text style={{ color, fontWeight: "900", fontSize: 13 }}>
         {status.label}
       </Text>
       {status.detail ? (
-        <Text style={{ color: C.muted, fontSize: 10 }}>{status.detail}</Text>
+        <Text style={{ color: C.muted, fontSize: 11 }}>{status.detail}</Text>
       ) : null}
     </View>
   );
@@ -137,12 +161,17 @@ const initial = (): PrinterProfile => ({
   mode: "escpos",
   connection: "usb",
   paperWidth: 80,
+  fontMode: "traditional-big5",
   receiptTitleSize: "doubleWidthHeight",
-  receiptItemSize: "standard",
+  receiptItemSize: "doubleHeight",
   receiptTitleWeight: "bold",
   receiptItemWeight: "bold",
   receiptLeftMarginSpaces: 0,
   receiptTopFeedLines: 0,
+  lineSpacingDots: 34,
+  lineVisibility: createDefaultPrinterLineVisibility(),
+  lineFontSizes: createDefaultPrinterLineFontSizes(),
+  lineFontWeights: createDefaultPrinterLineFontWeights(),
   labelWidthMm: 35,
   labelHeightMm: 25,
   labelGapMm: 2,
@@ -215,25 +244,50 @@ export function PrinterManagement({
   profiles,
   categories,
   merchantProfile,
-  pendingJobs,
   onSave,
-  onRetry,
 }: Props) {
   const [draft, setDraft] = useState<PrinterProfile | null>(null);
   const [layoutExpanded, setLayoutExpanded] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [health, setHealth] = useState<Record<string, PrinterHealthResult>>({});
   const [healthRunning, setHealthRunning] = useState(false);
   const [delegatePickerId, setDelegatePickerId] = useState<string | null>(null);
-  const [sandboxSource, setSandboxSource] = useState<PrinterOrderSource>("現場點餐");
-  const [sandboxTitleScale, setSandboxTitleScale] = useState<TsplFontScale>("2x2");
-  const [sandboxItemScale, setSandboxItemScale] = useState<TsplFontScale>("1x");
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
   const [numericText, setNumericText] = useState<Record<string, string>>({});
   const patch = (p: Partial<PrinterProfile>) =>
     setDraft((d) => (d ? { ...d, ...p } : d));
+  const updateLineVisibility = <Section extends keyof PrinterLineVisibility,>(
+    section: Section,
+    key: keyof PrinterLineVisibility[Section],
+    enabled: boolean,
+  ) => {
+    const current = draft?.lineVisibility ?? createDefaultPrinterLineVisibility();
+    patch({ lineVisibility: { ...current, [section]: { ...current[section], [key]: enabled } } });
+  };
+  const updateLineFontSize = <Section extends keyof PrinterLineFontSizes,>(
+    section: Section,
+    key: keyof PrinterLineFontSizes[Section],
+    size: EscPosFontSize,
+  ) => {
+    const current = draft?.lineFontSizes ?? createDefaultPrinterLineFontSizes();
+    patch({ lineFontSizes: { ...current, [section]: { ...current[section], [key]: size } } });
+  };
+  const updateLineFontWeight = <Section extends keyof PrinterLineFontWeights,>(
+    section: Section,
+    key: keyof PrinterLineFontWeights[Section],
+    weight: EscPosFontWeight,
+  ) => {
+    const current = draft?.lineFontWeights ?? createDefaultPrinterLineFontWeights(
+      draft?.receiptTitleWeight ?? "bold",
+      draft?.receiptItemWeight ?? "bold",
+    );
+    patch({
+      lineFontWeights: { ...current, [section]: { ...current[section], [key]: weight } },
+      ...(key === "storeName" || key === "printerName" ? { receiptTitleWeight: weight } : {}),
+      ...(key === "items" ? { receiptItemWeight: weight } : {}),
+    });
+  };
   const fail = (e: unknown) =>
     setNotice(e instanceof Error ? e.message : String(e));
   const runScan = async (kind: "bluetooth" | "usb") => {
@@ -291,14 +345,17 @@ export function PrinterManagement({
     }
   };
   const runHealthCheck = async () => {
-    const targets = profiles.filter(
-      (profile) =>
-        profile.enabled !== false && profile.connection === "network",
-    );
+    if (Platform.OS !== "android") {
+      setNotice("一鍵檢查需要包含原生出單模組的 Android 自訂建置；Expo Go／Web 無法檢查實體設備。");
+      return;
+    }
+    const allProfiles = draft
+      ? [...profiles.filter((profile) => profile.id !== draft.id), draft]
+      : profiles;
+    const targets = allProfiles.filter((profile) => profile.enabled !== false);
     if (!targets.length) {
-      setNotice(
-        "目前沒有已啟用的網路出單機可做 TCP 檢測；USB／藍牙不適用 TCP。 ",
-      );
+      setHealth({});
+      setNotice("目前沒有已啟用的出單機可檢查；請先新增並啟用設備。");
       return;
     }
     setHealthRunning(true);
@@ -311,37 +368,47 @@ export function PrinterManagement({
         ]),
       ),
     );
-    const results = await Promise.all(
-      targets.map(async (profile) => {
-        try {
-          if (!profile.host?.trim())
+    try {
+      const results = await Promise.all(
+        targets.map(async (profile) => {
+          try {
+            let result;
+            if (profile.connection === "network") {
+              result = profile.host?.trim()
+                ? await checkTcpPrinter(profile.host.trim(), profile.port ?? 9100)
+                : { success: false, elapsedMs: 0, error: "未設定 IP 位址" };
+            } else if (profile.connection === "usb") {
+              result = profile.usbDeviceId
+                ? await checkUsbPrinter(profile.usbDeviceId)
+                : { success: false, elapsedMs: 0, error: "尚未選擇 USB 設備" };
+            } else {
+              result = profile.bluetoothAddress
+                ? await checkBluetoothPrinter(profile.bluetoothAddress)
+                : { success: false, elapsedMs: 0, error: "尚未選擇已配對藍牙設備" };
+            }
+            return [profile.id, result] as const;
+          } catch (error) {
             return [
               profile.id,
-              { success: false, elapsedMs: 0, error: "未設定 IP" },
+              {
+                success: false,
+                elapsedMs: 0,
+                error: error instanceof Error ? error.message : String(error),
+              },
             ] as const;
-          const result = await checkTcpPrinter(
-            profile.host.trim(),
-            profile.port ?? 9100,
-          );
-          return [profile.id, result] as const;
-        } catch (error) {
-          return [
-            profile.id,
-            {
-              success: false,
-              elapsedMs: 0,
-              error: error instanceof Error ? error.message : String(error),
-            },
-          ] as const;
-        }
-      }),
-    );
-    setHealth(Object.fromEntries(results));
-    setHealthRunning(false);
-    const passed = results.filter(([, result]) => result.success).length;
-    setNotice(
-      `TCP 檢查完成：${passed}/${targets.length} 台連線埠可連。此結果只代表 TCP 握手成功，不代表有紙或實際出紙；USB／藍牙未以 TCP 檢查。`,
-    );
+          }
+        }),
+      );
+      setHealth(Object.fromEntries(results));
+      const passed = results.filter(([, result]) => result.success).length;
+      setNotice(
+        `設備檢查完成：${passed}/${targets.length} 台可連線。網路檢查 TCP 握手、USB 檢查設備／權限／輸出端點、藍牙檢查 SPP 連線；不會送出列印資料或吐紙。`,
+      );
+    } catch (error) {
+      setNotice(`設備檢查未完成：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setHealthRunning(false);
+    }
   };
   const saveDelegate = async (source: PrinterProfile, targetId?: string) => {
     setBusy(true);
@@ -438,6 +505,13 @@ export function PrinterManagement({
       return;
     }
     if (
+      draft.mode === "escpos" &&
+      (!Number.isInteger(draft.lineSpacingDots ?? 34) || (draft.lineSpacingDots ?? 34) < 24 || (draft.lineSpacingDots ?? 34) > 60)
+    ) {
+      setNotice("ESC/POS 行距必須是 24–60 點的整數；預設為 34 點。");
+      return;
+    }
+    if (
       draft.mode === "tspl" &&
       (![
         draft.labelWidthMm ?? 35,
@@ -464,6 +538,7 @@ export function PrinterManagement({
       Object.entries(numericText).some(
         ([key, value]) =>
           key.startsWith(`${draft.id}:`) &&
+          !(key === `${draft.id}:lineSpacingDots` && draft.mode === "tspl") &&
           (!value.trim() ||
             value === "-" ||
             value === "+" ||
@@ -500,6 +575,10 @@ export function PrinterManagement({
               receiptItemWeight: draft.receiptItemWeight ?? "bold",
               receiptLeftMarginSpaces: draft.receiptLeftMarginSpaces ?? 0,
               receiptTopFeedLines: draft.receiptTopFeedLines ?? 0,
+              lineSpacingDots: draft.lineSpacingDots ?? 34,
+              lineVisibility: draft.lineVisibility ?? createDefaultPrinterLineVisibility(),
+              lineFontSizes: draft.lineFontSizes ?? createDefaultPrinterLineFontSizes(),
+              lineFontWeights: draft.lineFontWeights ?? createDefaultPrinterLineFontWeights(draft.receiptTitleWeight ?? "bold", draft.receiptItemWeight ?? "bold"),
             }
           : {
               labelWidthMm: draft.labelWidthMm ?? 35,
@@ -512,6 +591,7 @@ export function PrinterManagement({
               labelProductScale: draft.labelProductScale ?? "1x2",
               labelChoicesScale: draft.labelChoicesScale ?? "1x",
               labelFooterScale: draft.labelFooterScale ?? "1x",
+              lineSpacingDots: undefined,
             }),
         ...(draft.connection === "network" ? { port: draft.port ?? 9100 } : {}),
       };
@@ -533,12 +613,11 @@ export function PrinterManagement({
     }
   };
   const remove = (item: PrinterProfile) => {
-    const linkedPendingCount = pendingJobs.filter((job) => job.request.profile.id === item.id).length;
     const run = async () => {
       setBusy(true);
       try {
         await onSave(profiles.filter((x) => x.id !== item.id));
-        setNotice(`已刪除「${item.name}」，並清除 ${linkedPendingCount} 筆該設備待補印任務。`);
+        setNotice(`已刪除「${item.name}」。`);
       } catch (e) {
         fail(e);
       } finally {
@@ -546,23 +625,12 @@ export function PrinterManagement({
       }
     };
     if (Platform.OS === "web") {
-      if (window.confirm(`確定刪除「${item.name}」？\n同時清除該設備 ${linkedPendingCount} 筆待補印任務；其他設備記錄保留。`)) void run();
+      if (window.confirm(`確定刪除「${item.name}」？`)) void run();
     } else
-      Alert.alert("刪除出單機", `確定刪除「${item.name}」？\n同時清除該設備 ${linkedPendingCount} 筆待補印任務；其他設備記錄保留。`, [
+      Alert.alert("刪除出單機", `確定刪除「${item.name}」？`, [
         { text: "取消", style: "cancel" },
         { text: "刪除", style: "destructive", onPress: () => void run() },
       ]);
-  };
-  const retryJob = async (id: string) => {
-    setRetryingId(id);
-    setNotice("");
-    try {
-      await onRetry(id);
-    } catch (error) {
-      fail(error);
-    } finally {
-      setRetryingId(null);
-    }
   };
   const exportProfiles = async () => {
     setBusy(true);
@@ -745,6 +813,71 @@ export function PrinterManagement({
       </View>
     </View>
   );
+  const lineSwitch = <Section extends keyof PrinterLineVisibility,>(
+    section: Section,
+    key: keyof PrinterLineVisibility[Section],
+    label: string,
+  ) => (
+    <View key={`${section}-${String(key)}`} style={{ width: "48%", minWidth: 145, flexGrow: 1, minHeight: 42, borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "white" }}>
+      <Text style={{ flex: 1, color: C.ink, fontSize: 10, fontWeight: "700" }}>{label}</Text>
+      <Switch
+        value={(draft?.lineVisibility?.[section]?.[key] ?? true) as boolean}
+        onValueChange={(enabled) => updateLineVisibility(section, key, enabled)}
+        trackColor={{ false: C.line, true: "#F7B69E" }}
+        thumbColor={draft?.lineVisibility?.[section]?.[key] === false ? "#F4F3F1" : C.orange}
+      />
+    </View>
+  );
+  const lineFontSize = <Section extends keyof PrinterLineFontSizes,>(
+    section: Section,
+    key: keyof PrinterLineFontSizes[Section],
+    label: string,
+  ) => {
+    const current = draft?.lineFontSizes ?? createDefaultPrinterLineFontSizes();
+    const selected = current[section][key] as EscPosFontSize;
+    const scale = ESC_POS_TO_SCALE[selected];
+    const currentWeights = draft?.lineFontWeights ?? createDefaultPrinterLineFontWeights(
+      draft?.receiptTitleWeight ?? "bold",
+      draft?.receiptItemWeight ?? "bold",
+    );
+    const selectedWeight = currentWeights[section][key as keyof typeof currentWeights[typeof section]];
+    return (
+      <View key={`font-${section}-${String(key)}`} style={{ width: "100%", borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 7, gap: 6, backgroundColor: "white" }}>
+        <View style={{ minHeight: 38, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ flex: 1, color: C.ink, fontSize: 10, fontWeight: "700" }}>{label}</Text>
+          <View style={{ flexDirection: "row", gap: 4 }}>
+            {(["1x", "1x2", "2x2"] as const).map((size) => (
+              <Pressable
+                key={size}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: scale === size }}
+                accessibilityLabel={`${label}${SCALE_LABELS[size]}`}
+                onPress={() => updateLineFontSize(section, key, SCALE_TO_ESC_POS[size])}
+                style={{ minWidth: 43, minHeight: 40, justifyContent: "center", alignItems: "center", paddingHorizontal: 6, borderRadius: 7, borderWidth: 1, borderColor: scale === size ? C.orange : C.line, backgroundColor: scale === size ? C.pale : "white" }}
+              >
+                <Text style={{ color: scale === size ? C.orange : C.ink, fontSize: 9, fontWeight: "800" }}>{SCALE_LABELS[size]}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+        <View style={{ minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6 }}>
+          <Text style={{ color: C.muted, fontSize: 9, fontWeight: "700" }}>字型粗細</Text>
+          {(["bold", "regular"] as const).map((weight) => (
+            <Pressable
+              key={weight}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selectedWeight === weight }}
+              accessibilityLabel={`${label}${weight === "bold" ? "粗體" : "細體"}`}
+              onPress={() => updateLineFontWeight(section, key as keyof PrinterLineFontWeights[typeof section], weight)}
+              style={{ minWidth: 54, minHeight: 32, justifyContent: "center", alignItems: "center", paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: selectedWeight === weight ? C.orange : C.line, backgroundColor: selectedWeight === weight ? C.pale : "white" }}
+            >
+              <Text style={{ color: selectedWeight === weight ? C.orange : C.ink, fontSize: 9, fontWeight: weight === "bold" ? "900" : "500" }}>{weight === "bold" ? "粗體" : "細體"}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    );
+  };
   const transportPicker =
     draft &&
     (draft.connection === "usb" || draft.connection === "bluetooth-spp") ? (
@@ -787,35 +920,6 @@ export function PrinterManagement({
         ? (draft?.categoryIds ?? []).filter((item) => item !== id)
         : [...(draft?.categoryIds ?? []), id],
     });
-  const sandboxBase: PrinterProfile = {
-    ...(profiles.find((profile) => profile.mode === "escpos") ?? initial()),
-    id: "sandbox-preview",
-    name: "沙盒預覽",
-    mode: "escpos",
-    paperWidth: 80,
-    connection: "network",
-    receiptTitleSize: SCALE_TO_ESC_POS[sandboxTitleScale],
-    receiptItemSize: SCALE_TO_ESC_POS[sandboxItemScale],
-    receiptTitleWeight: "bold",
-    receiptItemWeight: "bold",
-    receiptLeftMarginSpaces: 0,
-    receiptTopFeedLines: 0,
-  };
-  const sendSandboxRawBytes = (profile: PrinterProfile) => {
-    try {
-      if (typeof window === "undefined" || !(window as any).AndroidPrintBridge?.printRawBytes) {
-        throw new Error("目前預覽環境未提供 window.AndroidPrintBridge.printRawBytes(base64)；此介面供 Android bridge 注入。");
-      }
-      const job = createPrinterSandboxJob(profile, merchantProfile, sandboxSource);
-      const bytes = formatPrinterJobBytes(job, new Date("2026-11-27T12:30:00.000Z"));
-      (window as any).AndroidPrintBridge.printRawBytes(bytesToBase64(bytes));
-      setNotice(`已透過 AndroidPrintBridge 傳送 ${bytes.length} 個 Big5 原始位元組。`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (typeof window !== "undefined") window.alert(message);
-      else setNotice(message);
-    }
-  };
 
   return (
     <View
@@ -849,7 +953,7 @@ export function PrinterManagement({
         </View>
         <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
           {btn(
-            "一鍵檢測全部出單機狀態",
+            healthRunning ? "正在檢查設備…" : "一鍵檢查全部出單機狀態",
             () => void runHealthCheck(),
             true,
             busy || healthRunning,
@@ -888,6 +992,9 @@ export function PrinterManagement({
                 : `TSPL ${p.labelWidthMm ?? 40} × ${p.labelHeightMm ?? 30} mm / 間距 ${p.labelGapMm ?? 2} mm`}
               　·　{p.enabled === false ? "停用" : "啟用"}
             </Text>
+            {p.mode === "escpos" && p.lineSpacingDots !== undefined ? (
+              <Text style={{ color: C.muted, fontSize: 10 }}>ESC/POS 自訂行距：{p.lineSpacingDots} 點</Text>
+            ) : null}
             <PrinterHealthIndicator
               connection={p.connection}
               result={health[p.id]}
@@ -1069,6 +1176,18 @@ export function PrinterManagement({
               { "58": "58 mm", "80": "80 mm" },
               (v) => patch({ paperWidth: Number(v) as 58 | 80 }),
             )}
+          {draft.mode === "escpos" &&
+            option(
+              "印表機字庫模式",
+              draft.fontMode ?? "traditional-big5",
+              ["traditional-big5", "simplified-gbk", "raster"] as const,
+              {
+                "traditional-big5": "台灣繁體（Big5）",
+                "simplified-gbk": "大陸簡體（繁轉簡＋GBK）",
+                raster: "光柵點陣（GS v 0）",
+              },
+              (fontMode) => patch({ fontMode }),
+            )}
           <View
             style={{
               flexDirection: "row",
@@ -1193,6 +1312,13 @@ export function PrinterManagement({
           ) : (
             transportPicker
           )}
+          <PrinterHealthIndicator
+            connection={draft.connection}
+            result={health[draft.id]}
+          />
+          <Text style={{ color: C.muted, fontSize: 9 }}>
+            一鍵檢查會包含目前啟用的設備與這筆編輯中的設定；檢查不會送出列印資料。
+          </Text>
           <View
             style={{
               borderWidth: 1,
@@ -1235,57 +1361,110 @@ export function PrinterManagement({
                   merchantProfile={merchantProfile}
                 />
                 {draft.mode === "escpos" ? (
-                  <>
-                    {option(
-                      "標題字級",
-                      ESC_POS_TO_SCALE[
-                        draft.receiptTitleSize ?? "doubleWidthHeight"
-                      ],
-                      ["1x", "1x2", "2x2"] as const,
-                      SCALE_LABELS,
-                      (value) =>
-                        patch({ receiptTitleSize: SCALE_TO_ESC_POS[value] }),
-                    )}
-                    {option(
-                      "標題字型",
-                      draft.receiptTitleWeight ?? "bold",
-                      ["bold", "regular"] as const,
-                      WEIGHT_LABELS,
-                      (value) => patch({ receiptTitleWeight: value }),
-                    )}
-                    {option(
-                      "品項字級",
-                      ESC_POS_TO_SCALE[draft.receiptItemSize ?? "standard"],
-                      ["1x", "1x2", "2x2"] as const,
-                      SCALE_LABELS,
-                      (value) =>
-                        patch({ receiptItemSize: SCALE_TO_ESC_POS[value] }),
-                    )}
-                    {option(
-                      "品項字型",
-                      draft.receiptItemWeight ?? "bold",
-                      ["bold", "regular"] as const,
-                      WEIGHT_LABELS,
-                      (value) => patch({ receiptItemWeight: value }),
-                    )}
-                    <View
-                      style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
-                    >
-                      {numericField(
-                        "左邊距空白（0–6 格）",
-                        "receiptLeftMarginSpaces",
-                        draft.receiptLeftMarginSpaces ?? 0,
-                        (value) => patch({ receiptLeftMarginSpaces: value }),
-                      )}
-                      {numericField(
-                        "上方進紙（0–5 行）",
-                        "receiptTopFeedLines",
-                        draft.receiptTopFeedLines ?? 0,
-                        (value) => patch({ receiptTopFeedLines: value }),
+                  <View style={{ gap: 6, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
+                    <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>
+                      {getPrinterRole(draft) === "receipt" ? "收據單逐行列印開關" : "廚房／吧台單逐行列印開關"}
+                    </Text>
+                    <Text style={{ color: C.muted, fontSize: 9 }}>
+                      關閉後預覽與實際送出的 ESC/POS bytes 都會略過該列。
+                    </Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                      {getPrinterRole(draft) === "receipt" ? (
+                        <>
+                          {lineSwitch("receipt", "storeName", "店名")}
+                          {lineSwitch("receipt", "orderContext", "內用／外帶／牌號")}
+                          {lineSwitch("receipt", "source", "訂單來源")}
+                          {lineSwitch("receipt", "time", "時間")}
+                          {lineSwitch("receipt", "phone", "電話單電話")}
+                          {lineSwitch("receipt", "divider", "虛線分隔")}
+                          {lineSwitch("receipt", "header", "商品／數量／小計表頭")}
+                          {lineSwitch("receipt", "items", "品項與數量／小計")}
+                          {lineSwitch("receipt", "choices", "客製／加料行")}
+                          {lineSwitch("receipt", "amountSummary", "應收／總數")}
+                          {lineSwitch("receipt", "paymentSummary", "實收／找零")}
+                          {lineSwitch("receipt", "note", "整單備註")}
+                        </>
+                      ) : (
+                        <>
+                          {lineSwitch("kitchen", "printerName", "出單機名稱")}
+                          {lineSwitch("kitchen", "source", "訂單來源")}
+                          {lineSwitch("kitchen", "orderContext", "內用／桌號／牌號")}
+                          {lineSwitch("kitchen", "time", "時間")}
+                          {lineSwitch("kitchen", "phone", "電話單電話")}
+                          {lineSwitch("kitchen", "divider", "虛線分隔")}
+                          {lineSwitch("kitchen", "items", "品項與數量")}
+                          {lineSwitch("kitchen", "choices", "客製／加料行")}
+                          {lineSwitch("kitchen", "note", "整單備註")}
+                        </>
                       )}
                     </View>
-                  </>
-                ) : (
+                  </View>
+                ) : null}
+                {draft.mode === "escpos" ? (
+                  <View style={{ gap: 6, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
+                    <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>
+                      {getPrinterRole(draft) === "receipt" ? "收據每列字級" : "廚房／吧台每列字級"}
+                    </Text>
+                    <Text style={{ color: C.muted, fontSize: 9 }}>
+                      小／中／大與粗體／細體皆可逐列選擇；字重由 ESC/POS ESC E 指令列印，預覽直接解析相同 bytes。
+                    </Text>
+                    <View style={{ gap: 5 }}>
+                      {getPrinterRole(draft) === "receipt" ? (
+                        <>
+                          {lineFontSize("receipt", "storeName", "店名標題")}
+                          {lineFontSize("receipt", "orderContext", "用餐資訊")}
+                          {lineFontSize("receipt", "source", "訂單來源")}
+                          {lineFontSize("receipt", "time", "時間")}
+                          {lineFontSize("receipt", "phone", "電話")}
+                          {lineFontSize("receipt", "divider", "分隔線")}
+                          {lineFontSize("receipt", "header", "表頭")}
+                          {lineFontSize("receipt", "items", "品項／數量／小計")}
+                          {lineFontSize("receipt", "choices", "客製行（獨立字級）")}
+                          {lineFontSize("receipt", "amountSummary", "應收／總數")}
+                          {lineFontSize("receipt", "paymentSummary", "實收／找零")}
+                          {lineFontSize("receipt", "note", "備註")}
+                        </>
+                      ) : (
+                        <>
+                          {lineFontSize("kitchen", "printerName", "出單機標題")}
+                          {lineFontSize("kitchen", "source", "訂單來源")}
+                          {lineFontSize("kitchen", "orderContext", "用餐資訊")}
+                          {lineFontSize("kitchen", "time", "時間")}
+                          {lineFontSize("kitchen", "phone", "電話")}
+                          {lineFontSize("kitchen", "divider", "分隔線")}
+                          {lineFontSize("kitchen", "items", "品項與數量")}
+                          {lineFontSize("kitchen", "choices", "客製行（獨立字級）")}
+                          {lineFontSize("kitchen", "note", "備註")}
+                        </>
+                      )}
+                    </View>
+                    <View style={{ gap: 7, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
+                      <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>ESC/POS 行高／行距調整</Text>
+                      <Text style={{ color: C.muted, fontSize: 9 }}>
+                        每行直接送出 ESC 3 n；可設定 24–60 dots，預設 34 dots，不會因字級再次乘倍。
+                      </Text>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end", gap: 7 }}>
+                        <View style={{ flexGrow: 1, flexBasis: 150 }}>
+                          {numericField("行距（dots，24–60）", "lineSpacingDots", draft.lineSpacingDots ?? 34, (value) => patch({ lineSpacingDots: value }))}
+                        </View>
+                        {btn("− 2 點", () => {
+                          const value = Math.max(24, Math.min(60, (draft.lineSpacingDots ?? 34) - 2));
+                          patch({ lineSpacingDots: value });
+                          setNumericText((current) => ({ ...current, [`${draft.id}:lineSpacingDots`]: String(value) }));
+                        })}
+                        {btn("＋ 2 點", () => {
+                          const value = Math.max(24, Math.min(60, (draft.lineSpacingDots ?? 34) + 2));
+                          patch({ lineSpacingDots: value });
+                          setNumericText((current) => ({ ...current, [`${draft.id}:lineSpacingDots`]: String(value) }));
+                        })}
+                      </View>
+                      <Text style={{ color: C.orange, fontSize: 9, fontWeight: "800" }}>
+                        {`目前：${draft.lineSpacingDots ?? 34} dots；預覽與實際出單使用相同 ESC 3 n 數值`}
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+                {draft.mode === "tspl" ? (
                   <>
                     <View
                       style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
@@ -1359,7 +1538,7 @@ export function PrinterManagement({
                       (value) => patch({ labelFooterScale: value }),
                     )}
                   </>
-                )}
+                ) : null}
               </View>
             )}
           </View>
@@ -1374,73 +1553,9 @@ export function PrinterManagement({
         </View>
       )}
       <View style={{ gap: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC" }}>
-        <Text style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}>雙聯 ESC/POS 沙盒預覽（實際 Big5 bytes）</Text>
-        <Text style={{ color: C.muted, fontSize: 10 }}>左側櫃檯收據、右側廚房／吧台；即時解析 formatter 產生的 Big5 Uint8Array。使用四個長客製項目驗證精簡與折行。</Text>
-        {option("訂單來源", sandboxSource, ["桌邊掃碼", "線上點餐", "現場點餐"] as const, { "桌邊掃碼": "桌邊掃碼", "線上點餐": "線上點餐", "現場點餐": "現場點餐" }, setSandboxSource)}
-        {option("標題字級", sandboxTitleScale, ["1x", "1x2", "2x2"] as const, SCALE_LABELS, setSandboxTitleScale)}
-        {option("品項字級", sandboxItemScale, ["1x", "1x2", "2x2"] as const, SCALE_LABELS, setSandboxItemScale)}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, justifyContent: "center" }}>
-          {([
-            { title: "櫃檯收據單", profile: { ...sandboxBase, printFullOrder: true } },
-            { title: "廚房／吧台製作單", profile: { ...sandboxBase, printFullOrder: false } },
-          ] as const).map(({ title, profile }) => (
-            <View key={title} style={{ flex: 1, minWidth: 270, maxWidth: 410, gap: 7, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#F8F6F2" }}>
-              <Text style={{ color: C.ink, fontWeight: "900", fontSize: 11 }}>{title}</Text>
-              <PrinterLayoutPreview profile={profile} merchantProfile={merchantProfile} sourceLabel={sandboxSource} />
-              {btn("傳送此聯原始 Big5 bytes", () => sendSandboxRawBytes(profile), false)}
-            </View>
-          ))}
-        </View>
-      </View>
-      <View
-        style={{
-          gap: 7,
-          padding: 12,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor: C.line,
-          backgroundColor: "#FFFEFC",
-        }}
-      >
-        <Text style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}>
-          未出單補印列表 · {pendingJobs.length} 筆
-        </Text>
-        {pendingJobs.length === 0 ? (
-          <Text style={{ color: C.muted, fontSize: 10 }}>
-            目前沒有待補印任務。
-          </Text>
-        ) : (
-          pendingJobs.map((job) => (
-            <View
-              key={job.id}
-              style={{
-                gap: 5,
-                borderTopWidth: 1,
-                borderTopColor: C.line,
-                paddingTop: 8,
-              }}
-            >
-              <Text style={{ color: C.ink, fontWeight: "800", fontSize: 11 }}>
-                {job.request.profile.name}　·　訂單 {job.request.order.number}
-              </Text>
-              <Text style={{ color: C.muted, fontSize: 10 }}>
-                {job.request.lines
-                  .map((line) => `${line.name} ×${line.quantity}`)
-                  .join("、")}
-              </Text>
-              <Text style={{ color: C.orange, fontSize: 10 }}>
-                失敗原因：{job.lastError ?? "尚未送出完成；可手動重印。"}
-                　·　已嘗試 {job.attempts} 次
-              </Text>
-              {btn(
-                retryingId === job.id ? "正在重印…" : "手動重印此設備",
-                () => void retryJob(job.id),
-                true,
-                retryingId !== null,
-              )}
-            </View>
-          ))
-        )}
+        <Text style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}>交接班結算報表沙盒預覽（ESC/POS 80mm）</Text>
+        <Text style={{ color: C.muted, fontSize: 10 }}>使用指定測試數據；畫面直接解析 buildShiftReport 產生的 Big5 ESC/POS bytes，所有左右欄位依 48 格寬度對齊。範例金額不是目前店家的即時班帳。</Text>
+        <ShiftReportPreview />
       </View>
       {!!notice && (
         <Text

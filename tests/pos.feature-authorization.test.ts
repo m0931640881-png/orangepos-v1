@@ -6,8 +6,9 @@ import {
 } from "../lib/pos/feature-authorization";
 
 describe("first-use workspace feature authorization", () => {
-  it("protects the three requested workspace panels only", () => {
+  it("protects QR ordering and its P2P manager, plus the staff and invoice panels", () => {
     expect(getFeatureAuthorizationForPanel("qr")).toBe("qr-ordering");
+    expect(getFeatureAuthorizationForPanel("peer-ordering")).toBe("qr-ordering");
     expect(getFeatureAuthorizationForPanel("staff")).toBe("employee-attendance");
     expect(getFeatureAuthorizationForPanel("einvoice")).toBe("e-invoice");
     expect(getFeatureAuthorizationForPanel("products")).toBeNull();

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { isDeviceLocalBackupTreeUri, parsePosBackup, serializePosBackup } from "../lib/pos/backup";
+import { isDeviceLocalBackupTreeUri, parsePosBackup, POS_BACKUP_VERSION, serializePosBackup } from "../lib/pos/backup";
 import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
-import { normalizePosState, type PosState } from "../lib/pos/types";
+import { createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, normalizePosState, type PosState } from "../lib/pos/types";
 import { buildPosBackupWorkbook, parsePosBackupWorkbook } from "../lib/pos/backup-workbook";
 
 function createBackup() {
@@ -21,7 +21,7 @@ describe("POS local JSON backup", () => {
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(29);
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
@@ -33,7 +33,7 @@ describe("POS local JSON backup", () => {
     const jsonBackup = parsePosBackup(serializePosBackup(state, { "file:///local/photo.png": image }));
     const parsed = parsePosBackupWorkbook(buildPosBackupWorkbook(jsonBackup));
     expect(parsed.format).toBe("orangepos-local-backup");
-    expect(parsed.version).toBe(29);
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state).toEqual(jsonBackup.state);
     expect(parsed.images).toEqual(jsonBackup.images);
   });
@@ -85,7 +85,7 @@ describe("POS local JSON backup", () => {
     expect(restored.state.products[0]).not.toHaveProperty("printLabel");
 
     const exported = JSON.parse(serializePosBackup(restored.state as unknown as PosState, {}));
-    expect(exported.version).toBe(29);
+    expect(exported.version).toBe(POS_BACKUP_VERSION);
     expect(exported.state).not.toHaveProperty("printerSettings");
     expect(exported.state.cashDrawerCommandCount).toBe(2);
     expect(exported.state).not.toHaveProperty("cashDrawerOperations");
@@ -227,9 +227,24 @@ describe("POS local JSON backup", () => {
     state.pickupNumberStart = 120;
     state.pickupNumberNext = { "內用": 120, "外帶": 124, "電話": 121 };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(29);
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state.pickupNumberStart).toBe(120);
     expect(parsed.state.pickupNumberNext).toEqual({ "內用": 120, "外帶": 124, "電話": 121 });
+  });
+
+  it("round-trips held telephone orders in the current backup version", () => {
+    const state = structuredClone(seedState);
+    state.heldOrders = [{
+      id: "held-call-1",
+      heldAt: "2026-12-05T00:00:00.000Z",
+      mode: "電話",
+      phoneNumber: "0912345678",
+      note: "飯後結帳",
+      lines: [{ id: "line-held", productId: "item-1", name: "拿鐵", unitPrice: 70, quantity: 2, choices: [] }],
+    }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
+    expect(parsed.state.heldOrders).toEqual(state.heldOrders);
   });
 
   it("round-trips the cashier font-size preference", () => {
@@ -242,7 +257,7 @@ describe("POS local JSON backup", () => {
     const state = structuredClone(seedState);
     state.screenDisplay = { density: "comfortable", orientation: "portrait", cashierFontSize: "medium" };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(29);
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state.screenDisplay).toEqual(state.screenDisplay);
   });
 
@@ -259,7 +274,7 @@ describe("POS local JSON backup", () => {
     state.employees = [{ id: "employee-1", employeeNumber: "A001", name: "王小明" }];
     state.attendanceRecords = [{ id: "shift-1", employeeId: "employee-1", clockIn: "2026-11-26T01:00:00.000Z", clockOut: "2026-11-26T09:00:00.000Z" }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
-    expect(parsed.version).toBe(29);
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state.employees).toEqual(state.employees);
     expect(parsed.state.attendanceRecords).toEqual(state.attendanceRecords);
     expect(normalizePosState(parsed.state as PosState).employees).toEqual(state.employees);
@@ -269,7 +284,7 @@ describe("POS local JSON backup", () => {
     const state = structuredClone(seedState);
     state.printerProfiles = [{
       id: "printer-network", name: "廚房網路機", enabled: true, printFullOrder: false,
-      categoryIds: ["hot"], mode: "escpos", connection: "network", host: "192.168.1.80", port: 9100, paperWidth: 80,
+      categoryIds: ["hot"], mode: "escpos", connection: "network", fontMode: "simplified-gbk", host: "192.168.1.80", port: 9100, paperWidth: 80, lineSpacingDots: 24,
     }, {
       id: "printer-label", name: "標籤機", enabled: true, printFullOrder: false,
       categoryIds: ["drink"], mode: "tspl", connection: "usb", labelWidthMm: 40, labelHeightMm: 30, labelGapMm: 2,
@@ -286,6 +301,65 @@ describe("POS local JSON backup", () => {
     legacy.state.printerProfiles = [];
     const restored = parsePosBackup(JSON.stringify(legacy));
     expect(normalizePosState(restored.state as PosState).printerProfiles).toEqual([]);
+  });
+
+  it("讀取 v30 舊出單機備份時套用 34 dots 預設行距，並拒絕超出範圍的新設定", () => {
+    const legacy = createBackup();
+    legacy.version = 30;
+    legacy.state.printerProfiles = [{
+      id: "legacy-receipt", name: "舊收據機", mode: "escpos", connection: "network", paperWidth: 80,
+    }];
+    const parsed = parsePosBackup(JSON.stringify(legacy));
+    expect(parsed.version).toBe(30);
+    expect(parsed.state.printerProfiles?.[0]).toHaveProperty("lineSpacingDots", 34);
+
+    const invalid = createBackup();
+    invalid.state.printerProfiles = [{
+      id: "invalid-spacing", name: "行距錯誤機", mode: "escpos", connection: "network", lineSpacingDots: 23,
+    }];
+    expect(() => parsePosBackup(JSON.stringify(invalid))).toThrow("備份欄位或圖片資料不完整");
+  });
+
+  it("round-trips per-line print toggles and defaults v29 printer profiles to all enabled", () => {
+    const state = structuredClone(seedState);
+    const visibility = createDefaultPrinterLineVisibility();
+    const fontWeights = createDefaultPrinterLineFontWeights();
+    visibility.receipt.choices = false;
+    visibility.kitchen.note = false;
+    fontWeights.receipt.time = "bold";
+    fontWeights.kitchen.choices = "bold";
+    state.printerProfiles = [{
+      id: "receipt-with-toggles", name: "收據機", enabled: true, printFullOrder: true,
+      categoryIds: [], mode: "escpos", connection: "network", host: "192.168.1.80", port: 9100,
+      paperWidth: 80, lineVisibility: visibility, lineFontWeights: fontWeights,
+    }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
+    expect((parsed.state.printerProfiles?.[0] as { lineVisibility?: unknown } | undefined)?.lineVisibility).toEqual(visibility);
+    expect(normalizePosState(parsed.state as PosState).printerProfiles?.[0]?.lineFontWeights).toEqual(fontWeights);
+
+    const legacy = createBackup();
+    legacy.version = 29;
+    legacy.state.printerProfiles = [{
+      id: "old-receipt", name: "舊收據機", enabled: true, printFullOrder: true,
+      categoryIds: [], mode: "escpos", connection: "network", host: "192.168.1.81", port: 9100,
+    }];
+    const old = parsePosBackup(JSON.stringify(legacy));
+    expect(normalizePosState(old.state as PosState).printerProfiles?.[0]?.lineVisibility)
+      .toEqual(createDefaultPrinterLineVisibility());
+    expect(normalizePosState(old.state as PosState).printerProfiles?.[0]?.lineFontWeights)
+      .toEqual(createDefaultPrinterLineFontWeights());
+  });
+
+  it("可讀取 v32 備份並為缺少的逐列字重補上預設", () => {
+    const legacy = createBackup();
+    legacy.version = 32;
+    legacy.state.printerProfiles = [{
+      id: "v32-receipt", name: "舊版收據機", mode: "escpos", connection: "network",
+    }];
+    const parsed = parsePosBackup(JSON.stringify(legacy));
+    expect(parsed.version).toBe(32);
+    expect(normalizePosState(parsed.state as PosState).printerProfiles?.[0]?.lineFontWeights).toEqual(createDefaultPrinterLineFontWeights());
   });
 
   it("keeps label-template font sizes limited to the original three values", () => {

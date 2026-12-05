@@ -1,9 +1,9 @@
 import * as XLSX from "xlsx";
 import { z } from "zod";
-import type { Category, PrinterProfile } from "./types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, type Category, type PrinterProfile } from "./types";
 
 const FORMAT_ID = "orangepos-printer-profiles";
-const FORMAT_VERSION = 4;
+const FORMAT_VERSION = 6;
 const SHEET = "出單機設定";
 const LEGACY_HEADERS = [
   "ID",
@@ -40,7 +40,33 @@ const V2_HEADERS = [
   "底部字級倍率",
 ];
 const V3_HEADERS = [...V2_HEADERS, "收據標題字型", "收據品項字型"];
-const HEADERS = [...V3_HEADERS, "臨時代印目標 ID"];
+const V4_HEADERS = [...V3_HEADERS, "臨時代印目標 ID"];
+const V5_HEADERS = [...V4_HEADERS, "逐行列印開關（JSON）"];
+const HEADERS = [...V5_HEADERS, "ESC/POS 行距（點）"];
+const fontSize = z.enum(["standard", "doubleHeight", "doubleWidthHeight"]);
+const fontWeight = z.enum(["bold", "regular"]);
+const lineFontSizesSchema = z.object({
+  receipt: z.object({
+    storeName: fontSize, orderContext: fontSize, source: fontSize, time: fontSize, phone: fontSize,
+    divider: fontSize, header: fontSize, items: fontSize, choices: fontSize, amountSummary: fontSize,
+    paymentSummary: fontSize, note: fontSize,
+  }).strict(),
+  kitchen: z.object({
+    printerName: fontSize, source: fontSize, orderContext: fontSize, time: fontSize, phone: fontSize,
+    divider: fontSize, items: fontSize, choices: fontSize, note: fontSize,
+  }).strict(),
+}).strict();
+const lineFontWeightsSchema = z.object({
+  receipt: z.object({
+    storeName: fontWeight, orderContext: fontWeight, source: fontWeight, time: fontWeight, phone: fontWeight,
+    divider: fontWeight, header: fontWeight, items: fontWeight, choices: fontWeight, amountSummary: fontWeight,
+    paymentSummary: fontWeight, note: fontWeight,
+  }).strict(),
+  kitchen: z.object({
+    printerName: fontWeight, source: fontWeight, orderContext: fontWeight, time: fontWeight, phone: fontWeight,
+    divider: fontWeight, items: fontWeight, choices: fontWeight, note: fontWeight,
+  }).strict(),
+}).strict();
 const profileSchema = z
   .object({
     id: z.string().min(1).max(200),
@@ -68,6 +94,20 @@ const profileSchema = z
     receiptItemWeight: z.enum(["bold", "regular"]).optional(),
     receiptLeftMarginSpaces: z.number().int().min(0).max(6).optional(),
     receiptTopFeedLines: z.number().int().min(0).max(5).optional(),
+    lineSpacingDots: z.number().int().min(24).max(60).optional(),
+    lineVisibility: z.object({
+      receipt: z.object({
+        storeName: z.boolean(), orderContext: z.boolean(), source: z.boolean(), time: z.boolean(), phone: z.boolean(),
+        divider: z.boolean(), header: z.boolean(), items: z.boolean(), choices: z.boolean(), amountSummary: z.boolean(),
+        paymentSummary: z.boolean(), note: z.boolean(),
+      }).strict(),
+      kitchen: z.object({
+        printerName: z.boolean(), source: z.boolean(), orderContext: z.boolean(), time: z.boolean(), phone: z.boolean(),
+        divider: z.boolean(), items: z.boolean(), choices: z.boolean(), note: z.boolean(),
+      }).strict(),
+    }).strict().optional(),
+    lineFontSizes: lineFontSizesSchema.optional(),
+    lineFontWeights: lineFontWeightsSchema.optional(),
     labelWidthMm: z.number().int().min(1).max(250).optional(),
     labelHeightMm: z.number().int().min(1).max(500).optional(),
     labelGapMm: z.number().int().min(0).max(50).optional(),
@@ -92,6 +132,13 @@ export function buildPrinterProfilesWorkbook(
       ...item,
       enabled: item.enabled !== false,
       printFullOrder: item.printFullOrder === true,
+      lineVisibility: item.lineVisibility ?? createDefaultPrinterLineVisibility(),
+      lineFontSizes: item.lineFontSizes ?? {
+        ...createDefaultPrinterLineFontSizes(item.paperWidth === 58 ? 58 : 80),
+        receipt: { ...createDefaultPrinterLineFontSizes(item.paperWidth === 58 ? 58 : 80).receipt, storeName: item.receiptTitleSize ?? "doubleWidthHeight", items: item.receiptItemSize ?? "standard" },
+        kitchen: { ...createDefaultPrinterLineFontSizes(item.paperWidth === 58 ? 58 : 80).kitchen, printerName: item.receiptTitleSize ?? "doubleWidthHeight", items: item.receiptItemSize ?? "standard" },
+      },
+      lineFontWeights: item.lineFontWeights ?? createDefaultPrinterLineFontWeights(item.receiptTitleWeight ?? "bold", item.receiptItemWeight ?? "bold"),
       temporaryDelegateToId: item.temporaryDelegateToId,
       categoryIds: item.printFullOrder
         ? []
@@ -147,13 +194,15 @@ export function buildPrinterProfilesWorkbook(
       p.receiptTitleWeight ?? "",
       p.receiptItemWeight ?? "",
       p.temporaryDelegateToId ?? "",
+      JSON.stringify({ visibility: p.lineVisibility, fontSizes: p.lineFontSizes, fontWeights: p.lineFontWeights }),
+      p.mode === "escpos" ? p.lineSpacingDots ?? "" : "",
     ]),
   ]);
   sheet["!cols"] = [
     18, 24, 12, 18, 14, 20, 20, 10, 24, 22, 32, 24, 12, 14, 14, 12, 36, 36, 22,
-    22, 16, 16, 18, 18, 18, 18, 18, 18, 18, 16, 16, 28,
+    22, 16, 16, 18, 18, 18, 18, 18, 18, 18, 16, 16, 28, 42, 20,
   ].map((wch) => ({ wch }));
-  sheet["!autofilter"] = { ref: `A5:AF${Math.max(5, normalized.length + 5)}` };
+  sheet["!autofilter"] = { ref: `A5:AH${Math.max(5, normalized.length + 5)}` };
   XLSX.utils.book_append_sheet(workbook, sheet, SHEET);
   const output = XLSX.write(workbook, {
     bookType: "xlsx",
@@ -207,6 +256,8 @@ export function parsePrinterProfilesWorkbook(
     (version !== 1 &&
       version !== 2 &&
       version !== 3 &&
+      version !== 4 &&
+      version !== 5 &&
       version !== FORMAT_VERSION)
   )
     throw new Error("設定檔格式或版本不支援。");
@@ -215,9 +266,13 @@ export function parsePrinterProfilesWorkbook(
       ? LEGACY_HEADERS
       : version === 2
         ? V2_HEADERS
-        : version === 3
-          ? V3_HEADERS
-          : HEADERS;
+            : version === 3
+              ? V3_HEADERS
+              : version === 4
+                ? V4_HEADERS
+                : version === 5
+                  ? V5_HEADERS
+                  : HEADERS;
   if (
     rows[4]?.length !== expectedHeaders.length ||
     expectedHeaders.some((heading, i) => rows[4]?.[i] !== heading)
@@ -265,6 +320,8 @@ export function parsePrinterProfilesWorkbook(
       rawTitleWeight,
       rawItemWeight,
       rawDelegateToId,
+      rawLineVisibility,
+      rawLineSpacingDots,
     ] = row;
     try {
       if (typeof rawCategories !== "string")
@@ -284,6 +341,24 @@ export function parsePrinterProfilesWorkbook(
         categoryNames.some((name) => typeof name !== "string")
       )
         throw new Error("分類名稱格式錯誤");
+      let lineVisibility: unknown;
+      let lineFontSizes: unknown;
+      let lineFontWeights: unknown;
+      if (typeof rawLineVisibility === "string" && rawLineVisibility.trim()) {
+        try {
+          const savedPreferences = JSON.parse(rawLineVisibility);
+          if (savedPreferences && typeof savedPreferences === "object" && "visibility" in savedPreferences) {
+            lineVisibility = savedPreferences.visibility;
+            lineFontSizes = savedPreferences.fontSizes;
+            lineFontWeights = savedPreferences.fontWeights;
+          } else {
+            // Earlier Excel v5 files stored lineVisibility directly in this cell.
+            lineVisibility = savedPreferences;
+          }
+        } catch {
+          throw new Error("逐行列印開關 JSON 格式錯誤");
+        }
+      }
       const routedCategoryIds = categoryNames.length
         ? categoryNames.map((name: string) => {
             const matches = categories.filter(
@@ -305,6 +380,12 @@ export function parsePrinterProfilesWorkbook(
         printFullOrder: parseYesNo(rawFullOrder, "列印完整總單"),
         mode: rawMode,
         connection: rawConnection,
+        ...(lineVisibility ? { lineVisibility } : {}),
+        ...(lineFontSizes ? { lineFontSizes } : {}),
+        ...(lineFontWeights ? { lineFontWeights } : {}),
+        ...(rawMode === "escpos" && parseOptionalNumber(rawLineSpacingDots, "ESC/POS 行距") !== undefined
+          ? { lineSpacingDots: parseOptionalNumber(rawLineSpacingDots, "ESC/POS 行距") }
+          : {}),
         categoryIds: routedCategoryIds,
         ...(parseCellString(rawHost) ? { host: parseCellString(rawHost) } : {}),
         ...(parseOptionalNumber(rawPort, "Port") !== undefined

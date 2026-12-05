@@ -232,3 +232,22 @@ Epson ePOS 收據採用照片中的直式熱感紙排版：頂端置中顯示店
 新的「出單機管理」單頁以本機 SQLite POS state 儲存多台設備，並可新增／編輯／刪除。每台必有名稱、協定模式及傳輸介面：ESC/POS 連續收據機必須選 58 或 80 mm 紙寬；TSPL 間距貼紙機尺寸由 mm 整數欄位設定，預設寬 40、高 30、間距 2。延續使用者既有需求支援 USB Host、Android Bluetooth Classic SPP 與私有區網 TCP/IP（埠預設 9100，可編輯）；BLE GATT 不在此 SPP 實作內。
 
 以獨立本地 Expo Module 的 Kotlin 傳輸核心處理 USB Host 裝置列舉、逐設備 permission、Bulk OUT；已配對 Bluetooth Classic 裝置與 SPP socket；及有 connect timeout 的 TCP raw socket。React Native TypeScript wrapper 負責型別和平台不可用錯誤；native module 不做收據或標籤版面、不解析 ESC/POS／TSPL，也不代表設備接受 bytes 等同紙張已出。傳輸有 4 MiB 硬上限、有限連線等待及 `finally` 清理。Android 權限由 config plugin 合併，功能不依賴 Google framework 或系統列印服務。Expo Go 不含 local native module，實際功能必須用自訂 Android development/release build。
+
+## Android Chrome Web 版 PeerJS P2P 點餐模組（2026-12-05）
+
+本功能是目前 Expo POS 內的獨立 Web-only 模組，不取代既有 POS、SQLite/localStorage、同 Wi-Fi QR/LAN 服務或原生 Android 列印。主機畫面直接讀目前 POS 的 products、categories、modifier groups，客人端 Web route 只讀主機即時同步的可售菜單；客戶價格不可信，主機必須以既有 `validateCustomerQrOrder`／`prepareQrOrder` 重新驗品項、選項、數量及金額，通過後寫入同一 POS 訂單資料來源。P2P 付款資訊及外帶聯絡資料作為可選訂單欄位，需納入 `normalizePosState`、備份 schema 與相容性測試。付款 QR 圖在主機瀏覽器 canvas 前端縮至不超過 300×300；日結報表按當地日期統計有效／已收款訂單，CSV 使用 UTF-8 BOM，完整 JSON 匯入／匯出沿用現有備份驗證流程。
+
+PeerJS 並非完全無服務：DataConnection 使用瀏覽器 WebRTC 直連，但初始 peer ID／候選交換仍需 PeerServer signaling；PeerJS 可用預設 PeerJS Cloud 免自架 signaling server，官方不承諾此免費雲端具商用 SLA。對稱 NAT 等網路可能仍需 TURN relay，故須在連線狀態清楚呈現 signaling／直連／連線失敗，不能保證所有路由器環境均直連成功。外部來源：PeerJS server & production considerations https://peerjs.com/server/getting-started ；PeerJS browser data connection https://peerjs.com/client/getting-started 。
+
+Android Chrome 列印採 Web capability adapter，必須由使用者操作觸發權限要求並使用 HTTPS secure context。Chrome 138 起 Android Chrome 可用 Web Serial Bluetooth RFCOMM（適用支援的 Classic SPP 裝置）；Web Bluetooth 是 BLE/GATT，不是 SPP 替代方案。WebUSB 有瀏覽器／USB interface 相容性、HTTPS 及使用者授權限制，不能保證所有 POS 印表機或 Android 裝置皆支援；不更動現有原生 Android 印表機模組。外部來源：Chrome 138 release notes https://developer.chrome.com/release-notes/138 ；Web Serial API https://developer.chrome.com/docs/capabilities/serial ；Serial over Bluetooth RFCOMM https://developer.chrome.com/blog/serial-over-bluetooth ；Web Bluetooth https://developer.chrome.com/docs/capabilities/bluetooth ；WebUSB https://developer.chrome.com/docs/capabilities/usb ；MDN WebUSB compatibility/security https://developer.mozilla.org/en-US/docs/Web/API/USB 。
+
+
+## 多分店 PeerJS 身分與 URL 模式路由（2026-12-05）
+
+此增補延續上節 Web-only PeerJS 模組，不替換 POS／SQLite／Web localStorage、LAN 點餐或原生列印流程。Android Chrome Web 首次進入 POS 主機時，先設定本機「分店帳號 ID」與分店顯示名稱；分店 ID 同時作為 PeerJS 固定 Peer ID，格式採小寫英數與連字號（例 `op-a-001`、`op-b-001`），讓公開顧客網址只需 `/?host=分店ID` 即可直連，不依賴未共享的 ID→Peer 映射服務。這是本機分店身分標籤，不是登入、授權碼或防冒用憑證；同一 ID 若已由另一在線主機占用，明確顯示 PeerJS unavailable-id 錯誤，不退回隨機 ID。
+
+Web POS 儲存層依已設定的分店 ID 命名空間化 localStorage 主狀態、員工／考勤快照、訂單索引、逐筆訂單及 operational orders。已有舊版無分店命名空間資料的安裝，在首次建立分店身分時將舊資料複製至第一個分店 namespace 後再載入，保留舊鍵作回復來源；後續不同分店 ID 使用獨立資料鍵，因此商品、價格、客製、付款設定及訂單互不混用。原生 Android／iOS SQLite 名稱、schema 與資料流不變；分店 PeerJS 僅於 Web host/guest/HQ 使用。分店身分清單與當前 ID 留在瀏覽器本機，不併入跨店 POS 資料備份，避免匯入備份意外更換安裝身分。
+
+入口路由規則為 `?mode=hq` 優先進總部看板、其次 `?host=分店ID` 進客人點餐、其餘網址進既有 POS 主機流程；舊 `/customer-order?peer=...` 連結繼續可用。客人與 HQ 路由不要求 POS 啟用碼、員工登入或本機主機身分；預設主機仍保留既有 POS 授權與員工登入。客人以 `host` 值作固定 Peer ID 連線，菜單由主機即時送出並使用分店顯示名稱；所有價格仍由主機既有訂單驗價流程重算。
+
+主機後台產生專屬 `/?host=分店ID` QR／複製網址，以及版本化總部綁定 JSON（分店 ID、固定 Peer ID、顯示名稱）；綁定碼只是可分享的識別資料，不含密鑰。總部看板在 HQ 瀏覽器以貼上／匯入綁定碼建立本機分店清單，透過 PeerJS 對分店發出只讀狀態請求；主機只回傳分店名／ID、是否開放點餐、可售商品數、未完成 P2P 訂單數及待核帳數，不傳送訂單明細、客戶姓名、電話、取餐時間或付款末五碼。看板不提供跨店寫入、收款或 POS 管理指令；公開 PeerJS ID 與綁定碼並非存取控制，巡店看板僅顯示非個資狀態。PeerJS signaling／NAT／TURN 依前節限制，店家離線或 signaling 不通時標示未連線，不宣稱永遠直連。

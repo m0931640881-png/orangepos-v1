@@ -1,8 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { getAuthorizationDateLabel, getDateAuthorizationCode, hasLocalActivation, saveLocalActivation } from "@/lib/pos/license";
 
 type Props = { children: ReactNode };
+
+function isPublicPeerRoute(): boolean {
+  if (Platform.OS !== "web" || typeof window === "undefined") return false;
+  const query = new URLSearchParams(window.location.search);
+  return query.has("host") || query.get("mode") === "hq" || window.location.pathname.startsWith("/customer-order");
+}
 
 export function LicenseGate({ children }: Props) {
   const [active, setActive] = useState<boolean | null>(null);
@@ -12,11 +18,14 @@ export function LicenseGate({ children }: Props) {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (isPublicPeerRoute()) return;
     let mounted = true;
     void hasLocalActivation().then((value) => { if (mounted) setActive(value); });
     const timer = setInterval(() => setToday(new Date()), 60_000);
     return () => { mounted = false; clearInterval(timer); };
   }, []);
+
+  if (isPublicPeerRoute()) return <>{children}</>;
 
   const activate = async () => {
     if (saving) return;

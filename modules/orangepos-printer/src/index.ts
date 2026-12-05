@@ -4,7 +4,9 @@ import { preparePrinterBatch } from "@/lib/pos/printer-formatter";
 import {
   toNativePrinterBatchJobs,
   type NativePrinterBatchJob,
+  type PrinterFontMode,
 } from "./bridge-payload";
+export type { PrinterFontMode } from "./bridge-payload";
 
 export type PrinterDevice = {
   id: string;
@@ -34,11 +36,14 @@ type PrinterNative = {
   getPairedBluetoothDevices(): Promise<DeviceResult>;
   scanUsbDevices(): Promise<DeviceResult>;
   checkTcp(host: string, port: number): Promise<TcpProbeResult>;
+  checkUsb(deviceId: string): Promise<TcpProbeResult>;
+  checkBluetooth(address: string): Promise<TcpProbeResult>;
   requestUsbPermission(deviceId: string): Promise<boolean>;
   send(target: PrinterTarget, payloadBase64: string): Promise<SendResult>;
   printBatch(
     jobs: NativePrinterBatchJob[],
   ): Promise<PrinterBatchResult[]>;
+  previewEscPosRaster(payload: string, paperWidth: number): Promise<string>;
 };
 
 const Native = requireOptionalNativeModule<PrinterNative>("OrangePosPrinter");
@@ -54,12 +59,18 @@ export const getPairedBluetoothDevices = () =>
 export const scanUsbDevices = () => getNative().scanUsbDevices();
 export const checkTcpPrinter = (host: string, port = 9100) =>
   getNative().checkTcp(host, port);
+export const checkUsbPrinter = (deviceId: string) =>
+  getNative().checkUsb(deviceId);
+export const checkBluetoothPrinter = (address: string) =>
+  getNative().checkBluetooth(address);
 export const requestUsbPermission = (deviceId: string) =>
   getNative().requestUsbPermission(deviceId);
 export const sendPrinterBytes = (
   target: PrinterTarget,
   payloadBase64: string,
 ) => getNative().send(target, payloadBase64);
+export const previewEscPosRaster = (payload: string, paperWidth: number) =>
+  getNative().previewEscPosRaster(payload, paperWidth);
 export const printPrinterBatch = async (
   jobs: PrinterBatchJob[],
 ): Promise<PrinterBatchResult[]> => {

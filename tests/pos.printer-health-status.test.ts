@@ -43,12 +43,45 @@ describe("出單機健康狀態燈號", () => {
     expect(getPrinterHealthPresentation("network").label).toBe("尚未檢查");
   });
 
-  it("USB／藍牙不適用 TCP 檢查，保持中性狀態", () => {
+  it("USB 權限與輸出端點正常時顯示綠燈", () => {
     expect(
       getPrinterHealthPresentation("usb", { success: true, elapsedMs: 10 }),
     ).toMatchObject({
-      tone: "unknown",
-      label: "TCP 不適用（USB／藍牙）",
+      tone: "healthy",
+      label: "正常",
+      detail: "USB 已授權／輸出端點可用",
+      accessibilityLabel: "USB 設備已連接且已授權，輸出端點可用",
+    });
+  });
+
+  it("藍牙 SPP 握手成功時顯示綠燈與耗時", () => {
+    expect(
+      getPrinterHealthPresentation("bluetooth-spp", { success: true, elapsedMs: 52 }),
+    ).toMatchObject({
+      tone: "healthy",
+      label: "正常",
+      detail: "SPP 52ms",
+      accessibilityLabel: "Bluetooth SPP 連線正常，耗時 52 毫秒",
+    });
+  });
+
+  it("USB／藍牙尚未檢查時顯示等待檢測", () => {
+    expect(getPrinterHealthPresentation("usb").label).toBe("尚未檢查");
+    expect(getPrinterHealthPresentation("bluetooth-spp").label).toBe("尚未檢查");
+  });
+
+  it("USB 檢查失敗時提供錯誤原因與紅燈狀態", () => {
+    expect(
+      getPrinterHealthPresentation("usb", {
+        success: false,
+        elapsedMs: 0,
+        error: "USB 設備已拔除",
+      }),
+    ).toMatchObject({
+      tone: "disconnected",
+      label: "斷線",
+      detail: "USB 設備已拔除",
+      accessibilityLabel: "USB 連線檢查失敗：USB 設備已拔除",
     });
   });
 });

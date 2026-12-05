@@ -4,13 +4,17 @@ import {
   buildPrinterProfilesWorkbook,
   parsePrinterProfilesWorkbook,
 } from "../lib/pos/printer-profile-xlsx";
-import type { Category, PrinterProfile } from "../lib/pos/types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, normalizePosState, type Category, type PrinterProfile } from "../lib/pos/types";
+import { seedState } from "../lib/pos/seed";
 
 const categories: Category[] = [
   { id: "drink-local", name: "飲料", color: "#F15A24", sort: 1 },
   { id: "tea-local", name: "茶飲", color: "#F15A24", sort: 2 },
   { id: "hot-food-local", name: "熱食", color: "#F15A24", sort: 3 },
 ];
+const counterFontWeights = createDefaultPrinterLineFontWeights("regular", "bold");
+counterFontWeights.receipt.time = "bold";
+counterFontWeights.kitchen.choices = "bold";
 const profiles: PrinterProfile[] = [
   {
     id: "counter",
@@ -29,6 +33,16 @@ const profiles: PrinterProfile[] = [
     receiptItemWeight: "bold",
     receiptLeftMarginSpaces: 2,
     receiptTopFeedLines: 1,
+    lineSpacingDots: 26,
+    lineVisibility: {
+      ...createDefaultPrinterLineVisibility(),
+      receipt: { ...createDefaultPrinterLineVisibility().receipt, choices: false },
+    },
+    lineFontSizes: {
+      ...createDefaultPrinterLineFontSizes(),
+      receipt: { ...createDefaultPrinterLineFontSizes().receipt, choices: "doubleHeight", time: "doubleWidthHeight" },
+    },
+    lineFontWeights: counterFontWeights,
   },
   {
     id: "bar",
@@ -50,6 +64,7 @@ const profiles: PrinterProfile[] = [
     labelProductScale: "1x2",
     labelChoicesScale: "1x",
     labelFooterScale: "1x2",
+    lineVisibility: createDefaultPrinterLineVisibility(),
   },
   {
     id: "kitchen",
@@ -65,8 +80,22 @@ const profiles: PrinterProfile[] = [
     paperWidth: 58,
     receiptTitleWeight: "bold",
     receiptItemWeight: "regular",
+    lineVisibility: createDefaultPrinterLineVisibility(),
   },
 ];
+
+function expectedFontSizes(profile: PrinterProfile) {
+  const defaults = createDefaultPrinterLineFontSizes(profile.paperWidth === 58 ? 58 : 80);
+  return profile.lineFontSizes ?? {
+    ...defaults,
+    receipt: { ...defaults.receipt, storeName: profile.receiptTitleSize ?? "doubleWidthHeight", items: profile.receiptItemSize ?? "standard" },
+    kitchen: { ...defaults.kitchen, printerName: profile.receiptTitleSize ?? "doubleWidthHeight", items: profile.receiptItemSize ?? "standard" },
+  };
+}
+
+function expectedFontWeights(profile: PrinterProfile) {
+  return profile.lineFontWeights ?? createDefaultPrinterLineFontWeights(profile.receiptTitleWeight ?? "bold", profile.receiptItemWeight ?? "bold");
+}
 
 function writeWorkbook(workbook: XLSX.WorkBook): Uint8Array {
   const result = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
@@ -84,9 +113,9 @@ describe("分店出單機 Excel 設定檔", () => {
     ]);
     const restored = parsePrinterProfilesWorkbook(bytes, categories);
     expect(restored).toEqual([
-      profiles[0],
-      { ...profiles[1], categoryIds: ["drink-local", "tea-local"] },
-      { ...profiles[2], categoryIds: ["hot-food-local"] },
+      { ...profiles[0], lineFontSizes: expectedFontSizes(profiles[0]!), lineFontWeights: expectedFontWeights(profiles[0]!) },
+      { ...profiles[1], categoryIds: ["drink-local", "tea-local"], lineFontSizes: expectedFontSizes(profiles[1]!), lineFontWeights: expectedFontWeights(profiles[1]!) },
+      { ...profiles[2], categoryIds: ["hot-food-local"], lineFontSizes: expectedFontSizes(profiles[2]!), lineFontWeights: expectedFontWeights(profiles[2]!) },
     ]);
   });
 
@@ -145,6 +174,7 @@ describe("分店出單機 Excel 設定檔", () => {
       receiptItemWeight: "bold",
       receiptLeftMarginSpaces: 2,
       receiptTopFeedLines: 1,
+      lineSpacingDots: 26,
     });
     expect(restored[1]).toMatchObject({
       labelXOffsetMm: -1,
@@ -154,6 +184,46 @@ describe("分店出單機 Excel 設定檔", () => {
       labelFooterScale: "1x2",
     });
     expect(restored[2]?.temporaryDelegateToId).toBe("counter");
+  });
+
+  it("v6 Excel 保存行距與逐行開關，舊 v5/v4 設定仍可匯入", () => {
+    const bytes = buildPrinterProfilesWorkbook(profiles);
+    const restored = parsePrinterProfilesWorkbook(bytes, categories);
+    expect(restored[0]?.lineVisibility?.receipt.choices).toBe(false);
+    expect(restored[0]?.lineVisibility?.kitchen.note).toBe(true);
+    expect(restored[0]?.lineFontSizes?.receipt.choices).toBe("doubleHeight");
+    expect(restored[0]?.lineFontSizes?.receipt.time).toBe("doubleWidthHeight");
+    expect(restored[0]?.lineFontWeights?.receipt.time).toBe("bold");
+    expect(restored[0]?.lineFontWeights?.kitchen.choices).toBe("bold");
+    expect(restored[0]?.lineSpacingDots).toBe(26);
+
+    const v5Workbook = XLSX.read(bytes, { type: "array" });
+    const v5Sheet = v5Workbook.Sheets["出單機設定"]!;
+    v5Sheet["B2"] = { t: "n", v: 5 };
+    for (let row = 5; row <= 8; row++) delete v5Sheet[`AH${row}`];
+    v5Sheet["!ref"] = "A1:AG8";
+    const v5Profiles = parsePrinterProfilesWorkbook(writeWorkbook(v5Workbook), categories);
+    expect(v5Profiles[0]?.lineVisibility?.receipt.choices).toBe(false);
+    expect(v5Profiles[0]).not.toHaveProperty("lineSpacingDots");
+
+    const workbook = XLSX.read(bytes, { type: "array" });
+    const sheet = workbook.Sheets["出單機設定"]!;
+    sheet["B2"] = { t: "n", v: 4 };
+    for (let row = 5; row <= 8; row++) delete sheet[`AG${row}`];
+    sheet["!ref"] = "A1:AF8";
+    const legacy = parsePrinterProfilesWorkbook(writeWorkbook(workbook), categories);
+    expect(legacy[0]).not.toHaveProperty("lineVisibility");
+    const state = structuredClone(seedState);
+    state.printerProfiles = legacy;
+    expect(normalizePosState(state).printerProfiles?.[0]?.lineVisibility)
+      .toEqual(createDefaultPrinterLineVisibility());
+  });
+
+  it("拒絕 Excel 中不在 24–60 點範圍內的 ESC/POS 行距", () => {
+    const workbook = XLSX.read(buildPrinterProfilesWorkbook(profiles), { type: "array" });
+    const sheet = workbook.Sheets["出單機設定"]!;
+    sheet["AH6"] = { t: "n", v: 23 };
+    expect(() => parsePrinterProfilesWorkbook(writeWorkbook(workbook), categories)).toThrow();
   });
 
   it("阻擋錯誤檔案與未支援格式版本", () => {

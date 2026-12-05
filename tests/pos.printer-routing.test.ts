@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Order, PrinterProfile, Product } from "../lib/pos/types";
+import { emptyPosState, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
 import {
   createPrinterBatchJobs,
-  enqueuePrinterRequests,
-  removePendingPrinterJobsForDeletedProfiles,
-  preparePrinterRetry,
   selectPrintersForReprint,
-  settlePrinterRequests,
 } from "../lib/pos/printer-routing";
 
 const products: Product[] = [
@@ -69,7 +65,7 @@ const profile = (overrides: Partial<PrinterProfile>): PrinterProfile => ({
   ...overrides,
 });
 
-describe("結帳多機分單與補印佇列", () => {
+describe("結帳多機分單", () => {
   it("依 productId 對應 Product.categoryId 分單，空單與停用設備略過", () => {
     const jobs = createPrinterBatchJobs(
       order,
@@ -165,35 +161,28 @@ describe("結帳多機分單與補印佇列", () => {
     expect(result.delegatedFromName).toBeUndefined();
   });
 
-  it("先持久化 sending 任務，失敗後保留錯誤並可手動重試，成功後移除", () => {
+  it("清除舊版本機資料中的待補印佇列", () => {
     const [request] = createPrinterBatchJobs(
       order,
       [profile({ printFullOrder: true })],
       products,
     );
-    const queuedAt = "2026-12-01T00:01:00.000Z";
-    let queue = enqueuePrinterRequests([request], queuedAt);
-    expect(queue[0].status).toBe("sending");
-    queue = settlePrinterRequests(
-      queue,
-      [{ id: request.id, success: false, error: "USB disconnected" }],
-      "2026-12-01T00:01:01.000Z",
-    );
-    expect(queue[0].status).toBe("pending");
-    expect(queue[0].lastError).toBe("USB disconnected");
-    queue = preparePrinterRetry(queue, request.id, "2026-12-01T00:02:00.000Z");
-    expect(queue[0].attempts).toBe(2);
-    expect(queue[0].status).toBe("sending");
-    queue = settlePrinterRequests(
-      queue,
-      [{ id: request.id, success: true, bytesWritten: 100 }],
-      "2026-12-01T00:02:01.000Z",
-    );
-    expect(queue).toEqual([]);
+    const normalized = normalizePosState({
+      ...emptyPosState,
+      pendingPrinterJobs: [{
+        id: request.id,
+        request,
+        status: "pending",
+        queuedAt: order.createdAt,
+        attempts: 1,
+        lastAttemptAt: order.createdAt,
+      }],
+    });
+    expect(normalized.pendingPrinterJobs).toEqual([]);
   });
 });
 
-describe("銷售單據補印與印表機刪除", () => {
+describe("銷售單據補印", () => {
   const receipt = profile({ id: "receipt", printFullOrder: true });
   const kitchen = profile({ id: "kitchen", printFullOrder: false, categoryIds: ["drink", "hot"] });
   const label = profile({ id: "label", mode: "tspl" });
@@ -206,15 +195,4 @@ describe("銷售單據補印與印表機刪除", () => {
     expect(selectPrintersForReprint(profiles, "label").map((item) => item.id)).toEqual(["label"]);
   });
 
-  it("刪除印表機時只清除其補印任務並保留其他設備任務", () => {
-    const profiles = [receipt, kitchen];
-    const requests = createPrinterBatchJobs(order, profiles, products);
-    const queued = enqueuePrinterRequests(requests, "2026-12-03T00:00:00.000Z");
-    const remaining = removePendingPrinterJobsForDeletedProfiles(
-      profiles,
-      [kitchen],
-      queued,
-    );
-    expect(remaining.map((job) => job.request.profile.id)).toEqual(["kitchen"]);
-  });
 });

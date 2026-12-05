@@ -9,7 +9,7 @@ export const FEATURE_ACTIVATION_STORAGE_KEYS: Record<FeatureAuthorizationId, str
 };
 
 export function getFeatureAuthorizationForPanel(panel: string | null): FeatureAuthorizationId | null {
-  if (panel === "qr") return "qr-ordering";
+  if (panel === "qr" || panel === "peer-ordering") return "qr-ordering";
   if (panel === "staff") return "employee-attendance";
   if (panel === "einvoice") return "e-invoice";
   return null;

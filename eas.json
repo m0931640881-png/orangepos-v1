@@ -9,6 +9,15 @@
       "android": {
         "buildType": "apk"
       }
+    },
+    "qa-tablet-apk": {
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_POS_QA_MODE": "1"
+      },
+      "android": {
+        "buildType": "apk"
+      }
     }
   }
 }

@@ -33,7 +33,12 @@ function orderError(message: string): never {
   throw new Error(message);
 }
 
-export function validateCustomerQrOrder(value: unknown, state: PosState, createLineId: () => string): ValidatedQrOrder {
+export function validateCustomerQrOrder(
+  value: unknown,
+  state: PosState,
+  createLineId: () => string,
+  options: { allowDineInWithoutTable?: boolean } = {},
+): ValidatedQrOrder {
   const input = asRecord(value);
   if (!input) return orderError("訂單內容格式不正確。");
   const clientRequestId = input.clientRequestId;
@@ -44,8 +49,8 @@ export function validateCustomerQrOrder(value: unknown, state: PosState, createL
   const mode = input.mode as "內用" | "外帶";
   const tableName = typeof input.tableName === "string" ? input.tableName.trim() : "";
   if (mode === "內用") {
-    if (!tableName) return orderError("桌邊內用掃碼缺少桌號，請重新掃描桌邊 QR 標籤。");
-    if (!state.tables.includes(tableName)) return orderError("桌號已不存在或已停用，請重新掃描最新的桌邊 QR 標籤。");
+    if (!tableName && !options.allowDineInWithoutTable) return orderError("桌邊內用掃碼缺少桌號，請重新掃描桌邊 QR 標籤。");
+    if (tableName && !state.tables.includes(tableName)) return orderError("桌號已不存在或已停用，請重新掃描最新的桌邊 QR 標籤。");
   }
   const note = typeof input.note === "string" ? input.note.trim().slice(0, 300) : "";
   if (!Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 50) {
@@ -116,7 +121,7 @@ export function validateCustomerQrOrder(value: unknown, state: PosState, createL
   return {
     clientRequestId,
     mode,
-    ...(mode === "內用" ? { tableName } : {}),
+    ...(mode === "內用" && tableName ? { tableName } : {}),
     note,
     lines,
     subtotal: cartTotal(lines),
@@ -147,14 +152,20 @@ export function createQrOrder(state: PosState, input: ValidatedQrOrder, createId
   };
 }
 
-export function prepareQrOrder(state: PosState, payload: unknown, createId: () => string, createdAt = new Date().toISOString()): PreparedQrOrder {
+export function prepareQrOrder(
+  state: PosState,
+  payload: unknown,
+  createId: () => string,
+  createdAt = new Date().toISOString(),
+  options: { allowDineInWithoutTable?: boolean } = {},
+): PreparedQrOrder {
   const input = asRecord(payload);
   const requestId = typeof input?.clientRequestId === "string" ? input.clientRequestId : "";
   const duplicate = requestId
     ? state.orders.find((order) => order.source === "qr" && order.clientRequestId === requestId)
     : undefined;
   if (duplicate) return { order: duplicate, duplicate: true };
-  const validated = validateCustomerQrOrder(payload, state, createId);
+  const validated = validateCustomerQrOrder(payload, state, createId, options);
   return { order: createQrOrder(state, validated, createId, createdAt), duplicate: false };
 }
 

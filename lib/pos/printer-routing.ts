@@ -1,4 +1,4 @@
-import type { Order, PendingPrinterJob, PrinterBatchJob, PrinterProfile, Product, PosState } from "./types";
+import type { Order, PrinterBatchJob, PrinterProfile, Product } from "./types";
 import { lineTotal } from "./types";
 
 export type NativePrintResult = { id: string; success: boolean; bytesWritten?: number; error?: string };
@@ -61,59 +61,4 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
     };
     return [request];
   });
-}
-
-export function enqueuePrinterRequests(requests: readonly PrinterBatchJob[], queuedAt: string): PendingPrinterJob[] {
-  return requests.map((request) => ({
-    id: request.id,
-    request,
-    status: "sending",
-    queuedAt,
-    attempts: 1,
-    lastAttemptAt: queuedAt,
-  }));
-}
-
-export function preparePrinterRetry(queue: readonly PendingPrinterJob[], id: string, at: string): PendingPrinterJob[] {
-  return queue.map((job) => job.id === id
-    ? { ...job, status: "sending", attempts: job.attempts + 1, lastAttemptAt: at, lastError: undefined }
-    : job);
-}
-
-export function settlePrinterRequests(
-  queue: readonly PendingPrinterJob[],
-  results: readonly NativePrintResult[],
-  at: string,
-): PendingPrinterJob[] {
-  const byId = new Map(results.map((result) => [result.id, result]));
-  return queue.flatMap((job): PendingPrinterJob[] => {
-    const result = byId.get(job.id);
-    if (!result) return job.status === "sending"
-      ? [{ ...job, status: "pending", lastAttemptAt: at, lastError: "原生列印模組未回傳此設備結果，請手動重試。" }]
-      : [job];
-    if (result.success) return [];
-    return [{ ...job, status: "pending", lastAttemptAt: at, lastError: result.error || "列印傳輸失敗，請手動重試。" }];
-  });
-}
-
-export function upsertPrinterQueue(state: PosState, jobs: readonly PendingPrinterJob[]): PosState {
-  const existing = state.pendingPrinterJobs ?? [];
-  const next = new Map(existing.map((job) => [job.id, job]));
-  for (const job of jobs) next.set(job.id, job);
-  return { ...state, pendingPrinterJobs: [...next.values()].slice(-1000) };
-}
-
-export function removePendingPrinterJobsForDeletedProfiles(
-  previousProfiles: readonly PrinterProfile[],
-  nextProfiles: readonly PrinterProfile[],
-  pendingJobs: readonly PendingPrinterJob[],
-): PendingPrinterJob[] {
-  const nextIds = new Set(nextProfiles.map((profile) => profile.id));
-  const deletedIds = new Set(
-    previousProfiles
-      .filter((profile) => !nextIds.has(profile.id))
-      .map((profile) => profile.id),
-  );
-  if (!deletedIds.size) return [...pendingJobs];
-  return pendingJobs.filter((job) => !deletedIds.has(job.request.profile.id));
 }

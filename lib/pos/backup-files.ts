@@ -10,6 +10,7 @@ import { isDeviceLocalBackupTreeUri, parsePosBackup, serializePosBackup, type Po
 import { buildPosBackupWorkbook, bytesAsArrayBuffer, isPosBackupWorkbook, parsePosBackupWorkbook, POS_BACKUP_XLSX_MIME } from "./backup-workbook";
 
 const fileName = () => `orangepos-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.xlsx`;
+const jsonFileName = () => fileName().replace(/\.xlsx$/i, ".json");
 const BACKUP_DIRECTORY_NAME = "橘點POS";
 const BACKUP_DIRECTORY_URI_KEY = "orangepos-backup-saf-directory-uri";
 const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
@@ -113,6 +114,37 @@ export async function createPosBackupFile(state: PosState): Promise<{ fileName: 
   }
   const validated = parsePosBackup(serializePosBackup(state, images));
   return { fileName: fileName(), bytes: buildPosBackupWorkbook(validated) };
+}
+
+export async function createPosBackupJsonFile(state: PosState): Promise<{ fileName: string; json: string }> {
+  const images: Record<string, string> = {};
+  for (const product of state.products) {
+    if (product.imageUri && !images[product.imageUri]) images[product.imageUri] = await imageAsDataUri(product.imageUri);
+  }
+  const json = serializePosBackup(state, images);
+  parsePosBackup(json);
+  return { fileName: jsonFileName(), json };
+}
+
+/** Full-system JSON backup for web/Android Chrome and native file sharing; image bytes stay inside the validated file. */
+export async function exportPosBackupJson(state: PosState): Promise<string> {
+  const backup = await createPosBackupJsonFile(state);
+  if (Platform.OS === "web") {
+    const url = URL.createObjectURL(new Blob([backup.json], { type: "application/json;charset=utf-8" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = backup.fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return `已下載 ${backup.fileName}`;
+  }
+  const file = new File(Paths.cache, backup.fileName);
+  file.write(backup.json);
+  if (!(await Sharing.isAvailableAsync())) throw new Error("此裝置目前無法開啟分享選單。");
+  await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "匯出橘點 POS JSON 備份", UTI: "public.json" });
+  return `已分享 ${backup.fileName}`;
 }
 
 export async function exportPosBackup(state: PosState): Promise<void> {

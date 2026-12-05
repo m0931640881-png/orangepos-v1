@@ -9,10 +9,15 @@ const CREDENTIAL_PREFIX = "orangepos.employee-credential.v1.";
 const ITERATIONS = 310_000;
 const KEY_BYTES = 32;
 const SALT_BYTES = 16;
+const ACTIVE_BRANCH_KEY = "orangepos-active-branch-id-v1";
 
 type EmployeeCredential = { version: 1; kind: "pin"; iterations: number; salt: string; verifier: string };
 
 function storageKey(employeeId: string) {
+  if (Platform.OS === "web" && typeof window !== "undefined") {
+    const branchId = window.localStorage.getItem(ACTIVE_BRANCH_KEY);
+    if (branchId) return `${CREDENTIAL_PREFIX}branch:${encodeURIComponent(branchId)}:${employeeId}`;
+  }
   return `${CREDENTIAL_PREFIX}${employeeId}`;
 }
 
@@ -35,15 +40,20 @@ async function writeValue(key: string, value: string): Promise<void> {
 
 export async function getEmployeeCredential(employeeId: string): Promise<EmployeeCredential | null> {
   const raw = await readValue(storageKey(employeeId));
-  if (!raw) return null;
+  if (raw === null) return null;
+  let parsed: Partial<EmployeeCredential>;
   try {
-    const parsed = JSON.parse(raw) as Partial<EmployeeCredential>;
-    if (parsed.version !== 1 || parsed.kind !== "pin" || parsed.iterations !== ITERATIONS || typeof parsed.salt !== "string" || typeof parsed.verifier !== "string") return null;
-    if (!/^[a-f0-9]{32}$/i.test(parsed.salt) || !/^[a-f0-9]{64}$/i.test(parsed.verifier)) return null;
-    return parsed as EmployeeCredential;
+    parsed = JSON.parse(raw) as Partial<EmployeeCredential>;
   } catch {
-    return null;
+    throw new Error("店主 PIN 憑證資料格式錯誤；為避免繞過原 PIN 驗證，已停用 PIN 重設流程。");
   }
+  if (parsed.version !== 1 || parsed.kind !== "pin" || parsed.iterations !== ITERATIONS || typeof parsed.salt !== "string" || typeof parsed.verifier !== "string") {
+    throw new Error("店主 PIN 憑證資料無效；為避免繞過原 PIN 驗證，已停用 PIN 重設流程。");
+  }
+  if (!/^[a-f0-9]{32}$/i.test(parsed.salt) || !/^[a-f0-9]{64}$/i.test(parsed.verifier)) {
+    throw new Error("店主 PIN 憑證內容毀損；為避免繞過原 PIN 驗證，已停用 PIN 重設流程。");
+  }
+  return parsed as EmployeeCredential;
 }
 
 export async function hasEmployeeCredential(employeeId: string): Promise<boolean> {

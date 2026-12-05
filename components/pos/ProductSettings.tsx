@@ -2,8 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { PanResponder, Platform, Pressable, Text, View } from "react-native";
 import type { Category, ModifierGroup, PrinterProfile, Product } from "@/lib/pos/types";
-import { filterModifierProductsByCategory, toggleModifierCategorySelection, UNASSIGNED_PRODUCT_CATEGORY_ID } from "@/lib/pos/modifier-products";
-import { assignKitchenPrinters, clearKitchenPrinters, reorderCatalog } from "@/lib/pos/product-settings";
+import { filterModifierProductsByCategory, UNASSIGNED_PRODUCT_CATEGORY_ID } from "@/lib/pos/modifier-products";
+import { reorderCatalog } from "@/lib/pos/product-settings";
 
 const C = { orange: "#F15A24", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65" };
 type Props = {

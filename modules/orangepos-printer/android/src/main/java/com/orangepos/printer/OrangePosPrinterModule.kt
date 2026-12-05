@@ -1,6 +1,11 @@
 package com.orangepos.printer
 
 import android.app.PendingIntent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
@@ -22,6 +27,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.Charset
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,6 +119,86 @@ class OrangePosPrinterModule : Module() {
       }
     }
 
+    AsyncFunction("checkUsb") { deviceId: String, promise: Promise ->
+      ioScope.launch {
+        val startedAt = SystemClock.elapsedRealtime()
+        try {
+          val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
+          val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+          val device = manager.deviceList[deviceId] ?: throw IOException("USB 設備未連接或已拔除。")
+          if (!manager.hasPermission(device)) throw SecurityException("USB 設備尚未授權；請重新選擇設備並允許 USB 存取。")
+          var usable = false
+          for (interfaceIndex in 0 until device.interfaceCount) {
+            val intf = device.getInterface(interfaceIndex)
+            val hasBulkOut = (0 until intf.endpointCount).map { intf.getEndpoint(it) }
+              .any { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+            if (!hasBulkOut) continue
+            val connection = manager.openDevice(device) ?: throw IOException("無法開啟 USB 設備。")
+            var claimed = false
+            try {
+              claimed = connection.claimInterface(intf, true)
+              if (!claimed) throw IOException("無法取得 USB 列印介面。")
+              usable = true
+            } finally {
+              if (claimed) try { connection.releaseInterface(intf) } catch (_: Exception) {}
+              connection.close()
+            }
+            if (usable) break
+          }
+          if (!usable) throw IOException("USB 設備沒有可用的 Bulk OUT 列印端點。")
+          promise.resolve(mapOf("success" to true, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt)))
+        } catch (e: Exception) {
+          promise.resolve(mapOf("success" to false, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt), "error" to (e.message ?: e.toString())))
+        }
+      }
+    }
+
+    @Suppress("MissingPermission", "DEPRECATION")
+    AsyncFunction("checkBluetooth") { address: String, promise: Promise ->
+      ioScope.launch {
+        val startedAt = SystemClock.elapsedRealtime()
+        var probeSocket: BluetoothSocket? = null
+        try {
+          val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
+          if (Build.VERSION.SDK_INT >= 31 && (
+            context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED
+          )) throw SecurityException("缺少藍牙權限；請重新列出已配對設備並允許附近裝置權限。")
+          val adapter = BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("此 Android 裝置沒有 Bluetooth Adapter。")
+          if (!adapter.isEnabled) throw IOException("Android 藍牙目前已關閉。")
+          val normalizedAddress = address.trim()
+          val device = adapter.getRemoteDevice(normalizedAddress)
+          if (device.bondState != BluetoothDevice.BOND_BONDED) throw IOException("藍牙設備尚未配對。")
+          val key = normalizedAddress.replace('-', ':').uppercase()
+          val existing = bluetoothSockets[key]?.takeIf { it.isConnected }
+          if (existing == null) {
+            adapter.cancelDiscovery()
+            val candidate = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
+            probeSocket = candidate
+            val timedOut = AtomicBoolean(false)
+            val timeoutJob = ioScope.launch {
+              delay(2000)
+              if (!candidate.isConnected) {
+                timedOut.set(true)
+                try { candidate.close() } catch (_: Exception) {}
+              }
+            }
+            try {
+              candidate.connect()
+              if (timedOut.get()) throw IOException("Bluetooth SPP 連線逾時（2 秒）。")
+            } finally {
+              timeoutJob.cancel()
+            }
+          }
+          promise.resolve(mapOf("success" to true, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt)))
+        } catch (e: Exception) {
+          promise.resolve(mapOf("success" to false, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt), "error" to (e.message ?: e.toString())))
+        } finally {
+          try { probeSocket?.close() } catch (_: Exception) {}
+        }
+      }
+    }
+
     AsyncFunction("send") { target: Map<String, Any>, payloadBase64: String, promise: Promise ->
       if (payloadBase64.length > ((maxPayload + 2) / 3) * 4 + 8) { promise.reject("E_PAYLOAD_TOO_LARGE", "列印資料超過 4 MiB 上限。", null); return@AsyncFunction }
       val bytes = try { Base64.decode(payloadBase64, Base64.DEFAULT) } catch (e: Exception) { promise.reject("E_PAYLOAD_INVALID", "列印資料不是有效 Base64。", e); return@AsyncFunction }
@@ -123,6 +209,10 @@ class OrangePosPrinterModule : Module() {
           promise.resolve(mapOf("bytesWritten" to written, "message" to "資料已寫入傳輸通道；不代表印表機已實際出紙。"))
         } catch (e: Exception) { promise.reject("E_PRINT_TRANSPORT", e.message ?: "列印傳輸失敗。", e) }
       }
+    }
+
+    AsyncFunction("previewEscPosRaster") { payload: String, paperWidth: Int ->
+      Base64.encodeToString(rasterizeEscPos(payload, paperWidth), Base64.NO_WRAP)
     }
 
     AsyncFunction("printBatch") { jobs: List<Map<String, Any>>, promise: Promise ->
@@ -147,9 +237,20 @@ class OrangePosPrinterModule : Module() {
                   val id = job["id"] as? String ?: "unknown-$index"
                   val result = try {
                     val formattedPayload = job["payload"] as? String ?: throw IllegalArgumentException("列印任務缺少共用 formatter 產生的 payload。")
-                    val bytes = formattedPayload.toByteArray(big5)
-                    if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
                     val profile = job["profile"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少出單機設定。")
+                    val mode = profile["mode"] as? String
+                    val fontMode = profile["fontMode"] as? String ?: "traditional-big5"
+                    val bytes = if (mode == "tspl") {
+                      formattedPayload.toByteArray(big5)
+                    } else {
+                      when (fontMode) {
+                        "traditional-big5" -> formattedPayload.toByteArray(big5)
+                        "simplified-gbk" -> formattedPayload.toByteArray(Charset.forName("GBK"))
+                        "raster" -> rasterizeEscPos(formattedPayload, (profile["paperWidth"] as? Number)?.toInt() ?: 80)
+                        else -> throw IllegalArgumentException("不支援的字體模式：$fontMode")
+                      }
+                    }
+                    if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
                     val written = sendQueued(profileToTarget(profile), bytes)
                     mapOf("index" to index, "id" to id, "success" to true, "bytesWritten" to written)
                   } catch (e: Exception) {
@@ -175,6 +276,149 @@ class OrangePosPrinterModule : Module() {
       bluetoothSockets.clear()
       ioScope.cancel()
     }
+  }
+
+  private fun rasterizeEscPos(payload: String, paperWidth: Int): ByteArray {
+    require(paperWidth == 58 || paperWidth == 80) { "紙寬必須是 58 或 80 mm。" }
+    val widthDots = if (paperWidth == 58) 384 else 576
+    val rowBytes = widthDots / 8
+    val output = java.io.ByteArrayOutputStream()
+    val text = StringBuilder()
+    var alignment = 0
+    var bold = false
+    var widthScale = 1
+    var heightScale = 1
+    var lineSpacingDots = 30
+
+    fun appendBytes(bytes: ByteArray) {
+      if (output.size() + bytes.size > maxPayload) throw IllegalArgumentException("光柵列印資料超過 4 MiB 上限。")
+      output.write(bytes)
+    }
+
+    fun renderLine() {
+      val lineText = text.toString()
+      val lineHeight = maxOf(lineSpacingDots, 24 * heightScale).coerceAtLeast(1)
+      val bitmap = Bitmap.createBitmap(widthDots, lineHeight, Bitmap.Config.ARGB_8888)
+      try {
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        if (lineText.isNotEmpty()) {
+          val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = Color.BLACK
+            textSize = 24f * heightScale
+            textScaleX = widthScale.toFloat()
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+          }
+          val metrics = paint.fontMetrics
+          val baseline = (lineHeight - metrics.ascent - metrics.descent) / 2f
+          val measured = paint.measureText(lineText)
+          val x = when (alignment) {
+            1 -> (widthDots - measured) / 2f
+            2 -> widthDots - measured
+            else -> 0f
+          }
+          canvas.drawText(lineText, x, baseline, paint)
+        }
+
+        val pixels = IntArray(widthDots * lineHeight)
+        bitmap.getPixels(pixels, 0, widthDots, 0, 0, widthDots, lineHeight)
+        val raster = ByteArray(rowBytes * lineHeight)
+        for (y in 0 until lineHeight) {
+          for (x in 0 until widthDots) {
+            val pixel = pixels[y * widthDots + x]
+            val luminance = (Color.red(pixel) * 299 + Color.green(pixel) * 587 + Color.blue(pixel) * 114) / 1000
+            if (luminance < 160) {
+              val offset = y * rowBytes + x / 8
+              raster[offset] = (raster[offset].toInt() or (0x80 ushr (x and 7))).toByte()
+            }
+          }
+        }
+        val header = byteArrayOf(
+          0x1d, 0x76, 0x30, 0,
+          (rowBytes and 0xff).toByte(), ((rowBytes ushr 8) and 0xff).toByte(),
+          (lineHeight and 0xff).toByte(), ((lineHeight ushr 8) and 0xff).toByte(),
+        )
+        appendBytes(header)
+        appendBytes(raster)
+      } finally {
+        bitmap.recycle()
+      }
+      text.setLength(0)
+    }
+
+    var index = 0
+    while (index < payload.length) {
+      when (val character = payload[index]) {
+        '\u001b' -> {
+          if (index + 1 >= payload.length) { index++; continue }
+          when (payload[index + 1]) {
+            '@' -> {
+              if (text.isNotEmpty()) renderLine()
+              appendBytes(byteArrayOf(0x1b.toByte(), '@'.code.toByte()))
+              alignment = 0
+              bold = false
+              widthScale = 1
+              heightScale = 1
+              lineSpacingDots = 30
+              index += 2
+            }
+            '!' -> index = minOf(payload.length, index + 3)
+            '3' -> {
+              if (index + 2 < payload.length) lineSpacingDots = payload[index + 2].code
+              index = minOf(payload.length, index + 3)
+            }
+            '2' -> { lineSpacingDots = 30; index += 2 }
+            'a' -> {
+              alignment = if (index + 2 < payload.length) payload[index + 2].code.coerceIn(0, 2) else 0
+              index = minOf(payload.length, index + 3)
+            }
+            'E' -> {
+              bold = index + 2 < payload.length && payload[index + 2].code != 0
+              index = minOf(payload.length, index + 3)
+            }
+            'd' -> {
+              if (text.isNotEmpty()) renderLine()
+              if (index + 2 < payload.length) {
+                appendBytes(byteArrayOf(0x1b.toByte(), 'd'.code.toByte(), payload[index + 2].code.toByte()))
+              }
+              index = minOf(payload.length, index + 3)
+            }
+            else -> index += 2
+          }
+        }
+        '\u001d' -> {
+          if (index + 1 >= payload.length) { index++; continue }
+          when (payload[index + 1]) {
+            '!' -> {
+              if (index + 2 < payload.length) {
+                val size = payload[index + 2].code
+                widthScale = ((size ushr 4) and 0x0f) + 1
+                heightScale = (size and 0x0f) + 1
+              }
+              index = minOf(payload.length, index + 3)
+            }
+            'V' -> {
+              if (text.isNotEmpty()) renderLine()
+              val mode = payload.getOrNull(index + 2)
+              val hasCutLength = mode == 'A' || mode == 'B'
+              val end = minOf(payload.length, index + if (hasCutLength) 4 else 3)
+              appendBytes(payload.substring(index, end).map { it.code.toByte() }.toByteArray())
+              index = end
+            }
+            else -> index += 2
+          }
+        }
+        '\u001c' -> index += if (payload.getOrNull(index + 1) == '&') 2 else 1
+        '\n' -> { renderLine(); index++ }
+        '\r' -> index++
+        else -> {
+          if (character.code >= 0x20 || character == '\t') text.append(character)
+          index++
+        }
+      }
+    }
+    if (text.isNotEmpty()) renderLine()
+    return output.toByteArray()
   }
 
   private fun profileToTarget(profile: Map<String, Any>): Map<String, Any> {

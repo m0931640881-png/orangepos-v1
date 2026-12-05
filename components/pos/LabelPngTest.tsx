@@ -59,7 +59,7 @@ export function LabelPngTest({ disabled = false }: Props) {
         dialogTitle: "選擇列印 PNG 標籤",
       });
       setNotice("PNG 已交由 Android 分享流程處理；請選擇列印應用程式並確認實際出紙。");
-    } catch (error) {
+    } catch {
       setNotice("PNG 標籤未能交給 Android 分享流程，請重試。");
     } finally {
       setBusy(false);

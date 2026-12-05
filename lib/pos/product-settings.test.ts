@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignKitchenPrinters, clearKitchenPrinters, moveId, reorderCatalog } from "./product-settings";
+import { assignKitchenPrinters, clearKitchenPrinters, moveId, reorderCatalog, upsertCategory, upsertProduct } from "./product-settings";
 import type { Category, Product } from "./types";
 
 const cats: Category[] = [
@@ -27,5 +27,19 @@ describe("product settings", () => {
     const next = reorderCatalog(cats, ps, ["b", "a"], ["a1", "b1", "a2"]);
     expect(next.categories.map((c) => [c.id, c.sort])).toEqual([["b", 0], ["a", 1]]);
     expect(next.products.map((p) => p.id)).toEqual(["b1", "a1", "a2"]);
+  });
+  it("creates and updates categories and products without mutating source arrays", () => {
+    const newCategory = { id: "c", name: "C", color: "#abc", sort: 2 };
+    const createdCategories = upsertCategory(cats, newCategory);
+    expect(createdCategories.map((item) => item.id)).toEqual(["a", "b", "c"]);
+    expect(cats.map((item) => item.id)).toEqual(["a", "b"]);
+
+    const newProduct: Product = { id: "c1", name: "C1", subtitle: "", price: 3, categoryId: "c", groupIds: [], active: true };
+    const createdProducts = upsertProduct(ps, newProduct);
+    const updatedProducts = upsertProduct(createdProducts, { ...newProduct, price: 4 });
+    expect(createdProducts.map((item) => item.id)).toEqual(["a2", "b1", "a1", "c1"]);
+    expect(updatedProducts.filter((item) => item.id === "c1")).toHaveLength(1);
+    expect(updatedProducts.find((item) => item.id === "c1")?.price).toBe(4);
+    expect(ps.some((item) => item.id === "c1")).toBe(false);
   });
 });

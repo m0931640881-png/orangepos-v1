@@ -60,3 +60,15 @@ export function reorderCatalog(
 
   return { categories: orderedCategories, products: orderedProducts };
 }
+
+export function upsertCategory(categories: readonly Category[], category: Category): Category[] {
+  const index = categories.findIndex((item) => item.id === category.id);
+  if (index < 0) return [...categories, category];
+  return categories.map((item, itemIndex) => itemIndex === index ? category : item);
+}
+
+export function upsertProduct(products: readonly Product[], product: Product): Product[] {
+  const index = products.findIndex((item) => item.id === product.id);
+  if (index < 0) return [...products, product];
+  return products.map((item, itemIndex) => itemIndex === index ? product : item);
+}

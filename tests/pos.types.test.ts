@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cartTotal, lineTotal, normalizePosState } from "../lib/pos/types";
-import type { CartLine, PosState } from "../lib/pos/types";
+import { cartTotal, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, lineTotal, normalizePosState } from "../lib/pos/types";
+import type { CartLine, HeldOrder, PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
 
 const line: CartLine = {
@@ -26,6 +26,27 @@ describe("POS 本機訂單金額計算", () => {
 
   it("空購物車的應收為零", () => {
     expect(cartTotal([])).toBe(0);
+  });
+});
+
+describe("POS 掛單資料", () => {
+  it("舊資料缺少掛單時預設為空清單", () => {
+    const legacyState = structuredClone(seedState);
+    delete legacyState.heldOrders;
+    expect(normalizePosState(legacyState).heldOrders).toEqual([]);
+  });
+
+  it("保留電話掛單電話號碼、備註與完整客製品項", () => {
+    const heldOrder: HeldOrder = {
+      id: "held-phone-1",
+      heldAt: "2026-12-05T00:00:00.000Z",
+      mode: "電話",
+      phoneNumber: "0912345678",
+      note: "少辣",
+      lines: [line],
+    };
+    const state = { ...structuredClone(seedState), heldOrders: [heldOrder] };
+    expect(normalizePosState(state).heldOrders).toEqual([heldOrder]);
   });
 });
 
@@ -156,6 +177,45 @@ describe("舊版打印狀態移除與電子發票遷移", () => {
 });
 
 describe("出單機版型設定正規化", () => {
+  it("保留 ESC/POS 行距 24–60 dots，缺值與超界值預設 34，並忽略 TSPL 行距", () => {
+    const state = {
+      ...structuredClone(seedState),
+      printerProfiles: [
+        { id: "receipt", name: "收據機", mode: "escpos" as const, connection: "network" as const, lineSpacingDots: 26 },
+        { id: "legacy", name: "舊收據機", mode: "escpos" as const, connection: "usb" as const },
+        { id: "maximum", name: "最大行距收據機", mode: "escpos" as const, connection: "usb" as const, lineSpacingDots: 60 },
+        { id: "invalid", name: "超界收據機", mode: "escpos" as const, connection: "usb" as const, lineSpacingDots: 61 },
+        { id: "label", name: "標籤機", mode: "tspl" as const, connection: "usb" as const, lineSpacingDots: 30 },
+      ],
+    };
+    const profiles = normalizePosState(state).printerProfiles ?? [];
+    expect(profiles[0]).toHaveProperty("lineSpacingDots", 26);
+    expect(profiles[1]).toHaveProperty("lineSpacingDots", 34);
+    expect(profiles[2]).toHaveProperty("lineSpacingDots", 60);
+    expect(profiles[3]).toHaveProperty("lineSpacingDots", 34);
+    expect(profiles[4]).not.toHaveProperty("lineSpacingDots");
+  });
+
+  it("舊出單機各列預設可印，並保留店家關閉的單一列", () => {
+    const legacy = { ...structuredClone(seedState), printerProfiles: [
+      { id: "receipt", name: "收據機", mode: "escpos" as const, connection: "network" as const },
+    ] };
+    const defaults = createDefaultPrinterLineVisibility();
+    expect(normalizePosState(legacy).printerProfiles?.[0]?.lineVisibility).toEqual(defaults);
+    expect(normalizePosState(legacy).printerProfiles?.[0]?.lineFontWeights).toEqual(createDefaultPrinterLineFontWeights());
+
+    const custom = normalizePosState(legacy);
+    const customProfile = custom.printerProfiles?.[0];
+    if (!customProfile) throw new Error("expected a normalized printer profile");
+    customProfile.lineVisibility = {
+      ...defaults,
+      receipt: { ...defaults.receipt, choices: false },
+    };
+    const normalizedCustom = normalizePosState({ ...custom, printerProfiles: [customProfile] });
+    expect(normalizedCustom.printerProfiles?.[0]?.lineVisibility?.receipt.choices).toBe(false);
+    expect(normalizedCustom.printerProfiles?.[0]?.lineVisibility?.receipt.items).toBe(true);
+  });
+
   it("舊出單機預設為 35×25 mm，並限制偏移與 ESC/POS 邊距", () => {
     const state = { ...structuredClone(seedState), printerProfiles: [
       { id: "label", name: "標籤機", mode: "tspl" as const, connection: "usb" as const, labelWidthMm: 40, labelHeightMm: 30, labelXOffsetMm: 99, labelYOffsetMm: -9 },
@@ -166,5 +226,32 @@ describe("出單機版型設定正規化", () => {
     expect(profiles[0]).toMatchObject({ labelWidthMm: 40, labelHeightMm: 30, labelXOffsetMm: 0, labelYOffsetMm: 0 });
     expect(profiles[1]).toMatchObject({ receiptTitleWeight: "regular", receiptItemWeight: "bold", receiptLeftMarginSpaces: 6, receiptTopFeedLines: 0 });
     expect(profiles[2]).toMatchObject({ labelWidthMm: 35, labelHeightMm: 25, labelGapMm: 2, labelPickupScale: "1x2" });
+    expect(profiles[1]?.lineFontWeights).toMatchObject({
+      receipt: { storeName: "regular", items: "bold" },
+      kitchen: { printerName: "regular", items: "bold" },
+    });
+  });
+
+  it("保留每列粗體／細體設定，並將無效值回復為既有預設", () => {
+    const legacyWeights = createDefaultPrinterLineFontWeights("regular", "regular");
+    legacyWeights.receipt.time = "bold";
+    legacyWeights.kitchen.choices = "bold";
+    const normalized = normalizePosState({
+      ...structuredClone(seedState),
+      printerProfiles: [{
+        id: "weight-test", name: "字重測試機", mode: "escpos" as const, connection: "network" as const,
+        receiptTitleWeight: "regular" as const, receiptItemWeight: "regular" as const, lineFontWeights: legacyWeights,
+      }],
+    });
+    expect(normalized.printerProfiles?.[0]?.lineFontWeights).toEqual(legacyWeights);
+
+    const invalid = normalizePosState({
+      ...structuredClone(seedState),
+      printerProfiles: [{
+        id: "invalid-weight", name: "字重錯誤機", mode: "escpos" as const, connection: "usb" as const,
+        lineFontWeights: { ...legacyWeights, receipt: { ...legacyWeights.receipt, time: "heavy" } } as unknown as typeof legacyWeights,
+      }],
+    });
+    expect(invalid.printerProfiles?.[0]?.lineFontWeights?.receipt.time).toBe("regular");
   });
 });

@@ -1,0 +1,328 @@
+import { encodeBig5 } from "./big5-codec";
+
+export interface ShiftReportAmountRow {
+  name: string;
+  count?: number | null;
+  amount?: number | null;
+}
+
+export interface ShiftSettlementReport {
+  storeName: string;
+  shiftNumber?: string;
+  handoverStaff?: string;
+  shiftStart?: string;
+  shiftEnd?: string;
+  transactionCount?: number | null;
+  salesTotal?: number | null;
+  discountTotal?: number | null;
+  reversalCount?: number | null;
+  reversalAmount?: number | null;
+  netRevenue?: number | null;
+  paymentMethods: ShiftReportAmountRow[];
+  orderSources: ShiftReportAmountRow[];
+  openingCash?: number | null;
+  cashSales?: number | null;
+  cashRefunds?: number | null;
+  expectedCash?: number | null;
+}
+
+export type ShiftReport = ShiftSettlementReport;
+export type ShiftReportFontSize =
+  | "normal"
+  | "doubleWidth"
+  | "doubleHeight"
+  | "doubleWidthHeight";
+
+export interface ShiftReportConfig {
+  /** Paper width in millimeters; defaults to 80 mm (48 columns). */
+  paperWidth?: number;
+  /** Optional alias for callers already using a `paperWidthMm` setting. */
+  paperWidthMm?: number;
+  /** Optional ESC/POS line spacing in dots (24–60); omitted preserves printer defaults. */
+  lineSpacingDots?: number;
+  /** Base body font; the required title and emphasized rows keep their own sizes. */
+  fontSize?: ShiftReportFontSize;
+  /** Store-title size. Defaults to double-width, double-height (2x2). */
+  titleSize?: ShiftReportFontSize;
+}
+
+export type ShiftReportFormatterConfig = ShiftReportConfig;
+
+const ESC = "\x1b";
+const GS = "\x1d";
+const DEFAULT_COLUMNS = 48;
+const EMPHASIS_COLUMNS = 24;
+
+function charWidth(character: string): number {
+  const codepoint = character.codePointAt(0) ?? 0;
+  return /[\u1100-\u11ff\u2000-\u206f\u2e80-\u303f\ua000-\ua4cf\uac00-\ud7af\uf900-\ufaff\ufe10-\ufe6f\uff00-\uff60\uffe0-\uffe6]/u.test(
+    character,
+  ) || codepoint > 0xffff
+    ? 2
+    : 1;
+}
+
+function textWidth(text: string): number {
+  return Array.from(text).reduce(
+    (width, character) => width + charWidth(character),
+    0,
+  );
+}
+
+function big5SafeCharacters(value: string | undefined): string {
+  // Line breaks and tabs from user-provided labels must never become printer commands.
+  const cleaned = (value ?? "—")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\u0000-\u001f\u007f]/g, "");
+  let result = "";
+  for (const character of cleaned) {
+    try {
+      encodeBig5(character);
+      result += character;
+    } catch {
+      // Keep arbitrary input printable without allowing unsupported Unicode to abort a print job.
+      result += "?";
+    }
+  }
+  return result;
+}
+
+function truncateText(value: string, maxColumns: number): string {
+  let result = "";
+  let width = 0;
+  for (const character of Array.from(big5SafeCharacters(value))) {
+    const nextWidth = charWidth(character);
+    if (width + nextWidth > maxColumns) break;
+    result += character;
+    width += nextWidth;
+  }
+  return result;
+}
+
+function padRight(value: string, columns: number): string {
+  const truncated = truncateText(value, columns);
+  return truncated + " ".repeat(Math.max(0, columns - textWidth(truncated)));
+}
+
+function padLeft(value: string, columns: number): string {
+  const truncated = truncateText(value, columns);
+  return " ".repeat(Math.max(0, columns - textWidth(truncated))) + truncated;
+}
+
+function centered(value: string, columns: number): string {
+  const fitted = truncateText(value, columns);
+  const left = Math.floor((columns - textWidth(fitted)) / 2);
+  return (
+    " ".repeat(left) + fitted + " ".repeat(columns - left - textWidth(fitted))
+  );
+}
+
+function formatCount(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value)
+    ? "—"
+    : `${Math.trunc(value).toLocaleString("en-US")} 筆`;
+}
+
+function formatCompactCount(
+  value: number | null | undefined,
+  unit: "筆" | "單",
+): string {
+  return value == null || !Number.isFinite(value)
+    ? "—"
+    : `${Math.trunc(value).toLocaleString("en-US")}${unit}`;
+}
+
+function formatMoney(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value)
+    ? "—"
+    : `$${Math.trunc(value).toLocaleString("en-US")}`;
+}
+
+function formatNegativeMoney(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return `-${formatMoney(Math.abs(value))}`;
+}
+
+function formatText(value: string | undefined): string {
+  return value === undefined || value.length === 0 ? "—" : value;
+}
+
+function normalPair(label: string, value: string, columns: number): string {
+  const rightWidth = Math.min(
+    Math.max(textWidth(value), 10),
+    Math.max(1, columns - 1),
+  );
+  const leftWidth = Math.max(0, columns - rightWidth - 1);
+  return `${padRight(label, leftWidth)} ${padLeft(value, rightWidth)}`;
+}
+
+function fontSizeByte(size: ShiftReportFontSize): number {
+  switch (size) {
+    case "doubleWidth":
+      return 0x01;
+    case "doubleHeight":
+      return 0x10;
+    case "doubleWidthHeight":
+      return 0x11;
+    default:
+      return 0x00;
+  }
+}
+
+function bodyColumns(paperWidthMm: number, size: ShiftReportFontSize): number {
+  const paperColumns =
+    paperWidthMm === 80
+      ? DEFAULT_COLUMNS
+      : Math.max(16, Math.floor((DEFAULT_COLUMNS * paperWidthMm) / 80));
+  return size === "doubleWidth" || size === "doubleWidthHeight"
+    ? Math.floor(paperColumns / 2)
+    : paperColumns;
+}
+
+function storeTitleColumns(size: ShiftReportFontSize): number {
+  return size === "doubleWidth" || size === "doubleWidthHeight"
+    ? EMPHASIS_COLUMNS
+    : DEFAULT_COLUMNS;
+}
+
+/** Build a complete Big5 ESC/POS handover report as printer-ready bytes. */
+export function buildShiftReport(
+  report: ShiftSettlementReport,
+  config: ShiftReportConfig = {},
+): Uint8Array {
+  const configuredWidth = config.paperWidth ?? config.paperWidthMm ?? 80;
+  const paperWidthMm =
+    Number.isFinite(configuredWidth) && configuredWidth > 0
+      ? configuredWidth
+      : 80;
+  const fontSize = config.fontSize ?? "normal";
+  const titleSize = config.titleSize ?? "doubleWidthHeight";
+  const lineSpacingDots = Number.isInteger(config.lineSpacingDots) && config.lineSpacingDots! >= 24 && config.lineSpacingDots! <= 60
+    ? config.lineSpacingDots
+    : undefined;
+  const columns = bodyColumns(paperWidthMm, fontSize);
+  const bodySizeByte = fontSizeByte(fontSize);
+  const rows: string[] = [];
+
+  const append = (
+    content: string,
+    options: { align?: 0 | 1; size?: number; bold?: boolean } = {},
+  ) => {
+    const align = options.align ?? 0;
+    const size = options.size ?? bodySizeByte;
+    const bold = options.bold ?? false;
+    const rowSpacing = lineSpacingDots === undefined
+      ? ""
+      : `${ESC}3${String.fromCharCode(lineSpacingDots * ((size & 0x10) !== 0 ? 2 : 1))}`;
+    rows.push(
+      `${rowSpacing}${ESC}a${String.fromCharCode(align)}${GS}!${String.fromCharCode(size)}${ESC}E${bold ? "\x01" : "\x00"}${content}\n${GS}!\x00${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
+    );
+  };
+  const section = (label: string) => {
+    append("-".repeat(columns));
+    append(padRight(`[ ${label} ]`, columns));
+  };
+  const pair = (label: string, value: string) =>
+    append(normalPair(label, value, columns));
+  const emphasized = (label: string, value: string) =>
+    append(normalPair(label, value, columns), {
+      size: 0x10,
+      bold: true,
+    });
+
+  // Printer reset followed immediately by the Big5-selection command.
+  const output = [
+    `${ESC}@\x1c&`,
+    `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(lineSpacingDots * (titleSize === "doubleHeight" || titleSize === "doubleWidthHeight" ? 2 : 1))}`}${ESC}a\x01${GS}!${String.fromCharCode(fontSizeByte(titleSize))}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${GS}!\x00${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
+  ];
+  append("【交接班結算報表】", {
+    align: 1,
+    size: 0x10,
+    bold: true,
+  });
+  append("=".repeat(columns));
+
+  pair("班別單號", formatText(report.shiftNumber));
+  pair("交班人員", formatText(report.handoverStaff));
+  pair("開班時間", formatText(report.shiftStart));
+  pair("交班時間", formatText(report.shiftEnd));
+
+  section("營業總覽");
+  pair("總交易筆數", formatCount(report.transactionCount));
+  pair("銷售總額", formatMoney(report.salesTotal));
+  pair("折扣與折讓", formatNegativeMoney(report.discountTotal));
+  pair(
+    `作廢／退單 (${formatCompactCount(report.reversalCount, "筆")})`,
+    formatNegativeMoney(report.reversalAmount),
+  );
+  emphasized("營業淨額", formatMoney(report.netRevenue));
+
+  section("付款方式明細");
+  for (const payment of report.paymentMethods) {
+    pair(
+      `${formatText(payment.name)} (${formatCompactCount(payment.count, "筆")})`,
+      formatMoney(payment.amount),
+    );
+  }
+
+  section("訂單來源統計");
+  for (const source of report.orderSources) {
+    pair(
+      `${formatText(source.name)} (${formatCompactCount(source.count, "單")})`,
+      formatMoney(source.amount),
+    );
+  }
+
+  section("錢箱現金盤點");
+  pair("開班備用金", formatMoney(report.openingCash));
+  pair("＋ 現金銷售收入", formatMoney(report.cashSales));
+  pair("－ 現金退款／支出", formatMoney(report.cashRefunds));
+  emphasized("錢箱應有現金", formatMoney(report.expectedCash));
+
+  append(padRight("-".repeat(columns), columns));
+  const signature = (label: string) => {
+    const underlineWidth = Math.min(24, Math.floor(columns / 2));
+    append(
+      `${padRight(label, columns - underlineWidth)}${"_".repeat(underlineWidth)}`,
+    );
+  };
+  signature("交班人簽名：");
+  append("");
+  signature("接班人簽名：");
+  output.push(...rows, `${lineSpacingDots === undefined ? "" : `${ESC}2`}${ESC}d\x03${GS}V\x42\x00`);
+  return encodeBig5(output.join(""));
+}
+
+/** Deterministic example data for tests and previews only; it is not live business data. */
+export function createShiftReportSample(): ShiftSettlementReport {
+  return {
+    storeName: "橘點 POS",
+    shiftNumber: "SH-20261203-01",
+    handoverStaff: "陳店長",
+    shiftStart: "12/03 08:00",
+    shiftEnd: "12/03 16:00",
+    transactionCount: 48,
+    salesTotal: 12850,
+    discountTotal: 350,
+    reversalCount: 1,
+    reversalAmount: 180,
+    netRevenue: 12320,
+    paymentMethods: [
+      { name: "現金收款", count: 30, amount: 7500 },
+      { name: "LINE Pay", count: 12, amount: 3120 },
+      { name: "信用卡", count: 6, amount: 1700 },
+    ],
+    orderSources: [
+      { name: "現場點餐", count: 22, amount: 5400 },
+      { name: "桌邊掃碼", count: 18, amount: 4620 },
+      { name: "線上點餐", count: 8, amount: 2300 },
+    ],
+    openingCash: 3000,
+    cashSales: 7500,
+    cashRefunds: 200,
+    expectedCash: 10300,
+  };
+}
+
+/** Backward-friendly aliases; the UI-facing API is createShiftReportSample(). */
+export const createSampleShiftReport = createShiftReportSample;

@@ -63,8 +63,6 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     !settings.providerName.trim() ? "尚未輸入電子發票服務商名稱" : "",
     !merchantProfile.taxId.trim() ? "商家統一編號尚未填寫" : "",
   ].filter(Boolean);
-  const integrationLabel = settings.integrationMode === "service-center" ? "加值服務中心" : settings.integrationMode === "turnkey" ? "自行 Turnkey" : "未設定";
-
   return <View style={styles.root}>
     <View style={styles.statusCard}>
       <View style={styles.statusHeading}><View style={styles.statusDot} /><Text style={styles.statusTitle}>電子發票：尚未啟用，不能開立</Text></View>

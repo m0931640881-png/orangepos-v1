@@ -102,4 +102,20 @@ describe("employee PIN credentials", () => {
     expect(await verifyOwnerPin("0000", "1357")).toBe(true);
     expect(await verifyOwnerPin("0000", "0000")).toBe(false);
   });
+
+  it("returns missing only for an absent key and fails closed for corrupt or unreadable credentials", async () => {
+    expect(await getEmployeeCredential("0000")).toBeNull();
+
+    records.set(storageKey("0000"), "{");
+    await expect(getEmployeeCredential("0000")).rejects.toThrow("停用 PIN 重設流程");
+    await expect(verifyOwnerPin("0000", "2468")).rejects.toThrow("停用 PIN 重設流程");
+
+    records.set(storageKey("0000"), JSON.stringify({ version: 1, kind: "pin", iterations: 310_000, salt: "bad", verifier: "bad" }));
+    await expect(getEmployeeCredential("0000")).rejects.toThrow("停用 PIN 重設流程");
+
+    records.delete(storageKey("0000"));
+    const readSpy = vi.spyOn(localStorageMock, "getItem").mockImplementation(() => { throw new Error("secure storage unavailable"); });
+    await expect(getEmployeeCredential("0000")).rejects.toThrow("secure storage unavailable");
+    readSpy.mockRestore();
+  });
 });
