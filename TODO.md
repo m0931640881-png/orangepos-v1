@@ -251,3 +251,11 @@
 - [x] HQ 看板依 `op-<前綴>-` 自動分組並提供全部／各業務篩選，以及全部狀態／僅看未營業異常篩選；顯示營業中、暫停接單、未營業／離線統計，並將離線紅燈分店置頂、暫停接單黃燈其次。
 - [x] HQ 狀態偵測使用已由 host 接受的 `PING_STATUS`，以每批最多 5 家依序查詢、單店 5 秒逾時；綠燈營業中並顯示今日接單數、黃燈暫停、紅燈未營業／離線。回覆沿用只含分店辨識、營業狀態及今日 P2P 訂單數的摘要，不含顧客個資或訂單明細。
 - [x] `pnpm check`、全套 `pnpm test`（49 個測試檔通過、353 passed／1 skipped）及 `git diff --check` 通過。未啟動 Preview／截圖、未建置 APK、未發布正式網站；Android Chrome／PeerJS 公網巡店仍待真機與不同網路環境驗收。
+
+
+## Android APK 權限與客人端 P2P QR 網址（2026-12-05）
+- [x] `withOrangePosPrinter` config plugin 在 Expo／EAS 原生預建置明確保留／加入 `INTERNET`、`ACCESS_NETWORK_STATE`、`MODIFY_AUDIO_SETTINGS`、`BLUETOOTH`、`BLUETOOTH_ADMIN`、`BLUETOOTH_CONNECT`、`BLUETOOTH_SCAN` 及 Android 12 以下的 `ACCESS_FINE_LOCATION`；藍牙掃描／連線執行時權限流程沿用既有原生模組。
+- [x] Expo config introspection 確認上述 Manifest 權限均會輸出；`pnpm check`、完整 `pnpm test`（49 個檔案通過、353 passed／1 skipped）及 `git diff --check` 通過。
+- [ ] 原生 Android `PeerOrderingPanel` 明確不支援 PeerJS；目前原生掃碼點餐 QR 指向平板私有 LAN URL `http://<平板IP>:8765/order`，而 PeerJS `/?host=<分店ID>` 僅由 Web POS host 產生。不得將兩者混稱為原生 APK P2P。
+- [ ] 使用者提供的 `https://netlify.app` 尚未確認為其實際站點網域；Netlify 專案通常使用專屬 `<站點名稱>.netlify.app` 或自訂網域。取得確切 HTTPS 網址並決定沿用 LAN QR、由 Android Chrome Web POS 提供 PeerJS host，或另行實作原生 WebRTC/P2P 後，才可正確設定 QR 基底。
+- [ ] Android APK 須由 Manus Dashboard 的 Mobile build UI 啟動；Sandbox 不執行 EAS／Android release build。新 APK build 尚未啟動，不能提供 APK 檔或宣稱已完成實機驗收。

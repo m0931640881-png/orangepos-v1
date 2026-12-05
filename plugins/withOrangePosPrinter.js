@@ -10,6 +10,9 @@ module.exports = function withOrangePosPrinter(config) {
       if (maxSdkVersion) item.$['android:maxSdkVersion'] = String(maxSdkVersion);
       permissions.push(item);
     };
+    addPermission('android.permission.INTERNET');
+    addPermission('android.permission.ACCESS_NETWORK_STATE');
+    addPermission('android.permission.MODIFY_AUDIO_SETTINGS');
     addPermission('android.permission.BLUETOOTH', 30);
     addPermission('android.permission.BLUETOOTH_ADMIN', 30);
     addPermission('android.permission.BLUETOOTH_CONNECT');

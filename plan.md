@@ -286,3 +286,8 @@ P2P 訂單履約狀態獨立於付款／銷售狀態。POS 保存成功後由 Pe
 - HQ dashboard 依固定 Peer ID 的 `op-<前綴>-` 辨識業務組，提供業務與異常狀態篩選、營業／暫停／離線計數；狀態列按離線異常優先、暫停其次、正常營業最後排序。
 - 狀態掃描仍透過 PeerJS signaling 連線，並以 `PING_STATUS` 請求只讀狀態。每批最多連線五家，該批完成後才查下一批；每家五秒無回覆記離線。總掃描時間可能隨分店數及網路逾時而延長，不宣稱大量分店可在固定數秒內完成。
 - 回覆只提供分店辨識、點餐啟用狀態與今日 P2P 接單總數，不傳送顧客個資、付款識別資料或訂單明細；本機 HQ 密碼不是伺服器身份驗證。PeerJS 公網／跨 NAT 可達性與 Android Chrome 現場操作仍需實機驗收。
+
+
+## Android APK 權限與外部客人點餐網址（2026-12-05）
+
+Android printer Expo config plugin 於每次原生預建置保證網路（INTERNET、ACCESS_NETWORK_STATE）、音訊路由（MODIFY_AUDIO_SETTINGS）、Bluetooth Classic（BLUETOOTH／BLUETOOTH_ADMIN 僅至 API 30；BLUETOOTH_CONNECT／BLUETOOTH_SCAN 用於 API 31+）及舊版掃描所需 ACCESS_FINE_LOCATION（僅至 API 30）。HTTPS 靜態點餐網站可由外部瀏覽器載入，但原生 APK 的 PeerOrderingPanel 目前不支援 PeerJS；LAN 訂單服務的 QR 指向平板區網 HTTP server，與 Web POS 的 PeerJS 網址不同。未取得該 Netlify 專案的實際專屬 HTTPS 網域，且未決定使用同 Wi‑Fi LAN 或新增原生 WebRTC host 前，不把泛用 `https://netlify.app` 寫入 QR，也不承諾 App 原生 P2P 已可用。APK release 僅由 Mobile Dashboard build UI 啟動；本地檢查不等同 EAS build、安裝或硬體驗收。
