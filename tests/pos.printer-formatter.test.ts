@@ -77,6 +77,13 @@ describe("共用印表機 formatter", () => {
     expect(receipt.endsWith("\x1b\x64\x03\x1d\x56\x42\x00")).toBe(true);
   });
 
+  it("掛單收據標示尚未結帳，不輸出實收或找零金額", () => {
+    const receipt = formatPrinterJob({ ...baseJob, order: { ...baseJob.order, precheckout: true } });
+    expect(receipt).toContain("付款：尚未結帳");
+    expect(receipt).not.toContain("實收：500");
+    expect(receipt).not.toContain("找零：190");
+  });
+
   it("只在電話單的收據與廚房單顯示訂單電話", () => {
     const phoneOrder = {
       ...baseJob,

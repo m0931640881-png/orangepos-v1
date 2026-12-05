@@ -225,7 +225,7 @@ function formatEscPos(job: PrinterBatchJob): string {
     const summarySize: EscPosFontSize = columns === 32 ? "doubleHeight" : "doubleWidthHeight";
     const summaryColumns = Math.max(8, Math.floor(width / (summarySize === "doubleWidthHeight" ? 2 : 1)));
     line(scaledLine(rightAlign(`應收：${Math.round(job.order.totalAmount)}`, `總數：${totalCount}`, summaryColumns), summarySize, true));
-    line(scaledLine(rightAlign(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`, summaryColumns), summarySize, true));
+    line(scaledLine(job.order.precheckout ? "付款：尚未結帳" : rightAlign(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`, summaryColumns), summarySize, true));
     if (note) line(`備註：${fitColumns(note, Math.max(1, width - 3))}`);
   } else {
     const printerName = cleanText(profile.name || "製作單");

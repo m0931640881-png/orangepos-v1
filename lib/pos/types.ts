@@ -4,6 +4,7 @@ export type ModifierGroup = { id: string; name: string; required: boolean; multi
 export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[] };
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[] };
+export type HeldOrder = { id: string; heldAt: string; mode: DiningMode; tableName?: string; phoneNumber?: string; note: string; lines: CartLine[] };
 export type DiningMode = "內用" | "外帶" | "電話";
 export type OrderStatus = "待接單" | "已接單" | "已結帳" | "已反結帳" | "已退貨";
 export type OrderStatusEvent = { status: OrderStatus; changedAt: string };
@@ -134,7 +135,7 @@ export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "uni
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
-  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: PrinterOrderSource };
+  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: PrinterOrderSource; precheckout?: boolean };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
   delegatedFromName?: string;
@@ -171,6 +172,8 @@ export type PosState = {
   attendanceRecords?: AttendanceRecord[];
   /** Append-only POS operation history; credentials are never part of PosState or backups. */
   auditEvents?: AuditEvent[];
+  /** Unpaid dine-in, takeaway, and phone orders temporarily held for later checkout. */
+  heldOrders?: HeldOrder[];
   /** ID of the accepted unpaid QR order currently loaded in the cashier cart. */
   activeQrOrderId?: string;
   /** Optional in persisted legacy state and backups before v6; normalized to blank local fields. */
@@ -340,6 +343,39 @@ function normalizePendingPrinterJobs(value: unknown): PendingPrinterJob[] {
   }).slice(0, 1000);
 }
 
+
+function normalizeHeldOrders(value: unknown): HeldOrder[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw): HeldOrder[] => {
+    const source = asRecord(raw);
+    if (typeof source.id !== "string" || typeof source.heldAt !== "string" ||
+        (source.mode !== "內用" && source.mode !== "外帶" && source.mode !== "電話") ||
+        !Array.isArray(source.lines)) return [];
+    const lines = source.lines.flatMap((rawLine): CartLine[] => {
+      const line = asRecord(rawLine);
+      if (typeof line.id !== "string" || typeof line.productId !== "string" ||
+          typeof line.name !== "string" || !Number.isInteger(line.quantity) || Number(line.quantity) < 1 ||
+          typeof line.unitPrice !== "number" || !Number.isFinite(line.unitPrice) || line.unitPrice < 0) return [];
+      const choices = Array.isArray(line.choices) ? line.choices.flatMap((rawChoice) => {
+        const choice = asRecord(rawChoice);
+        if (typeof choice.groupId !== "string" || typeof choice.groupName !== "string" ||
+            typeof choice.optionId !== "string" || typeof choice.optionName !== "string" ||
+            typeof choice.unitPrice !== "number" || !Number.isFinite(choice.unitPrice) ||
+            !Number.isInteger(choice.quantity) || Number(choice.quantity) < 1) return [];
+        return [{ groupId: choice.groupId, groupName: choice.groupName, optionId: choice.optionId,
+          optionName: choice.optionName, unitPrice: choice.unitPrice, quantity: Number(choice.quantity) }];
+      }).slice(0, 100) : [];
+      return [{ id: line.id.slice(0, 200), productId: line.productId.slice(0, 200),
+        name: line.name.slice(0, 500), unitPrice: line.unitPrice, quantity: Number(line.quantity), choices }];
+    }).slice(0, 500);
+    if (!lines.length) return [];
+    return [{ id: source.id.slice(0, 200), heldAt: source.heldAt.slice(0, 100), mode: source.mode,
+      ...(typeof source.tableName === "string" ? { tableName: source.tableName.slice(0, 200) } : {}),
+      ...(typeof source.phoneNumber === "string" ? { phoneNumber: source.phoneNumber.slice(0, 100) } : {}),
+      note: safeText(source.note, "", 2000), lines }];
+  }).slice(0, 1000);
+}
+
 export function normalizePosState(state: PosState): PosState {
   const legacy = state as PosState & Record<string, unknown>;
   const legacyPrinterSettings = asRecord(legacy.printerSettings);
@@ -376,6 +412,7 @@ export function normalizePosState(state: PosState): PosState {
     employees: Array.isArray(state.employees) ? state.employees.filter((employee) => employee && typeof employee.id === "string" && typeof employee.employeeNumber === "string" && typeof employee.name === "string") : [],
     attendanceRecords: Array.isArray(state.attendanceRecords) ? state.attendanceRecords.filter((record) => record && typeof record.id === "string" && typeof record.employeeId === "string" && typeof record.clockIn === "string" && (record.clockOut === undefined || typeof record.clockOut === "string")) : [],
     auditEvents: Array.isArray(state.auditEvents) ? state.auditEvents.filter((event) => event && typeof event.id === "string" && typeof event.occurredAt === "string" && typeof event.employeeId === "string" && typeof event.employeeName === "string" && typeof event.action === "string" && typeof event.summary === "string") : [],
+    heldOrders: normalizeHeldOrders(legacy.heldOrders),
     activeQrOrderId: activeQrOrder?.id,
     pickupNumberStart: pickupStart,
     cashDrawerCommandCount,
@@ -415,6 +452,7 @@ export const emptyPosState: PosState = {
   employees: [],
   attendanceRecords: [],
   auditEvents: [],
+  heldOrders: [],
   pickupNumberStart: 1,
   pickupNumberNext: { "內用": 1, "外帶": 1, "電話": 1 },
   cashDrawerCommandCount: 0,
