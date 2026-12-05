@@ -296,3 +296,12 @@
 - [x] 驗證：`pnpm check` 通過；`pnpm test` 50 個測試檔通過、366 passed、1 skipped；`pnpm build:web` 靜態匯出成功；`git diff --check` 通過。
 - [ ] 原生 `./gradlew :app:assembleDebug` 未通過：`react-native-webview` Gradle plugin 套用 `kotlin-android` 時與 AGP 9 built-in Kotlin extension 衝突，並報告 module 未設定 `compileSdk`；尚未取得可安裝 APK。需修正相容設定並於 Dashboard Mobile workflow 建置 APK。
 - [ ] 隱藏 WebView PeerJS CDN／WebRTC host、真實 HQ 授權交換、Android 背景存活、連線狀態、QR、收單提醒與實際 POS 訂單處理均未在實體 Android 平板驗收；Web export 成功不代表原生連線或背景服務驗收。沒有量測登入端到端用時，不宣稱達成 0.1 秒登入目標。
+
+## Firebase 分店同步、分店本機薪資與列印卡單修正（2026-12-05）
+- [x] Firebase Realtime Database 只同步分店帳號／狀態及分類、商品、客製群組；在線狀態依各自 `connections` 子節點計算，`onDisconnect` 僅移除本連線；共用菜單透過交易初始化空白／無效資料，POS 投影白名單不含員工薪資、訂單明細或營業額。
+- [x] 員工時薪／月薪、每班固定扣休、正常工時 8 小時上限、月薪換算、兩級加班倍率、時薪加班開關／自訂加班時薪均只存分店 POS 本機；報表與工作簿同時列出單班有效工時、正常／加班、薪資、每日總工時與月總工時。
+- [x] ESC/POS 收據及廚房單仍以 formatter 組成完整選定編碼 bytes；大字後重置字級、每行 LF、櫃檯客製顯示加價、廚房隱藏金額。結尾改為 `ESC d 5` 走紙再送 `GS V 66 0` 切刀；Android TCP／SPP 皆 flush、USB 使用同步 Bulk OUT，送完後等待 400ms 才關閉 socket／釋放 USB；同設備工作維持 mutex 序列化，單筆失敗不以新單觸發延遲送出。
+- [ ] 實體 Android 平板與 USB／Bluetooth Classic SPP／TCP 80mm 印表機仍待現場驗證牌號 014 單筆即時出紙、字形、走紙／切刀與實際連線釋放；資料寫入通道或自動化測試不能代替實機出紙確認。
+- [x] 修復交接班報表列印：不再要求 `printFullOrder` 訂單列印旗標才可列印報表；優先選啟用的 80mm 收據 ESC/POS 機，無 80mm 時回退至其他啟用 ESC/POS 機，並依實際紙寬格式化；報表單獨列印與交班列印失敗都會顯示錯誤。路由測試覆蓋停用機、收據／廚房機及 58mm 回退。
+- [x] 驗證 `pnpm check` 與 `git diff --check` 通過；`pnpm test` 為 53 個測試檔通過、1 個略過，381 passed、1 skipped；`CI=1 pnpm build:web` 完成；Cloudflare Pages ZIP 64 個檔案、根目錄有 `index.html`、CRC 檢查通過（`/home/ubuntu/orangepos-cloudflare-pages-2026-12-05.zip`）。僅產生手動上傳檔，未部署網站。
+- [ ] Android `:app:compileReleaseKotlin` 因 `react-native-webview` Gradle plugin／AGP 9 Kotlin extension 衝突及模組 `compileSdk` 設定問題失敗，未產生 APK；需修復原生建置設定並由官方 Mobile build 成功回傳後才可提供 APK。實體 Android 與 USB／SPP／TCP 列印亦尚未驗收。

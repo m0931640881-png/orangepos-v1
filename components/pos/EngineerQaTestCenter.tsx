@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { runPosQaSelfTests, type QaSelfTestResult } from "@/lib/pos/qa-self-test";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFDF9", ink: "#292724", muted: "#77716B", line: "#E2DED7", green: "#26784E", paleGreen: "#E9F5EC", red: "#A6312B", paleRed: "#FCEDEA", paleOrange: "#FFF0E8" };
@@ -34,7 +35,7 @@ export function EngineerQaTestCenter({ visible, onClose }: Props) {
             <Text style={s.title}>工程師自我測試中心</Text>
             <Text style={s.subtitle}>核心 POS 樣本邏輯 · 不寫入營業資料</Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="關閉工程師測試中心" onPress={onClose} style={s.close}><Text style={s.closeText}>×</Text></Pressable>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="關閉工程師測試中心" onPress={onClose} style={s.close}><Text style={s.closeText}>×</Text></FeedbackPressable>
         </View>
 
         <View style={s.notice}>
@@ -62,8 +63,8 @@ export function EngineerQaTestCenter({ visible, onClose }: Props) {
         </ScrollView>
 
         <View style={s.actions}>
-          <Pressable accessibilityRole="button" disabled={running} onPress={() => void run()} style={[s.runButton, running && { opacity: 0.55 }]}><Text style={s.runText}>{running ? "測試中…" : results.length ? "重新測試" : "開始測試"}</Text></Pressable>
-          <Pressable accessibilityRole="button" disabled={running} onPress={onClose} style={s.closeButton}><Text style={s.closeButtonText}>關閉</Text></Pressable>
+          <FeedbackPressable accessibilityRole="button" disabled={running} onPress={() => void run()} style={[s.runButton, running && { opacity: 0.55 }]}><Text style={s.runText}>{running ? "測試中…" : results.length ? "重新測試" : "開始測試"}</Text></FeedbackPressable>
+          <FeedbackPressable accessibilityRole="button" disabled={running} onPress={onClose} style={s.closeButton}><Text style={s.closeButtonText}>關閉</Text></FeedbackPressable>
         </View>
       </View>
     </View>

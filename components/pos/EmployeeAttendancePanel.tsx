@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useMemo, useState } from "react";
-import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Platform, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { DateRangePicker } from "@/components/pos/DateRangePicker";
 import { findOpenAttendanceRecord, formatLocalDateTime, formatWorkDuration, getAttendanceTotals, validateAttendanceIdentity } from "@/lib/pos/attendance";
 import { sendEmployeeAttendanceEmail } from "@/lib/pos/attendance-email";
@@ -7,7 +8,7 @@ import { getAttendanceEmailBody, getAttendanceEmailSubject } from "@/lib/pos/att
 import { formatAttendanceDateRange, getAttendanceReportRows, selectAttendanceEmailGroups } from "@/lib/pos/attendance-report";
 import { buildEmployeeAttendanceWorkbook, getAttendanceFileName } from "@/lib/pos/attendance-workbook";
 import { getAttendanceReportEmployees, getAttendanceRoster } from "@/lib/pos/employee-access";
-import type { AttendanceRecord, Employee, EmployeeRole, EmailRecipientGroups } from "@/lib/pos/types";
+import type { AttendanceRecord, Employee, EmployeePaySettings, EmployeeRole, EmailRecipientGroups } from "@/lib/pos/types";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65" };
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
@@ -18,7 +19,8 @@ type Props = {
   attendanceRecords: AttendanceRecord[];
   currentEmployeeId: string;
   emailGroups: EmailRecipientGroups;
-  onAddEmployee: (name: string, role: Exclude<EmployeeRole, "owner">, pin?: string) => Promise<{ id: string; employeeNumber: string }>;
+  onAddEmployee: (name: string, role: Exclude<EmployeeRole, "owner">, pin?: string, pay?: EmployeePaySettings) => Promise<{ id: string; employeeNumber: string }>;
+  onSaveEmployeePay: (employeeId: string, pay: EmployeePaySettings) => Promise<void>;
   onResetManagerPin: (employeeId: string, pin: string) => Promise<void>;
   onDeleteEmployee: (employeeId: string) => Promise<void>;
   onRestoreEmployee: (employeeId: string) => Promise<void>;
@@ -35,8 +37,17 @@ function dateLabel(value: string) {
 function todayOnly() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate()); }
 function monthStart() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1); }
 
-export function EmployeeAttendancePanel({ employees, attendanceRecords, currentEmployeeId, emailGroups, onAddEmployee, onResetManagerPin, onDeleteEmployee, onRestoreEmployee, onClockIn, onClockOut, canManageEmployees = false, canAssignManager = false }: Props) {
+export function EmployeeAttendancePanel({ employees, attendanceRecords, currentEmployeeId, emailGroups, onAddEmployee, onSaveEmployeePay, onResetManagerPin, onDeleteEmployee, onRestoreEmployee, onClockIn, onClockOut, canManageEmployees = false, canAssignManager = false }: Props) {
   const [name, setName] = useState("");
+  const [payScheme, setPayScheme] = useState<"hourly" | "monthly">("hourly");
+  const [hourlyRate, setHourlyRate] = useState("0");
+  const [monthlySalary, setMonthlySalary] = useState("0");
+  const [breakMinutes, setBreakMinutes] = useState("0");
+  const [overtimeEnabled, setOvertimeEnabled] = useState(true);
+  const [overtimeFirst, setOvertimeFirst] = useState("1.34");
+  const [overtimeAfter, setOvertimeAfter] = useState("1.67");
+  const [customOvertimeRate, setCustomOvertimeRate] = useState("");
+  const [editingPayEmployeeId, setEditingPayEmployeeId] = useState("");
   const [newRole, setNewRole] = useState<Exclude<EmployeeRole, "owner">>("cashier");
   const [managerPin, setManagerPin] = useState("");
   const [managerResetPins, setManagerResetPins] = useState<Record<string, string>>({});
@@ -60,12 +71,33 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   const recentRecords = [...attendanceRecords].filter((record) => record.employeeId === attendanceEmployeeId).sort((a, b) => b.clockIn.localeCompare(a.clockIn)).slice(0, 8);
   const reportRows = useMemo(() => getAttendanceReportRows(reportEmployees, attendanceRecords, reportStartDate, reportEndDate), [reportEmployees, attendanceRecords, reportStartDate, reportEndDate]);
 
+  const readPayDraft = (): EmployeePaySettings => ({
+    payScheme, hourlyRate: Number(hourlyRate) || 0, monthlySalary: Number(monthlySalary) || 0,
+    breakMinutesPerShift: Number(breakMinutes) || 0, hourlyOvertimeEnabled: overtimeEnabled,
+    overtimeFirstTwoMultiplier: Number(overtimeFirst) || 1.34, overtimeAfterTwoMultiplier: Number(overtimeAfter) || 1.67,
+    ...(customOvertimeRate.trim() ? { customOvertimeHourlyRate: Number(customOvertimeRate) || 0 } : {}),
+  });
+  const editPayroll = (item: Employee) => {
+    setEditingPayEmployeeId(item.id); setPayScheme(item.payScheme === "monthly" ? "monthly" : "hourly");
+    setHourlyRate(String(item.hourlyRate ?? 0)); setMonthlySalary(String(item.monthlySalary ?? 0));
+    setBreakMinutes(String(item.breakMinutesPerShift ?? 0)); setOvertimeEnabled(item.hourlyOvertimeEnabled !== false);
+    setOvertimeFirst(String(item.overtimeFirstTwoMultiplier ?? 1.34)); setOvertimeAfter(String(item.overtimeAfterTwoMultiplier ?? 1.67));
+    setCustomOvertimeRate(item.customOvertimeHourlyRate === undefined ? "" : String(item.customOvertimeHourlyRate));
+  };
+  const savePayroll = async () => {
+    if (!editingPayEmployeeId) return;
+    setBusy(true); setNotice("");
+    try { await onSaveEmployeePay(editingPayEmployeeId, readPayDraft()); setNotice("員工薪資設定已儲存於本機分店資料。"); setEditingPayEmployeeId(""); }
+    catch (error) { setNotice(error instanceof Error ? error.message : "薪資設定儲存失敗。"); }
+    finally { setBusy(false); }
+  };
+
   const addEmployee = async () => {
     setNotice("");
     if (!name.trim()) { setNotice("請填寫員工姓名。"); return; }
     if (newRole === "manager" && !/^\d{4}$/.test(managerPin)) { setNotice("店長登入 PIN 必須是 4 位數字。"); return; }
     setBusy(true);
-    try { const created = await onAddEmployee(name.trim(), newRole, newRole === "manager" ? managerPin : undefined); setName(""); setManagerPin(""); setNotice(newRole === "manager" ? `店長帳戶已保存；新店長工號：${created.employeeNumber}。此工號只在新增完成時顯示，不列入打卡名冊。` : `員工資料已保存於本機，系統卡號：${created.employeeNumber}。`); }
+    try { const created = await onAddEmployee(name.trim(), newRole, newRole === "manager" ? managerPin : undefined, readPayDraft()); setName(""); setManagerPin(""); setNotice(newRole === "manager" ? `店長帳戶已保存；新店長工號：${created.employeeNumber}。此工號只在新增完成時顯示，不列入打卡名冊。` : `員工資料已保存於本機，系統卡號：${created.employeeNumber}。`); }
     catch (error) { setNotice(error instanceof Error ? error.message : "新增員工失敗。"); }
     finally { setBusy(false); }
   };
@@ -166,14 +198,14 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
       <Text style={styles.sectionCaption}>店主、店長與一般員工皆可選擇姓名上下班打卡，無須輸入卡號；店主與店長工號不顯示。</Text>
       <View style={styles.nameChoices}>{attendanceEmployees.map((item) => {
         const selected = selectedEmployeeId === item.id;
-        return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setSelectedEmployeeId(item.id); setNotice(""); }} style={[styles.nameChoice, selected && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, selected && styles.nameChoiceTextActive]}>{item.name}</Text></Pressable>;
+        return <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setSelectedEmployeeId(item.id); setNotice(""); }} style={[styles.nameChoice, selected && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, selected && styles.nameChoiceTextActive]}>{item.name}</Text></FeedbackPressable>;
       })}</View>
       <Text style={[styles.identityHint, identityError && styles.identityError]}>{identityError ?? "已選擇員工姓名。"}</Text>
     </View>
     {openRecord && <Text style={styles.openShift}>上班時間：{formatLocalDateTime(openRecord.clockIn)}</Text>}
     <View style={styles.actions}>
-      <Pressable disabled={busy || Boolean(identityError) || Boolean(openRecord)} onPress={() => void clockIn()} style={[styles.primaryButton, (busy || Boolean(identityError) || Boolean(openRecord)) && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "上班打卡"}</Text></Pressable>
-      <Pressable disabled={busy || Boolean(identityError) || !openRecord} onPress={() => void clockOut()} style={[styles.secondaryButton, (busy || Boolean(identityError) || !openRecord) && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "處理中…" : "下班打卡"}</Text></Pressable>
+      <FeedbackPressable disabled={busy || Boolean(identityError) || Boolean(openRecord)} onPress={() => void clockIn()} style={[styles.primaryButton, (busy || Boolean(identityError) || Boolean(openRecord)) && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "上班打卡"}</Text></FeedbackPressable>
+      <FeedbackPressable disabled={busy || Boolean(identityError) || !openRecord} onPress={() => void clockOut()} style={[styles.secondaryButton, (busy || Boolean(identityError) || !openRecord) && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "處理中…" : "下班打卡"}</Text></FeedbackPressable>
     </View>
     <View style={styles.totalsRow}>
       <View style={styles.totalCard}><Text style={styles.sectionLabel}>今日工作總時</Text><Text style={styles.totalValue}>{formatWorkDuration(totals.dailyMinutes)}</Text></View>
@@ -185,16 +217,18 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
       <Text style={styles.historyTitle}>員工工時報表 · 全體員工</Text>
       <Text style={styles.sectionCaption}>人工選擇日期起訖後，依本機打卡紀錄產生 Excel，並開啟 Email 流程。</Text>
       <DateRangePicker startDate={reportStartDate} endDate={reportEndDate} maxStartDate={today} minEndDate={reportStartDate} maxEndDate={today} calendarHint="選擇工時報表日期" onStartDateChange={changeStart} onEndDateChange={changeEnd}/>
-      <Text style={styles.sectionCaption}>所選日期區間包含 {reportRows.length} 筆班次；Excel 欄位含工號、姓名、日期、上下班打卡時間及日／月工時。</Text>
-      <View style={styles.recipientChoice}><Text style={styles.sectionLabel}>Email 收件人</Text><View style={styles.recipientButtons}>{([{ key: "both", label: "兩組" }, { key: "first", label: "第 1 組" }, { key: "second", label: "第 2 組" }] as const).map((option) => <Pressable key={option.key} accessibilityRole="button" accessibilityState={{ selected: recipientGroupChoice === option.key }} onPress={() => setRecipientGroupChoice(option.key)} style={[styles.recipientButton, recipientGroupChoice === option.key && styles.recipientButtonActive]}><Text style={[styles.recipientButtonText, recipientGroupChoice === option.key && styles.recipientButtonTextActive]}>{option.label}</Text></Pressable>)}</View></View>
-      <Pressable disabled={reportBusy} onPress={() => void createReportAndEmail()} style={[styles.primaryButton, reportBusy && styles.disabled]}><Text style={styles.primaryText}>{reportBusy ? "產生中…" : "生成 Excel 並用 Email 發送"}</Text></Pressable>
+      <Text style={styles.sectionCaption}>所選日期區間包含 {reportRows.length} 筆班次；報表列出薪資制度、扣休、正常／加班工時、加班費與應發總額。</Text>
+      {reportRows.map((row, index) => <View key={`${row.employeeNumber}-${row.clockInAt}-${index}`} style={styles.historyRow}><View style={{flex:1}}><Text style={styles.historyDate}>{row.employeeName} · {row.payScheme === "monthly" ? "月薪制" : "時薪制"} · {row.date}</Text><Text style={styles.sectionCaption}>扣休 {row.breakMinutes} 分 · 有效 {formatWorkDuration(row.shiftEffectiveMinutes)} · 正常 {formatWorkDuration(row.normalMinutes)} · 加班 {formatWorkDuration(row.overtimeMinutes)}</Text></View><View style={{alignItems:"flex-end"}}><Text style={styles.historyDate}>加班費 ${row.overtimePay}</Text><Text style={styles.sectionCaption}>應發總額 ${row.grossPay}</Text></View></View>)}
+      <View style={styles.recipientChoice}><Text style={styles.sectionLabel}>Email 收件人</Text><View style={styles.recipientButtons}>{([{ key: "both", label: "兩組" }, { key: "first", label: "第 1 組" }, { key: "second", label: "第 2 組" }] as const).map((option) => <FeedbackPressable key={option.key} accessibilityRole="button" accessibilityState={{ selected: recipientGroupChoice === option.key }} onPress={() => setRecipientGroupChoice(option.key)} style={[styles.recipientButton, recipientGroupChoice === option.key && styles.recipientButtonActive]}><Text style={[styles.recipientButtonText, recipientGroupChoice === option.key && styles.recipientButtonTextActive]}>{option.label}</Text></FeedbackPressable>)}</View></View>
+      <FeedbackPressable disabled={reportBusy} onPress={() => void createReportAndEmail()} style={[styles.primaryButton, reportBusy && styles.disabled]}><Text style={styles.primaryText}>{reportBusy ? "產生中…" : "生成 Excel 並用 Email 發送"}</Text></FeedbackPressable>
       {!!reportNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{reportNotice}</Text>}
       <Text style={styles.sectionCaption}>沿用「交接班營收」兩組本機收件地址。原生郵件草稿附上 Excel；Web 下載後需在郵件 App 手動附加。郵件由使用者確認寄出。</Text>
     </View>}
 
     <View style={styles.history}><Text style={styles.historyTitle}>{employee.name} 最近打卡紀錄</Text>{recentRecords.length === 0 ? <Text style={styles.sectionCaption}>尚無打卡紀錄。</Text> : recentRecords.map((record) => <View key={record.id} style={styles.historyRow}><View style={{ flex: 1 }}><Text style={styles.historyDate}>{dateLabel(record.clockIn)}</Text><Text style={styles.sectionCaption}>上班 {formatLocalDateTime(record.clockIn)}</Text></View><View style={{ alignItems: "flex-end" }}><Text style={styles.historyDate}>{record.clockOut ? "已下班" : "上班中"}</Text><Text style={styles.sectionCaption}>{record.clockOut ? formatLocalDateTime(record.clockOut) : "等待下班打卡"}</Text></View></View>)}</View>
-    {canManageEmployees && <View style={styles.addSection}><Text style={styles.historyTitle}>新增員工</Text><View style={styles.inputRow}><TextInput value={name} onChangeText={setName} placeholder="員工姓名" style={[styles.input, { flex: 1 }]} returnKeyType="next"/></View><Text style={styles.sectionCaption}>員工角色</Text><View style={styles.nameChoices}>{([...[{ key: "cashier", label: "收銀員" }, { key: "viewer", label: "唯讀查詢者" }], ...(canAssignManager ? [{ key: "manager", label: "店長" }] : [])] as const).map((item) => <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: newRole === item.key }} onPress={() => setNewRole(item.key as Exclude<EmployeeRole, "owner">)} style={[styles.nameChoice, newRole === item.key && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, newRole === item.key && styles.nameChoiceTextActive]}>{item.label}</Text></Pressable>)}</View>{newRole === "manager" && <><Text style={styles.sectionCaption}>店長登入 PIN（4 位數字；本機安全儲存，不納入備份）</Text><TextInput value={managerPin} onChangeText={(value) => setManagerPin(value.replace(/\D/g, "").slice(0, 4))} placeholder="設定 4 位數 PIN" keyboardType="number-pad" secureTextEntry maxLength={4} style={styles.input}/></>}<Pressable disabled={busy} onPress={() => void addEmployee()} style={[styles.addButton, busy && styles.disabled]}><Text style={styles.addButtonText}>＋ 新增員工並自動產生工號</Text></Pressable><Text style={styles.sectionCaption}>一般員工登入只需工號；店長登入需其 PIN。店主與店長可選姓名記錄上下班；兩者工號不顯示於打卡名冊。</Text></View>}
-    {canManageEmployees && <View style={styles.employeeList}><Text style={styles.historyTitle}>員工名冊 · {employees.filter((item) => item.active !== false).length} 人</Text>{employees.map((item) => <View key={item.id} style={styles.employeeRow}><View style={{ flex: 1 }}><Text style={styles.employeeRowName}>{item.name}{item.active === false ? "（已刪除）" : ""}</Text><Text style={styles.sectionCaption}>{item.role === "owner" || item.role === "manager" ? "工號不顯示" : `工號 ${item.employeeNumber}`} · {item.role === "owner" ? "店主" : item.role === "manager" ? "店長" : item.role === "viewer" ? "唯讀查詢者" : "收銀員"} · 歷史打卡紀錄保留</Text>{item.role === "manager" && item.active !== false && <View style={styles.inputRow}><TextInput value={managerResetPins[item.id] ?? ""} onChangeText={(value) => setManagerResetPins((current) => ({ ...current, [item.id]: value.replace(/\D/g, "").slice(0, 4) }))} placeholder="新 PIN（4 位數字）" keyboardType="number-pad" secureTextEntry maxLength={4} style={[styles.input, { flex: 1 }]}/><Pressable accessibilityRole="button" disabled={busy} onPress={() => void resetManagerPin(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>重設 PIN</Text></Pressable></View>}</View>{item.role === "owner" ? <Text style={styles.sectionCaption}>最高權限</Text> : item.active === false ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => void restoreEmployee(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>還原</Text></Pressable> : <Pressable accessibilityRole="button" disabled={busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))} onPress={() => void deleteEmployee(item)} style={[styles.deleteButton, (busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))) && styles.disabled]}><Text style={styles.deleteButtonText}>{findOpenAttendanceRecord(attendanceRecords, item.id) ? "先下班" : "停用"}</Text></Pressable>}</View>)}</View>}
+    {canManageEmployees && <View style={styles.addSection}><Text style={styles.historyTitle}>新增員工</Text><View style={styles.inputRow}><TextInput value={name} onChangeText={setName} placeholder="員工姓名" style={[styles.input, { flex: 1 }]} returnKeyType="next"/></View><Text style={styles.sectionCaption}>員工角色</Text><View style={styles.nameChoices}>{([...[{ key: "cashier", label: "收銀員" }, { key: "viewer", label: "唯讀查詢者" }], ...(canAssignManager ? [{ key: "manager", label: "店長" }] : [])] as const).map((item) => <FeedbackPressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: newRole === item.key }} onPress={() => setNewRole(item.key as Exclude<EmployeeRole, "owner">)} style={[styles.nameChoice, newRole === item.key && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, newRole === item.key && styles.nameChoiceTextActive]}>{item.label}</Text></FeedbackPressable>)}</View>{newRole === "manager" && <><Text style={styles.sectionCaption}>店長登入 PIN（4 位數字；本機安全儲存，不納入備份）</Text><TextInput value={managerPin} onChangeText={(value) => setManagerPin(value.replace(/\D/g, "").slice(0, 4))} placeholder="設定 4 位數 PIN" keyboardType="number-pad" secureTextEntry maxLength={4} style={styles.input}/></>}<FeedbackPressable disabled={busy} onPress={() => void addEmployee()} style={[styles.addButton, busy && styles.disabled]}><Text style={styles.addButtonText}>＋ 新增員工並自動產生工號</Text></FeedbackPressable><Text style={styles.sectionCaption}>一般員工登入只需工號；店長登入需其 PIN。店主與店長可選姓名記錄上下班；兩者工號不顯示於打卡名冊。</Text></View>}
+    {canManageEmployees && <View style={styles.employeeList}><Text style={styles.historyTitle}>員工名冊 · {employees.filter((item) => item.active !== false).length} 人</Text>{employees.map((item) => <View key={item.id} style={styles.employeeRow}><View style={{ flex: 1 }}><Text style={styles.employeeRowName}>{item.name}{item.active === false ? "（已刪除）" : ""}</Text><Text style={styles.sectionCaption}>{item.role === "owner" || item.role === "manager" ? "工號不顯示" : `工號 ${item.employeeNumber}`} · {item.role === "owner" ? "店主" : item.role === "manager" ? "店長" : item.role === "viewer" ? "唯讀查詢者" : "收銀員"} · 歷史打卡紀錄保留</Text>{item.role === "manager" && item.active !== false && <View style={styles.inputRow}><TextInput value={managerResetPins[item.id] ?? ""} onChangeText={(value) => setManagerResetPins((current) => ({ ...current, [item.id]: value.replace(/\D/g, "").slice(0, 4) }))} placeholder="新 PIN（4 位數字）" keyboardType="number-pad" secureTextEntry maxLength={4} style={[styles.input, { flex: 1 }]}/><FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void resetManagerPin(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>重設 PIN</Text></FeedbackPressable></View>}</View>{item.role === "owner" ? <Text style={styles.sectionCaption}>最高權限</Text> : item.active === false ? <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void restoreEmployee(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>還原</Text></FeedbackPressable> : <FeedbackPressable accessibilityRole="button" disabled={busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))} onPress={() => void deleteEmployee(item)} style={[styles.deleteButton, (busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))) && styles.disabled]}><Text style={styles.deleteButtonText}>{findOpenAttendanceRecord(attendanceRecords, item.id) ? "先下班" : "停用"}</Text></FeedbackPressable>}</View>)}</View>}
+    {canManageEmployees && <View style={styles.addSection}><Text style={styles.historyTitle}>員工薪資制度（分店本機）</Text><Text style={styles.sectionCaption}>選擇既有員工以編輯，或設定下方內容後新增員工；資料只存本機，不同步總店或 Firebase。</Text><View style={styles.nameChoices}>{employees.filter((item)=>item.active!==false).map((item)=><FeedbackPressable key={item.id} onPress={()=>editPayroll(item)} style={[styles.nameChoice,editingPayEmployeeId===item.id&&styles.nameChoiceActive]}><Text style={styles.nameChoiceText}>{item.name}</Text></FeedbackPressable>)}</View><View style={styles.nameChoices}>{([{key:"hourly",label:"時薪制"},{key:"monthly",label:"月薪制"}] as const).map((option)=><FeedbackPressable key={option.key} onPress={()=>setPayScheme(option.key)} style={[styles.nameChoice,payScheme===option.key&&styles.nameChoiceActive]}><Text style={styles.nameChoiceText}>{option.label}</Text></FeedbackPressable>)}</View><Text style={styles.sectionCaption}>每日固定扣除休息時間（分鐘；0 不扣）</Text><TextInput value={breakMinutes} onChangeText={setBreakMinutes} keyboardType="decimal-pad" style={styles.input}/>{payScheme==="monthly"?<><Text style={styles.sectionCaption}>月薪底薪（平日基本時薪＝月薪÷30÷8）</Text><TextInput value={monthlySalary} onChangeText={setMonthlySalary} keyboardType="decimal-pad" style={styles.input}/></>:<><Text style={styles.sectionCaption}>基本時薪</Text><TextInput value={hourlyRate} onChangeText={setHourlyRate} keyboardType="decimal-pad" style={styles.input}/><View style={styles.inputRow}><Text style={styles.sectionCaption}>超過 8 小時加班計算</Text><Switch value={overtimeEnabled} onValueChange={setOvertimeEnabled}/></View></>}<Text style={styles.sectionCaption}>加班倍率：前 2 小時 / 第 3 小時起</Text><View style={styles.inputRow}><TextInput value={overtimeFirst} onChangeText={setOvertimeFirst} keyboardType="decimal-pad" style={[styles.input,{flex:1}]}/><TextInput value={overtimeAfter} onChangeText={setOvertimeAfter} keyboardType="decimal-pad" style={[styles.input,{flex:1}]}/></View><Text style={styles.sectionCaption}>自訂加班時薪（留空則依倍率計算）</Text><TextInput value={customOvertimeRate} onChangeText={setCustomOvertimeRate} keyboardType="decimal-pad" style={styles.input}/>{editingPayEmployeeId&&<FeedbackPressable disabled={busy} onPress={()=>void savePayroll()} style={styles.addButton}><Text style={styles.addButtonText}>儲存既有員工薪資設定</Text></FeedbackPressable>}</View>}
   </View>;
 }
 

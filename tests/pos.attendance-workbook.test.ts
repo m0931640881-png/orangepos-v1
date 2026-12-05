@@ -25,18 +25,22 @@ describe("employee attendance Excel workbook", () => {
     expect(summary).toContainEqual(["員工人數", 2]);
     expect(summary).toContainEqual(["打卡班次", 3]);
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets["員工工時明細"], { header: 1 }) as unknown[][];
-    expect(rows[0]).toEqual(["工號", "姓名", "日期", "上班打卡時間", "下班時間", "日工作總時", "月工作總時"]);
+    expect(rows[0]).toEqual(["工號", "姓名", "日期", "上班打卡時間", "下班時間", "薪資制度", "扣除休息（分鐘）", "正常工時", "加班時數", "加班費", "應發薪資總計", "本班有效工時", "日工作總時", "月工作總時"]);
     expect(rows).toHaveLength(4);
     expect(rows[1]?.[0]).toBe("A001");
     expect(rows[1]?.[1]).toBe("王小明");
     expect(rows[1]?.[3]).toBe("09:00");
-    expect(rows[1]?.[5]).toBe("7 小時");
-    expect(rows[1]?.[6]).toBe("9 小時");
+    expect(rows[1]?.[11]).toBe("3 小時");
+    expect(rows[1]?.[12]).toBe("7 小時");
+    expect(rows[1]?.[13]).toBe("9 小時");
     expect(rows[2]?.[3]).toBe("13:00");
-    expect(rows[2]?.[5]).toBe("7 小時");
-    expect(rows[2]?.[6]).toBe("9 小時");
+    expect(rows[2]?.[11]).toBe("4 小時");
+    expect(rows[2]?.[12]).toBe("7 小時");
+    expect(rows[2]?.[13]).toBe("9 小時");
     expect(rows[3]?.[0]).toBe("B002");
-    expect(rows[3]?.[5]).toBe("5 小時");
+    expect(rows[3]?.[11]).toBe("5 小時");
+    expect(rows[3]?.[12]).toBe("5 小時");
+    expect(rows[3]?.[13]).toBe("5 小時");
   });
 
   it("creates a valid empty-period workbook", () => {

@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { getOrderStatus } from "@/lib/pos/orders";
 import { lineTotal, money } from "@/lib/pos/types";
 import type { Order } from "@/lib/pos/types";
@@ -97,21 +98,21 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment }: Props) {
           <Text style={styles.totalLabel}>待人工收款</Text>
           <Text style={styles.totalAmount}>{money(order.subtotal)}</Text>
         </View>
-        <Pressable
+        <FeedbackPressable
           accessibilityRole="button"
           disabled={busyOrderId !== null}
           onPress={() => void loadOrder(order.id)}
           style={[styles.action, busyOrderId !== null && styles.disabled]}
         >
           <Text style={styles.actionText}>{isBusy ? "載入中…" : accepted ? "↻　恢復收銀車" : "✓　確認接單並載入收銀"}</Text>
-        </Pressable>
+        </FeedbackPressable>
         {order.p2pPayment && onUpdateFulfillment ? <View style={styles.fulfillmentBox}>
           <Text style={styles.fulfillmentStatus}>履約：{order.fulfillmentStatus ?? "待接單"}</Text>
-          {order.fulfillmentStatus !== "已結案" ? <Pressable accessibilityRole="button" disabled={busyOrderId !== null} onPress={() => {
+          {order.fulfillmentStatus !== "已結案" ? <FeedbackPressable accessibilityRole="button" disabled={busyOrderId !== null} onPress={() => {
             const next = order.fulfillmentStatus === "待接單" || !order.fulfillmentStatus ? "製作中" : order.fulfillmentStatus === "製作中" ? "已完成" : "已結案";
             setBusyOrderId(order.id);
             void onUpdateFulfillment(order.id, next).catch((cause) => setError(cause instanceof Error ? cause.message : "履約狀態更新失敗。" )).finally(() => setBusyOrderId(null));
-          }} style={[styles.fulfillmentAction, busyOrderId !== null && styles.disabled]}><Text style={styles.fulfillmentActionText}>{order.fulfillmentStatus === "待接單" || !order.fulfillmentStatus ? "開始製作" : order.fulfillmentStatus === "製作中" ? "已完成・通知取餐" : "已結案"}</Text></Pressable> : null}
+          }} style={[styles.fulfillmentAction, busyOrderId !== null && styles.disabled]}><Text style={styles.fulfillmentActionText}>{order.fulfillmentStatus === "待接單" || !order.fulfillmentStatus ? "開始製作" : order.fulfillmentStatus === "製作中" ? "已完成・通知取餐" : "已結案"}</Text></FeedbackPressable> : null}
         </View> : null}
       </View>;
     }) : <View style={styles.empty}>

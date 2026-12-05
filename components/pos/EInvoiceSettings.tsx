@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
 import { EInvoicePrintView } from "@/components/pos/EInvoicePrintView";
 
@@ -98,9 +99,9 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
         textAlignVertical="top"
         accessibilityLabel="常用愛心碼清單，每行名稱與數字代碼"
       />
-      <Pressable onPress={saveDonationCodes} style={styles.secondaryButton}>
+      <FeedbackPressable onPress={saveDonationCodes} style={styles.secondaryButton}>
         <Text style={styles.secondaryText}>保存常用愛心碼</Text>
-      </Pressable>
+      </FeedbackPressable>
       {!!donationCodeNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{donationCodeNotice}</Text>}
     </Section>
 
@@ -113,9 +114,9 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
         <Field label="Email" value={profileDraft.email} onChangeText={(email) => setProfileDraft((current) => ({ ...current, email }))} placeholder="選填" keyboardType="email-address" />
       </View>
       <Field label="地址" value={profileDraft.address} onChangeText={(address) => setProfileDraft((current) => ({ ...current, address }))} placeholder="選填" />
-      <Pressable disabled={savingProfile || JSON.stringify(profileDraft) === JSON.stringify(savedProfile)} onPress={() => void saveProfile()} style={[styles.primaryButton, (savingProfile || JSON.stringify(profileDraft) === JSON.stringify(savedProfile)) && styles.disabled]}>
+      <FeedbackPressable disabled={savingProfile || JSON.stringify(profileDraft) === JSON.stringify(savedProfile)} onPress={() => void saveProfile()} style={[styles.primaryButton, (savingProfile || JSON.stringify(profileDraft) === JSON.stringify(savedProfile)) && styles.disabled]}>
         <Text style={styles.primaryText}>{savingProfile ? "保存中…" : "保存商家開票資料"}</Text>
-      </Pressable>
+      </FeedbackPressable>
       {!!profileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{profileNotice}</Text>}
     </Section>
 
@@ -146,7 +147,7 @@ function Section({ title, detail, children }: { title: string; detail: string; c
 }
 
 function ChoiceRow<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
-  return <View style={styles.controlBlock}><Text style={styles.label}>{label}</Text><View style={styles.choiceRow}>{options.map((option) => <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[styles.choice, value === option.value && styles.choiceSelected]}><Text style={[styles.choiceText, value === option.value && styles.choiceTextSelected]}>{option.label}</Text></Pressable>)}</View></View>;
+  return <View style={styles.controlBlock}><Text style={styles.label}>{label}</Text><View style={styles.choiceRow}>{options.map((option) => <FeedbackPressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[styles.choice, value === option.value && styles.choiceSelected]}><Text style={[styles.choiceText, value === option.value && styles.choiceTextSelected]}>{option.label}</Text></FeedbackPressable>)}</View></View>;
 }
 
 function Field({ label, value, onChangeText, placeholder, keyboardType = "default" }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address" }) {

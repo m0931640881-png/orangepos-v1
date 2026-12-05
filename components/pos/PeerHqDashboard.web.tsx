@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useCallback, useRef, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Peer, { type DataConnection } from "peerjs";
 import { parseBranchBindingCode, type BranchIdentity } from "@/lib/pos/branch-identity";
 import { assertPeerMessageSize, PEER_PROTOCOL_VERSION, validatePeerEditableMenu, type PeerBranchStatus, type PeerEditableMenu, type PeerProtocolMessage } from "@/lib/pos/peer-ordering";
@@ -8,6 +9,7 @@ import { PeerRemoteMenuEditor } from "@/components/pos/PeerRemoteMenuEditor.web"
 import { createHqPasswordRecord, parseHqBranchList, serializeHqBranchList, verifyHqPassword, type HqPasswordRecord } from "@/lib/pos/hq-local-security";
 import QRCode from "react-native-qrcode-svg";
 import { createBranchActivationCode, validateBranchId } from "@/lib/pos/branch-identity";
+import { FirebaseHqManagement } from "@/components/pos/FirebaseHqManagement.web";
 
 const STORAGE_KEY = "orangepos-hq-branch-bindings-v1";
 const AUTH_KEY = "orangepos-hq-local-auth-v1";
@@ -431,7 +433,7 @@ export function PeerHqDashboard() {
     <View style={s.card}><Text style={s.sectionTitle}>{authView === "setup" ? "設定管理密碼" : "解鎖 HQ 看板"}</Text>
       <TextInput value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="輸入 8–128 字元密碼" style={s.input}/>
       {authView === "setup" && <TextInput value={passwordConfirm} onChangeText={setPasswordConfirm} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="再次輸入密碼確認" style={s.input}/>}
-      <Pressable accessibilityRole="button" disabled={authBusy || password.length < 8 || (authView === "setup" && passwordConfirm.length < 8)} onPress={() => void submitPassword()} style={[s.button, s.primary, (authBusy || password.length < 8 || (authView === "setup" && passwordConfirm.length < 8)) && s.disabled]}><Text style={s.primaryText}>{authBusy ? "處理中…" : authView === "setup" ? "設定密碼並進入" : "解鎖"}</Text></Pressable>
+      <FeedbackPressable accessibilityRole="button" disabled={authBusy || password.length < 8 || (authView === "setup" && passwordConfirm.length < 8)} onPress={() => void submitPassword()} style={[s.button, s.primary, (authBusy || password.length < 8 || (authView === "setup" && passwordConfirm.length < 8)) && s.disabled]}><Text style={s.primaryText}>{authBusy ? "處理中…" : authView === "setup" ? "設定密碼並進入" : "解鎖"}</Text></FeedbackPressable>
       {!!authError && <Text accessibilityRole="alert" style={s.error}>{authError}</Text>}
     </View>
   </ScrollView>;
@@ -442,44 +444,47 @@ export function PeerHqDashboard() {
       <Text style={s.eyebrow}>ORANGE POINT · HQ</Text>
       <Text style={s.title}>總部巡店看板</Text>
       <Text style={s.copy}>透過分店固定 Peer ID 查詢只讀營運摘要；本看板不會寫入分店 POS，也不會接收訂單明細或顧客聯絡資料。</Text>
-      <Text style={s.warning}>連線仍依賴 PeerJS signaling；部分 NAT 網路可能需要 TURN。分店 ID 是公開識別資訊；HQ 配對金鑰只應分享給授權總部裝置。</Text><Pressable accessibilityRole="button" onPress={() => { setPassword(""); setPasswordConfirm(""); setAuthError(""); setAuthView("locked"); }} style={s.button}><Text style={s.buttonText}>鎖定 HQ 看板</Text></Pressable>
+      <Text style={s.warning}>連線仍依賴 PeerJS signaling；部分 NAT 網路可能需要 TURN。分店 ID 是公開識別資訊；HQ 配對金鑰只應分享給授權總部裝置。</Text><FeedbackPressable accessibilityRole="button" onPress={() => { setPassword(""); setPasswordConfirm(""); setAuthError(""); setAuthView("locked"); }} style={s.button}><Text style={s.buttonText}>鎖定 HQ 看板</Text></FeedbackPressable>
     </View>
+
+    <FirebaseHqManagement />
 
     <View style={s.card}>
       <Text style={s.sectionTitle}>加入分店</Text>
-      <View style={s.actions}><Pressable accessibilityRole="button" disabled={!branches.length} onPress={exportBranchList} style={[s.button, !branches.length && s.disabled]}><Text style={s.buttonText}>匯出分店清單 JSON</Text></Pressable><Pressable accessibilityRole="button" onPress={importBranchList} style={s.button}><Text style={s.buttonText}>匯入分店清單 JSON</Text></Pressable></View>
+      <View style={s.actions}><FeedbackPressable accessibilityRole="button" disabled={!branches.length} onPress={exportBranchList} style={[s.button, !branches.length && s.disabled]}><Text style={s.buttonText}>匯出分店清單 JSON</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" onPress={importBranchList} style={s.button}><Text style={s.buttonText}>匯入分店清單 JSON</Text></FeedbackPressable></View>
       <Text style={s.warning}>匯出檔包含分店 HQ 配對金鑰，可用於其他 HQ 裝置；請勿公開分享。匯入會按分店 ID 合併，若同 ID 已存在則以匯入資料更新。</Text>
       <Text style={s.hint}>從分店主機貼上總部綁定碼，或掃描主機提供的綁定 QR。綁定碼包含分店 ID、顯示名稱及 HQ 配對金鑰；請勿公開分享。</Text>
       <TextInput value={bindingText} onChangeText={setBindingText} placeholder="貼上完整 JSON 總部綁定碼" multiline style={s.textArea} autoCapitalize="none" />
       <View style={s.actions}>
-        <Pressable accessibilityRole="button" disabled={!bindingText.trim()} onPress={() => addBinding(bindingText)} style={[s.button, s.primary, !bindingText.trim() && s.disabled]}><Text style={s.primaryText}>匯入綁定碼</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={scanBindingImage} style={s.button}><Text style={s.buttonText}>掃描／選擇綁定 QR 圖</Text></Pressable>
+        <FeedbackPressable accessibilityRole="button" disabled={!bindingText.trim()} onPress={() => addBinding(bindingText)} style={[s.button, s.primary, !bindingText.trim() && s.disabled]}><Text style={s.primaryText}>匯入綁定碼</Text></FeedbackPressable>
+        <FeedbackPressable accessibilityRole="button" onPress={scanBindingImage} style={s.button}><Text style={s.buttonText}>掃描／選擇綁定 QR 圖</Text></FeedbackPressable>
       </View>
       {!!notice && <Text accessibilityLiveRegion="polite" style={s.notice}>{notice}</Text>}
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     </View>
 
     <View style={s.card}>
-      <Text style={s.sectionTitle}>建立分店帳號</Text>
+      <Text style={s.sectionTitle}>建立 PeerJS 綁定資料</Text>
+      <Text style={s.hint}>此區只管理既有 P2P 綁定碼與配對金鑰，不建立 Firebase 登入帳密。請使用上方「Firebase 即時分店與共用菜單管理」建立實際分店登入帳號。</Text>
       <TextInput value={newBranchId} onChangeText={setNewBranchId} placeholder="分店 ID，例如 op-a-001" autoCapitalize="none" style={s.input}/>
       <TextInput value={newBranchName} onChangeText={setNewBranchName} placeholder="分店名稱" style={s.input}/>
-      <Pressable accessibilityRole="button" onPress={()=>void createAccount()} style={[s.button,s.primary]}><Text style={s.primaryText}>建立帳號並產生開通碼</Text></Pressable>
+      <FeedbackPressable accessibilityRole="button" onPress={()=>void createAccount()} style={[s.button,s.primary]}><Text style={s.primaryText}>建立 PeerJS 綁定並產生開通碼</Text></FeedbackPressable>
       {branches.filter(b=>accountCards[b.branchId]).map(branch=>{const account=accountCards[branch.branchId];return <View key={`activation-${branch.branchId}`} style={s.branchCard}>
         <Text style={s.sectionTitle}>{branch.displayName} · {branch.branchId}</Text>
         <Text style={s.branchId}>開通驗證碼：{account.code}</Text>
-        <View style={s.actions}><Pressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.code)}><Text style={s.buttonText}>複製開通碼</Text></Pressable><Pressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.qr)}><Text style={s.buttonText}>複製 QR 資料</Text></Pressable></View>
+        <View style={s.actions}><FeedbackPressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.code)}><Text style={s.buttonText}>複製開通碼</Text></FeedbackPressable><FeedbackPressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.qr)}><Text style={s.buttonText}>複製 QR 資料</Text></FeedbackPressable></View>
         <QRCode value={account.qr} size={150}/>
-        <Pressable style={s.button} onPress={()=>{const authorized=!account.authorized;const next={...accountCards,[branch.branchId]:{...account,authorized}};setAccountCards(next);localStorage.setItem("orangepos-hq-activation-accounts-v1",JSON.stringify(next));if(connectionState[branch.branchId]?.state==="online"){void pushBranchAuthorization(branch,authorized).then(()=>setNotice(`${branch.displayName} 掃碼點餐授權已即時同步。`)).catch(cause=>setNotice(`授權已保存；即時同步失敗，分店下次巡店連線時會補送：${cause instanceof Error?cause.message:"連線失敗"}`));}else setNotice("授權已保存；分店下次巡店連線時會自動同步。");}}><Text style={s.buttonText}>線上掃碼點餐授權：{account.authorized?"開啟":"關閉（預設）"}</Text></Pressable>
+        <FeedbackPressable style={s.button} onPress={()=>{const authorized=!account.authorized;const next={...accountCards,[branch.branchId]:{...account,authorized}};setAccountCards(next);localStorage.setItem("orangepos-hq-activation-accounts-v1",JSON.stringify(next));if(connectionState[branch.branchId]?.state==="online"){void pushBranchAuthorization(branch,authorized).then(()=>setNotice(`${branch.displayName} 掃碼點餐授權已即時同步。`)).catch(cause=>setNotice(`授權已保存；即時同步失敗，分店下次巡店連線時會補送：${cause instanceof Error?cause.message:"連線失敗"}`));}else setNotice("授權已保存；分店下次巡店連線時會自動同步。");}}><Text style={s.buttonText}>線上掃碼點餐授權：{account.authorized?"開啟":"關閉（預設）"}</Text></FeedbackPressable>
         <Text style={s.hint}>授權狀態保存在總部此瀏覽器；分店離線時會於下次巡店連線同步。</Text>
       </View>})}
     </View>
 
     <View style={s.card}>
-      <View style={s.headingRow}><View><Text style={s.sectionTitle}>分店狀態（{branches.length}）</Text><Text style={s.hint}>狀態由各店主機即時回覆，離線或未回應會標示為未連線。</Text></View><Pressable accessibilityRole="button" disabled={!branches.length || busy} onPress={() => void scanBranches()} style={[s.button, s.primary, (!branches.length || busy) && s.disabled]}><Text style={s.primaryText}>{busy ? "檢查中…" : "重新檢查全部"}</Text></Pressable></View>
+      <View style={s.headingRow}><View><Text style={s.sectionTitle}>分店狀態（{branches.length}）</Text><Text style={s.hint}>狀態由各店主機即時回覆，離線或未回應會標示為未連線。</Text></View><FeedbackPressable accessibilityRole="button" disabled={!branches.length || busy} onPress={() => void scanBranches()} style={[s.button, s.primary, (!branches.length || busy) && s.disabled]}><Text style={s.primaryText}>{busy ? "檢查中…" : "重新檢查全部"}</Text></FeedbackPressable></View>
       {branches.length > 0 ? <>
         <View style={s.metrics}><View style={s.metric}><Text style={s.metricValue}>{openCount}</Text><Text style={s.metricLabel}>營業中</Text></View><View style={s.metric}><Text style={s.metricValue}>{pausedCount}</Text><Text style={s.metricLabel}>暫停接單</Text></View><View style={s.metric}><Text style={s.metricValue}>{offlineCount}</Text><Text style={s.metricLabel}>未營業／離線</Text></View></View>
-        <Text style={s.fieldLabel}>業務篩選</Text><View style={s.filters}><Pressable onPress={() => setBusinessFilter("all")} style={[s.filterButton, businessFilter === "all" && s.filterActive]}><Text style={[s.filterText, businessFilter === "all" && s.filterTextActive]}>全部業務</Text></Pressable>{businessOptions.map((group) => <Pressable key={group} onPress={() => setBusinessFilter(group)} style={[s.filterButton, businessFilter === group && s.filterActive]}><Text style={[s.filterText, businessFilter === group && s.filterTextActive]}>{group}</Text></Pressable>)}</View>
-        <Text style={s.fieldLabel}>營業狀態</Text><View style={s.filters}><Pressable onPress={() => setStatusFilter("all")} style={[s.filterButton, statusFilter === "all" && s.filterActive]}><Text style={[s.filterText, statusFilter === "all" && s.filterTextActive]}>全部狀態</Text></Pressable><Pressable onPress={() => setStatusFilter("abnormal")} style={[s.filterButton, statusFilter === "abnormal" && s.filterActive]}><Text style={[s.filterText, statusFilter === "abnormal" && s.filterTextActive]}>僅看未營業異常</Text></Pressable></View>
+        <Text style={s.fieldLabel}>業務篩選</Text><View style={s.filters}><FeedbackPressable onPress={() => setBusinessFilter("all")} style={[s.filterButton, businessFilter === "all" && s.filterActive]}><Text style={[s.filterText, businessFilter === "all" && s.filterTextActive]}>全部業務</Text></FeedbackPressable>{businessOptions.map((group) => <FeedbackPressable key={group} onPress={() => setBusinessFilter(group)} style={[s.filterButton, businessFilter === group && s.filterActive]}><Text style={[s.filterText, businessFilter === group && s.filterTextActive]}>{group}</Text></FeedbackPressable>)}</View>
+        <Text style={s.fieldLabel}>營業狀態</Text><View style={s.filters}><FeedbackPressable onPress={() => setStatusFilter("all")} style={[s.filterButton, statusFilter === "all" && s.filterActive]}><Text style={[s.filterText, statusFilter === "all" && s.filterTextActive]}>全部狀態</Text></FeedbackPressable><FeedbackPressable onPress={() => setStatusFilter("abnormal")} style={[s.filterButton, statusFilter === "abnormal" && s.filterActive]}><Text style={[s.filterText, statusFilter === "abnormal" && s.filterTextActive]}>僅看未營業異常</Text></FeedbackPressable></View>
       </> : null}
       {!branches.length ? <Text style={s.empty}>尚未加入分店；請先匯入或掃描分店綁定碼。</Text> : filteredBranches.map((branch) => {
         const connection = connectionState[branch.branchId] ?? { state: "idle" as const };
@@ -489,7 +494,7 @@ export function PeerHqDashboard() {
         return <View key={branch.branchId} style={s.branchCard}>
           <View style={s.branchHeading}>
             <View style={s.branchNameBlock}><View style={[s.dot, { backgroundColor: dotColor }]} /><View style={{ flex: 1 }}><Text style={s.branchName}>{branch.displayName}</Text><Text style={s.branchId}>{businessGroup(branch.branchId)} · ID／Peer：{branch.branchId} · {label}</Text></View></View>
-            <Pressable accessibilityRole="button" onPress={() => removeBranch(branch.branchId)} style={s.remove}><Text style={s.removeText}>移除</Text></Pressable>
+            <FeedbackPressable accessibilityRole="button" onPress={() => removeBranch(branch.branchId)} style={s.remove}><Text style={s.removeText}>移除</Text></FeedbackPressable>
           </View>
           {status ? <View style={s.metrics}>
             <View style={s.metric}><Text style={s.metricValue}>{status.acceptingOrders ? "開放" : "暫停"}</Text><Text style={s.metricLabel}>顧客點餐</Text></View>
@@ -498,7 +503,7 @@ export function PeerHqDashboard() {
             <View style={s.metric}><Text style={s.metricValue}>{status.awaitingVerificationCount + status.awaitingCollectionCount}</Text><Text style={s.metricLabel}>待收／待核帳</Text></View>
           </View> : <Text style={s.hint}>尚無狀態資料。按「重新檢查全部」查詢主機。</Text>}
           {connection.checkedAt ? <Text style={s.lastCheck}>最後檢查：{new Date(connection.checkedAt).toLocaleTimeString("zh-TW", { hour12: false })}</Text> : null}
-          <View style={s.actions}><Pressable accessibilityRole="button" disabled={connection.state !== "online" || menuBusy} onPress={() => void openRemoteMenu(branch)} style={[s.button, s.primary, (connection.state !== "online" || menuBusy) && s.disabled]}><Text style={s.primaryText}>{menuBusy ? "連線中…" : "遠端改菜單"}</Text></Pressable></View>
+          <View style={s.actions}><FeedbackPressable accessibilityRole="button" disabled={connection.state !== "online" || menuBusy} onPress={() => void openRemoteMenu(branch)} style={[s.button, s.primary, (connection.state !== "online" || menuBusy) && s.disabled]}><Text style={s.primaryText}>{menuBusy ? "連線中…" : "遠端改菜單"}</Text></FeedbackPressable></View>
         </View>;
       })}
       {!!branches.length && !filteredBranches.length ? <Text style={s.empty}>目前篩選條件下沒有分店。</Text> : null}

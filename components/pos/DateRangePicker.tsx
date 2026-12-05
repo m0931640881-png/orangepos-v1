@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 type DateRangePickerProps = {
   startDate: Date;
@@ -56,21 +57,21 @@ export function DateRangePicker({ startDate, endDate, maxStartDate, minEndDate, 
 
   return <View style={styles.root}>
     <View style={styles.fieldRow}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`選擇開始日期，目前為 ${formatDate(startDate)}`} accessibilityState={{ selected: activeField === "start" }} onPress={() => openCalendar("start")} style={[styles.dateButton, activeField === "start" && styles.dateButtonActive]}>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={`選擇開始日期，目前為 ${formatDate(startDate)}`} accessibilityState={{ selected: activeField === "start" }} onPress={() => openCalendar("start")} style={[styles.dateButton, activeField === "start" && styles.dateButtonActive]}>
         <Text style={styles.fieldLabel}>起始日期</Text>
         <Text style={styles.dateValue}>{formatDate(startDate)}</Text>
-      </Pressable>
+      </FeedbackPressable>
       <Text style={styles.toLabel}>至</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={`選擇結束日期，目前為 ${formatDate(endDate)}`} accessibilityState={{ selected: activeField === "end" }} onPress={() => openCalendar("end")} style={[styles.dateButton, activeField === "end" && styles.dateButtonActive]}>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={`選擇結束日期，目前為 ${formatDate(endDate)}`} accessibilityState={{ selected: activeField === "end" }} onPress={() => openCalendar("end")} style={[styles.dateButton, activeField === "end" && styles.dateButtonActive]}>
         <Text style={styles.fieldLabel}>結束日期</Text>
         <Text style={styles.dateValue}>{formatDate(endDate)}</Text>
-      </Pressable>
+      </FeedbackPressable>
     </View>
     {activeField && <View style={styles.calendar}>
       <View style={styles.calendarHeader}>
-        <Pressable accessibilityLabel="上一個月份" onPress={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))} style={styles.monthArrow}><Text style={styles.monthArrowText}>‹</Text></Pressable>
+        <FeedbackPressable accessibilityLabel="上一個月份" onPress={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))} style={styles.monthArrow}><Text style={styles.monthArrowText}>‹</Text></FeedbackPressable>
         <Text style={styles.monthTitle}>{year} 年 {String(month + 1).padStart(2, "0")} 月</Text>
-        <Pressable accessibilityLabel="下一個月份" onPress={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))} style={styles.monthArrow}><Text style={styles.monthArrowText}>›</Text></Pressable>
+        <FeedbackPressable accessibilityLabel="下一個月份" onPress={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))} style={styles.monthArrow}><Text style={styles.monthArrowText}>›</Text></FeedbackPressable>
       </View>
       <View style={styles.weekdayRow}>{WEEKDAYS.map((day) => <Text key={day} style={styles.weekday}>{day}</Text>)}</View>
       <View style={styles.dayGrid}>{cells.map((day, index) => {
@@ -78,9 +79,9 @@ export function DateRangePicker({ startDate, endDate, maxStartDate, minEndDate, 
         const value = new Date(year, month, day);
         const disabled = Boolean((minDate && value < dateOnly(minDate)) || (maxDate && value > dateOnly(maxDate)));
         const selected = sameDate(value, selectedDate);
-        return <Pressable key={day} accessibilityRole="button" accessibilityLabel={`${year}年${month + 1}月${day}日`} accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => selectDay(day)} style={[styles.dayCell, selected && styles.dayCellSelected, disabled && styles.dayCellDisabled]}>
+        return <FeedbackPressable key={day} accessibilityRole="button" accessibilityLabel={`${year}年${month + 1}月${day}日`} accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => selectDay(day)} style={[styles.dayCell, selected && styles.dayCellSelected, disabled && styles.dayCellDisabled]}>
           <Text style={[styles.dayText, selected && styles.dayTextSelected, disabled && styles.dayTextDisabled]}>{day}</Text>
-        </Pressable>;
+        </FeedbackPressable>;
       })}</View>
       <Text style={styles.calendarHint}>{calendarHint ?? (activeField === "start" ? "選擇查詢起日" : "選擇查詢迄日（最多三個月）")}</Text>
     </View>}

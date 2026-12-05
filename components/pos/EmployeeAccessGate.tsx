@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { getEmployeeCredential, verifyOwnerPin } from "@/lib/pos/credentials";
 import { authorizeEmployeeLogin, findEmployeeByLoginNumber } from "@/lib/pos/employee-access";
 import { EmployeeSelfClockInPanel } from "@/components/pos/EmployeeSelfClockInPanel";
@@ -82,7 +83,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     value: string,
     secure = false,
   ) => (
-    <Pressable
+    <FeedbackPressable
       accessibilityRole="button"
       accessibilityState={{ selected: activeNumericInput === target }}
       accessibilityLabel={`${label}，${value.length ? `已輸入 ${value.length} 位` : "尚未輸入"}`}
@@ -92,7 +93,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
       <Text style={value ? styles.inputValue : styles.inputPlaceholder}>
         {value ? (secure ? "●".repeat(value.length) : value) : `點選下方數字鍵輸入${label}`}
       </Text>
-    </Pressable>
+    </FeedbackPressable>
   );
   const login = async () => {
     setError("");
@@ -176,7 +177,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
       {[["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["清除", "0", "刪除"]].map((row, rowIndex) => (
         <View key={rowIndex} style={styles.keypadRow}>
           {row.map((key) => (
-            <Pressable
+            <FeedbackPressable
               key={key}
               accessibilityRole="button"
               accessibilityLabel={key === "刪除" ? "刪除最後一位" : key === "清除" ? "清除此欄" : `數字 ${key}`}
@@ -185,14 +186,14 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
               style={[styles.keypadKey, (key === "清除" || key === "刪除") && styles.keypadUtilityKey, busy && styles.keypadDisabled]}
             >
               <Text style={[styles.keypadKeyText, (key === "清除" || key === "刪除") && styles.keypadUtilityText]}>{key === "刪除" ? "⌫" : key}</Text>
-            </Pressable>
+            </FeedbackPressable>
           ))}
         </View>
       ))}
     </View>
     {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
     {ownerCredentialState === "error" && !initialSetup && <Text accessibilityLiveRegion="polite" style={styles.error}>無法安全讀取店主 PIN 憑證；為保護原 PIN，已停用店主 PIN 重設。一般員工仍可依工號登入，請檢查本機安全儲存後再試。</Text>}
-    <Pressable accessibilityRole="button" onPress={() => void (initialSetup || ownerSetup ? saveOwnerPassword() : login())} disabled={busy || (loginCandidate?.role === "owner" && (ownerCredentialState === "loading" || ownerCredentialState === "error"))} style={[styles.button, busy && { opacity: 0.65 }]}><Text style={styles.buttonText}>{busy ? "處理中…" : initialSetup ? "建立店主並進入 POS" : ownerSetup ? "設定店主 PIN" : "以工號登入"}</Text></Pressable>
+    <FeedbackPressable accessibilityRole="button" onPress={() => void (initialSetup || ownerSetup ? saveOwnerPassword() : login())} disabled={busy || (loginCandidate?.role === "owner" && (ownerCredentialState === "loading" || ownerCredentialState === "error"))} style={[styles.button, busy && { opacity: 0.65 }]}><Text style={styles.buttonText}>{busy ? "處理中…" : initialSetup ? "建立店主並進入 POS" : ownerSetup ? "設定店主 PIN" : "以工號登入"}</Text></FeedbackPressable>
     {!initialSetup && !ownerSetup && <Text style={styles.localOnly}>店主與店長登入需 PIN；員工打卡名冊不顯示他們的工號。一般員工登入只驗工號，敏感操作須店主 PIN，驗證後立即執行。</Text>}
     {(initialSetup || ownerSetup) && <Text style={styles.localOnly}>店主 PIN 為 4 位數字，用於店主登入及其他員工敏感操作授權。4 位 PIN 僅 10,000 種組合，請限制裝置實體存取。</Text>}
   </View>{showSelfClockIn && <EmployeeSelfClockInPanel employees={employees} attendanceRecords={attendanceRecords} onClockIn={onClockIn} wide={wideLayout}/>}</View></ScrollView></View>;

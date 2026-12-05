@@ -60,6 +60,8 @@ describe("local employee attendance totals", () => {
     expect(rows.map((row) => row.employeeNumber)).toEqual(["A001", "B002"]);
     expect(rows.map((row) => row.clockIn)).toEqual(["09:00", "10:00"]);
     expect(rows.map((row) => row.dailyWorkMinutes)).toEqual([540, 300]);
+    expect(rows.map((row) => row.shiftEffectiveMinutes)).toEqual([480, 300]);
+    expect(rows.map((row) => row.overtimeMinutes)).toEqual([0, 0]);
     expect(rows.map((row) => row.monthlyWorkMinutes)).toEqual([780, 300]);
   });
 

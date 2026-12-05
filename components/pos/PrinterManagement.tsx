@@ -1,13 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
-import {
-  Alert,
-  Platform,
-  Pressable,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Alert, Platform, Switch, Text, TextInput, View } from "react-native";
 import type { TextInputProps } from "react-native";
 import type {
   Category,
@@ -694,7 +687,7 @@ export function PrinterManagement({
     primary = false,
     disabled = false,
   ) => (
-    <Pressable
+    <FeedbackPressable
       disabled={busy || disabled}
       onPress={onPress}
       style={{
@@ -718,7 +711,7 @@ export function PrinterManagement({
       >
         {label}
       </Text>
-    </Pressable>
+    </FeedbackPressable>
   );
   const field = (
     label: string,
@@ -787,7 +780,7 @@ export function PrinterManagement({
       </Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         {options.map((v) => (
-          <Pressable
+          <FeedbackPressable
             key={v}
             onPress={() => choose(v)}
             style={{
@@ -808,7 +801,7 @@ export function PrinterManagement({
             >
               {labels[v]}
             </Text>
-          </Pressable>
+          </FeedbackPressable>
         ))}
       </View>
     </View>
@@ -847,7 +840,7 @@ export function PrinterManagement({
           <Text style={{ flex: 1, color: C.ink, fontSize: 10, fontWeight: "700" }}>{label}</Text>
           <View style={{ flexDirection: "row", gap: 4 }}>
             {(["1x", "1x2", "2x2"] as const).map((size) => (
-              <Pressable
+              <FeedbackPressable
                 key={size}
                 accessibilityRole="radio"
                 accessibilityState={{ selected: scale === size }}
@@ -856,14 +849,14 @@ export function PrinterManagement({
                 style={{ minWidth: 43, minHeight: 40, justifyContent: "center", alignItems: "center", paddingHorizontal: 6, borderRadius: 7, borderWidth: 1, borderColor: scale === size ? C.orange : C.line, backgroundColor: scale === size ? C.pale : "white" }}
               >
                 <Text style={{ color: scale === size ? C.orange : C.ink, fontSize: 9, fontWeight: "800" }}>{SCALE_LABELS[size]}</Text>
-              </Pressable>
+              </FeedbackPressable>
             ))}
           </View>
         </View>
         <View style={{ minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6 }}>
           <Text style={{ color: C.muted, fontSize: 9, fontWeight: "700" }}>字型粗細</Text>
           {(["bold", "regular"] as const).map((weight) => (
-            <Pressable
+            <FeedbackPressable
               key={weight}
               accessibilityRole="radio"
               accessibilityState={{ selected: selectedWeight === weight }}
@@ -872,7 +865,7 @@ export function PrinterManagement({
               style={{ minWidth: 54, minHeight: 32, justifyContent: "center", alignItems: "center", paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: selectedWeight === weight ? C.orange : C.line, backgroundColor: selectedWeight === weight ? C.pale : "white" }}
             >
               <Text style={{ color: selectedWeight === weight ? C.orange : C.ink, fontSize: 9, fontWeight: weight === "bold" ? "900" : "500" }}>{weight === "bold" ? "粗體" : "細體"}</Text>
-            </Pressable>
+            </FeedbackPressable>
           ))}
         </View>
       </View>
@@ -891,7 +884,7 @@ export function PrinterManagement({
           )}
         </View>
         {devices.map((device) => (
-          <Pressable
+          <FeedbackPressable
             key={device.id}
             onPress={() => void chooseDevice(device)}
             style={{
@@ -910,7 +903,7 @@ export function PrinterManagement({
                 ? `${device.id} · VID ${device.vendorId} / PID ${device.productId}`
                 : device.address}
             </Text>
-          </Pressable>
+          </FeedbackPressable>
         ))}
       </View>
     ) : null;
@@ -1176,19 +1169,6 @@ export function PrinterManagement({
               { "58": "58 mm", "80": "80 mm" },
               (v) => patch({ paperWidth: Number(v) as 58 | 80 }),
             )}
-          {draft.mode === "escpos" &&
-            option(
-              "印表機字庫模式",
-              draft.fontMode ?? "traditional-big5",
-              ["traditional-big5", "simplified-gbk", "raster", "utf8"] as const,
-              {
-                "traditional-big5": "台灣繁體（Big5）",
-                "simplified-gbk": "大陸簡體（繁轉簡＋GBK）",
-                raster: "光柵點陣（GS v 0）",
-                utf8: "UTF-8",
-              },
-              (fontMode) => patch({ fontMode }),
-            )}
           <View
             style={{
               flexDirection: "row",
@@ -1218,6 +1198,15 @@ export function PrinterManagement({
               thumbColor={draft.printFullOrder ? C.orange : "#F4F3F1"}
             />
           </View>
+          {([ ["printOnHold", "掛單時自動列印單據"], ["printOnReversal", "反結帳時自動列印單據"] ] as const).map(([key, label]) => (
+            <View key={key} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>{label}</Text>
+                <Text style={{ color: C.muted, fontSize: 9 }}>只保存在此分店本機，不會同步至總店。</Text>
+              </View>
+              <Switch value={draft[key] === true} onValueChange={(value) => patch({ [key]: value })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft[key] ? C.orange : "#F4F3F1"} />
+            </View>
+          ))}
           {!draft.printFullOrder && (
             <View style={{ gap: 7 }}>
               <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
@@ -1232,7 +1221,7 @@ export function PrinterManagement({
                       category.id,
                     );
                     return (
-                      <Pressable
+                      <FeedbackPressable
                         key={category.id}
                         accessibilityRole="checkbox"
                         accessibilityState={{ checked: selected }}
@@ -1266,7 +1255,7 @@ export function PrinterManagement({
                         >
                           {category.name}
                         </Text>
-                      </Pressable>
+                      </FeedbackPressable>
                     );
                   })}
                 </View>
@@ -1330,7 +1319,7 @@ export function PrinterManagement({
               backgroundColor: "#FFFDFC",
             }}
           >
-            <Pressable
+            <FeedbackPressable
               accessibilityRole="button"
               accessibilityState={{ expanded: layoutExpanded }}
               onPress={() => setLayoutExpanded((value) => !value)}
@@ -1354,7 +1343,7 @@ export function PrinterManagement({
               >
                 {layoutExpanded ? "收合 −" : "展開 +"}
               </Text>
-            </Pressable>
+            </FeedbackPressable>
             {layoutExpanded && (
               <View style={{ gap: 10 }}>
                 <PrinterLayoutPreview

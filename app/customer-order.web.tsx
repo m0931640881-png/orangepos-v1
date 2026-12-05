@@ -1,18 +1,9 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import Peer from "peerjs";
 import type { DataConnection } from "peerjs";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Image,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ActivityIndicator, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   calculatePeerLineTotal,
   getPeerPaymentOptions,
@@ -488,7 +479,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
           const count = current[option.id] ?? 0;
           return (
             <View key={option.id} style={styles.optionRow}>
-              <Pressable
+              <FeedbackPressable
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: count > 0 }}
                 onPress={() => setOptionQuantity(group.id, option.id, group.multi ? (count > 0 ? 0 : 1) : (count > 0 ? 0 : 1), group.multi)}
@@ -496,13 +487,13 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
               >
                 <Text style={[styles.checkMark, count > 0 && styles.checkMarkSelected]}>{count > 0 ? "✓" : ""}</Text>
                 <Text style={styles.optionName}>{option.name}</Text>
-              </Pressable>
+              </FeedbackPressable>
               <Text style={styles.optionPrice}>{option.price >= 0 ? "+" : ""}{currency(option.price)}</Text>
               {group.multi && count > 0 && (
                 <View style={styles.miniStepper}>
-                  <Pressable accessibilityLabel={`減少${option.name}數量`} onPress={() => setOptionQuantity(group.id, option.id, count - 1, true)} style={styles.miniStepButton}><Text style={styles.miniStepText}>−</Text></Pressable>
+                  <FeedbackPressable accessibilityLabel={`減少${option.name}數量`} onPress={() => setOptionQuantity(group.id, option.id, count - 1, true)} style={styles.miniStepButton}><Text style={styles.miniStepText}>−</Text></FeedbackPressable>
                   <Text style={styles.miniCount}>{count}</Text>
-                  <Pressable accessibilityLabel={`增加${option.name}數量`} onPress={() => setOptionQuantity(group.id, option.id, count + 1, true)} style={styles.miniStepButton}><Text style={styles.miniStepText}>＋</Text></Pressable>
+                  <FeedbackPressable accessibilityLabel={`增加${option.name}數量`} onPress={() => setOptionQuantity(group.id, option.id, count + 1, true)} style={styles.miniStepButton}><Text style={styles.miniStepText}>＋</Text></FeedbackPressable>
                 </View>
               )}
             </View>
@@ -521,9 +512,9 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
             <Text style={styles.storeName}>{displayStoreName || menu?.storeName || "店家菜單"}</Text>
             <Text style={styles.connectionLabel}>{connectionLabel}</Text>
           </View>
-          <Pressable accessibilityRole="button" onPress={() => { setMenu(null); setRetryKey((value) => value + 1); }} style={styles.outlineButton}>
+          <FeedbackPressable accessibilityRole="button" onPress={() => { setMenu(null); setRetryKey((value) => value + 1); }} style={styles.outlineButton}>
             <Text style={styles.outlineButtonText}>重新連線</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         {connectionError ? <Text accessibilityRole="alert" style={styles.errorBox}>{connectionError}</Text> : null}
         {hostMessage ? <Text accessibilityRole="alert" style={styles.warningBox}>{hostMessage}</Text> : null}
@@ -534,7 +525,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
             {!connectionError ? <ActivityIndicator color="#c14c29" size="large" /> : null}
             <Text style={styles.stateTitle}>{connectionError ? "連線逾時或失敗" : peerId ? "等待店家菜單" : "無法連線"}</Text>
             <Text style={styles.stateText}>{connectionError || (peerId ? "連線成功後會自動載入店家目前提供的餐點與付款設定。" : "請使用店家提供的點餐連結或 QR Code 開啟此頁。")}</Text>
-            {connectionError ? <Pressable onPress={() => { setMenu(null); setConnectionError(""); setRetryKey((value) => value + 1); }} style={styles.primaryButton}><Text style={styles.primaryButtonText}>一鍵重試</Text></Pressable> : null}
+            {connectionError ? <FeedbackPressable onPress={() => { setMenu(null); setConnectionError(""); setRetryKey((value) => value + 1); }} style={styles.primaryButton}><Text style={styles.primaryButtonText}>一鍵重試</Text></FeedbackPressable> : null}
           </View>
         ) : menu.products.length === 0 ? (
           <View style={styles.stateCard}><Text style={styles.stateTitle}>目前沒有可點餐的品項</Text><Text style={styles.stateText}>請稍後再回來，或向店家確認菜單狀態。</Text></View>
@@ -543,16 +534,16 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
             <View style={styles.modeBar}>
               <Text style={styles.sectionTitle}>用餐方式</Text>
               {(["內用", "外帶"] as const).map((choice) => (
-                <Pressable key={choice} accessibilityRole="radio" accessibilityState={{ selected: mode === choice }} onPress={() => setMode(choice)} style={[styles.modeChoice, mode === choice && styles.modeChoiceActive]}>
+                <FeedbackPressable key={choice} accessibilityRole="radio" accessibilityState={{ selected: mode === choice }} onPress={() => setMode(choice)} style={[styles.modeChoice, mode === choice && styles.modeChoiceActive]}>
                   <Text style={[styles.modeChoiceText, mode === choice && styles.modeChoiceTextActive]}>{choice === "內用" ? "內用 / 內用座位" : "外帶 / 自取"}</Text>
-                </Pressable>
+                </FeedbackPressable>
               ))}
               {mode === "內用" && menu.tables.length > 0 ? (
                 <View style={styles.tablePicker}>
                   <Text style={styles.fieldLabel}>桌號（選填）</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tableOptions}>
-                    <Pressable onPress={() => setTableName("")} style={[styles.tableChip, !tableName && styles.tableChipActive]}><Text style={[styles.tableChipText, !tableName && styles.tableChipTextActive]}>不指定</Text></Pressable>
-                    {menu.tables.map((table) => <Pressable key={table} onPress={() => setTableName(table)} style={[styles.tableChip, tableName === table && styles.tableChipActive]}><Text style={[styles.tableChipText, tableName === table && styles.tableChipTextActive]}>{table}</Text></Pressable>)}
+                    <FeedbackPressable onPress={() => setTableName("")} style={[styles.tableChip, !tableName && styles.tableChipActive]}><Text style={[styles.tableChipText, !tableName && styles.tableChipTextActive]}>不指定</Text></FeedbackPressable>
+                    {menu.tables.map((table) => <FeedbackPressable key={table} onPress={() => setTableName(table)} style={[styles.tableChip, tableName === table && styles.tableChipActive]}><Text style={[styles.tableChipText, tableName === table && styles.tableChipTextActive]}>{table}</Text></FeedbackPressable>)}
                   </ScrollView>
                 </View>
               ) : null}
@@ -562,18 +553,18 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
               <View style={styles.menuColumn}>
                 <Text style={styles.sectionTitle}>店家菜單</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryBar}>
-                  <Pressable onPress={() => setCategoryId("all")} style={[styles.categoryChip, categoryId === "all" && styles.categoryChipActive]}><Text style={[styles.categoryText, categoryId === "all" && styles.categoryTextActive]}>全部</Text></Pressable>
-                  {menu.categories.map((category) => <Pressable key={category.id} onPress={() => setCategoryId(category.id)} style={[styles.categoryChip, categoryId === category.id && styles.categoryChipActive]}><Text style={[styles.categoryText, categoryId === category.id && styles.categoryTextActive]}>{category.name}</Text></Pressable>)}
+                  <FeedbackPressable onPress={() => setCategoryId("all")} style={[styles.categoryChip, categoryId === "all" && styles.categoryChipActive]}><Text style={[styles.categoryText, categoryId === "all" && styles.categoryTextActive]}>全部</Text></FeedbackPressable>
+                  {menu.categories.map((category) => <FeedbackPressable key={category.id} onPress={() => setCategoryId(category.id)} style={[styles.categoryChip, categoryId === category.id && styles.categoryChipActive]}><Text style={[styles.categoryText, categoryId === category.id && styles.categoryTextActive]}>{category.name}</Text></FeedbackPressable>)}
                 </ScrollView>
                 {visibleProducts.length ? (
                   <View style={styles.productGrid}>
                     {visibleProducts.map((product) => (
-                      <Pressable key={product.id} accessibilityRole="button" onPress={() => openProduct(product.id)} style={styles.productCard}>
+                      <FeedbackPressable key={product.id} accessibilityRole="button" onPress={() => openProduct(product.id)} style={styles.productCard}>
                         {safeImage(product.imageUri) ? <Image source={{ uri: safeImage(product.imageUri) }} resizeMode="cover" style={styles.productImage} /> : <View style={styles.productImagePlaceholder}><Text style={styles.placeholderGlyph}>餐</Text></View>}
                         <Text style={styles.productName}>{product.name}</Text>
                         {product.subtitle ? <Text style={styles.productSubtitle} numberOfLines={2}>{product.subtitle}</Text> : null}
                         <View style={styles.productFooter}><Text style={styles.productPrice}>{currency(product.price)}</Text><Text style={styles.addHint}>選擇餐點　＋</Text></View>
-                      </Pressable>
+                      </FeedbackPressable>
                     ))}
                   </View>
                 ) : <View style={styles.emptyCard}><Text style={styles.bodyText}>此分類目前沒有餐點。</Text></View>}
@@ -584,7 +575,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                   <View style={styles.cardHeading}><Text style={styles.sectionTitle}>你的購物車</Text><Text style={styles.muted}>{cart.reduce((sum, line) => sum + line.quantity, 0)} 件</Text></View>
                   {cart.length === 0 ? <Text style={styles.emptyCart}>選擇喜愛的餐點，開始點餐吧。</Text> : cart.map((line) => {
                     const product = menu.products.find((item) => item.id === line.productId);
-                    if (!product) return <View key={line.key} style={styles.cartLine}><Text style={styles.productName}>餐點已下架</Text><Pressable onPress={() => setCart((current) => current.filter((item) => item.key !== line.key))}><Text style={styles.removeText}>移除</Text></Pressable></View>;
+                    if (!product) return <View key={line.key} style={styles.cartLine}><Text style={styles.productName}>餐點已下架</Text><FeedbackPressable onPress={() => setCart((current) => current.filter((item) => item.key !== line.key))}><Text style={styles.removeText}>移除</Text></FeedbackPressable></View>;
                     return (
                       <View key={line.key} style={styles.cartLine}>
                         <View style={styles.cartLineTop}><Text style={styles.cartProductName}>{product.name}</Text><Text style={styles.lineAmount}>{currency(lineSubtotal(line))}</Text></View>
@@ -595,11 +586,11 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                         })}
                         <View style={styles.cartLineBottom}>
                           <View style={styles.stepper}>
-                            <Pressable accessibilityLabel={`減少${product.name}數量`} onPress={() => setCartQuantity(line.key, line.quantity - 1)} style={styles.stepButton}><Text style={styles.stepButtonText}>−</Text></Pressable>
+                            <FeedbackPressable accessibilityLabel={`減少${product.name}數量`} onPress={() => setCartQuantity(line.key, line.quantity - 1)} style={styles.stepButton}><Text style={styles.stepButtonText}>−</Text></FeedbackPressable>
                             <Text style={styles.quantityText}>{line.quantity}</Text>
-                            <Pressable accessibilityLabel={`增加${product.name}數量`} onPress={() => setCartQuantity(line.key, line.quantity + 1)} style={styles.stepButton}><Text style={styles.stepButtonText}>＋</Text></Pressable>
+                            <FeedbackPressable accessibilityLabel={`增加${product.name}數量`} onPress={() => setCartQuantity(line.key, line.quantity + 1)} style={styles.stepButton}><Text style={styles.stepButtonText}>＋</Text></FeedbackPressable>
                           </View>
-                          <Pressable onPress={() => setCart((current) => current.filter((item) => item.key !== line.key))}><Text style={styles.removeText}>移除</Text></Pressable>
+                          <FeedbackPressable onPress={() => setCart((current) => current.filter((item) => item.key !== line.key))}><Text style={styles.removeText}>移除</Text></FeedbackPressable>
                         </View>
                       </View>
                     );
@@ -625,9 +616,9 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                 <View style={styles.formCard}>
                   <Text style={styles.sectionTitle}>付款方式</Text>
                   {paymentOptions.length === 0 ? <Text style={styles.emptyCart}>店家目前未提供此金額可用的付款方式。</Text> : paymentOptions.map((method) => (
-                    <Pressable key={method} accessibilityRole="radio" accessibilityState={{ selected: paymentMethod === method }} onPress={() => { setPaymentMethod(method); setPaymentWarning(""); }} style={[styles.paymentChoice, paymentMethod === method && styles.paymentChoiceActive]}>
+                    <FeedbackPressable key={method} accessibilityRole="radio" accessibilityState={{ selected: paymentMethod === method }} onPress={() => { setPaymentMethod(method); setPaymentWarning(""); }} style={[styles.paymentChoice, paymentMethod === method && styles.paymentChoiceActive]}>
                       <Text style={[styles.radio, paymentMethod === method && styles.radioActive]}>{paymentMethod === method ? "●" : "○"}</Text><Text style={styles.paymentChoiceText}>{paymentLabel(method)}</Text>
-                    </Pressable>
+                    </FeedbackPressable>
                   ))}
                   {paymentWarning ? <Text accessibilityRole="alert" style={styles.warningBox}>{paymentWarning}</Text> : null}
                   {paymentMethod === "bank-transfer" && paymentOptions.includes("bank-transfer") ? <View style={styles.paymentDetails}>
@@ -640,10 +631,10 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                   </View> : null}
                   {paymentMethod === "line-pay" && paymentOptions.includes("line-pay") ? <View style={styles.paymentDetails}>
                     {safeImage(menu.payments.linePayQrImage) ? <Image source={{ uri: safeImage(menu.payments.linePayQrImage) }} resizeMode="contain" style={styles.qrImage} /> : <Text style={styles.warningBox}>店家 QR 圖無法安全顯示，請聯絡店家。</Text>}
-                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: linePayConfirmed }} onPress={() => setLinePayConfirmed((value) => !value)} style={styles.confirmRow}>
+                    <FeedbackPressable accessibilityRole="checkbox" accessibilityState={{ checked: linePayConfirmed }} onPress={() => setLinePayConfirmed((value) => !value)} style={styles.confirmRow}>
                       <Text style={[styles.checkMark, linePayConfirmed && styles.checkMarkSelected]}>{linePayConfirmed ? "✓" : ""}</Text>
                       <Text style={styles.confirmLabel}>我已完成掃碼付款（由店家核實）</Text>
-                    </Pressable>
+                    </FeedbackPressable>
                     <Text style={styles.helperText}>此勾選僅表示你的付款回報，並不代表款項已驗證。</Text>
                     <Text style={styles.fieldLabel}>付款備註（選填）</Text>
                     <TextInput value={linePayNote} onChangeText={setLinePayNote} placeholder="選填" style={styles.input} maxLength={300} />
@@ -651,9 +642,9 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                 </View>
 
                 {notice ? <Text accessibilityRole="alert" style={(notice.startsWith("店家已收到") || notice.startsWith("取餐提醒")) ? styles.successBox : styles.warningBox}>{notice}</Text> : null}
-                <Pressable accessibilityRole="button" disabled={orderPending || cart.length === 0 || !menu || !connectionRef.current?.open} onPress={submitOrder} style={[styles.primaryButton, (orderPending || cart.length === 0 || !connectionRef.current?.open) && styles.buttonDisabled]}>
+                <FeedbackPressable accessibilityRole="button" disabled={orderPending || cart.length === 0 || !menu || !connectionRef.current?.open} onPress={submitOrder} style={[styles.primaryButton, (orderPending || cart.length === 0 || !connectionRef.current?.open) && styles.buttonDisabled]}>
                   <Text style={styles.primaryButtonText}>{orderPending ? "等待店家回覆…" : requestIdRef.current ? "安全重試送出訂單" : "送出訂單"}</Text>
-                </Pressable>
+                </FeedbackPressable>
                 <Text style={styles.helperText}>金額由店家系統最終核算；付款狀態須由店家確認。</Text>
               </View>
             </View>
@@ -664,12 +655,12 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
 
       <Modal visible={!!editingProduct} transparent animationType="slide" onRequestClose={() => setEditingProductId(null)}>
         <View style={styles.modalBackdrop}>
-          <Pressable accessibilityLabel="關閉餐點設定" onPress={() => setEditingProductId(null)} style={StyleSheet.absoluteFill} />
+          <FeedbackPressable accessibilityLabel="關閉餐點設定" onPress={() => setEditingProductId(null)} style={StyleSheet.absoluteFill} />
           <View style={styles.sheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <View><Text style={styles.sheetTitle}>{editingProduct?.name ?? "餐點設定"}</Text><Text style={styles.sheetSubtitle}>基礎價格 {currency(editingProduct?.price ?? 0)}</Text></View>
-              <Pressable onPress={() => setEditingProductId(null)} style={styles.closeButton}><Text style={styles.closeButtonText}>關閉</Text></Pressable>
+              <FeedbackPressable onPress={() => setEditingProductId(null)} style={styles.closeButton}><Text style={styles.closeButtonText}>關閉</Text></FeedbackPressable>
             </View>
             {editingGroups.length > 0 ? <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetScrollContent}>{editingGroups.map(optionGroup)}</ScrollView> : <Text style={styles.bodyText}>此餐點沒有加料選項。</Text>}
             <View style={styles.sheetFooter}>
@@ -681,7 +672,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
                   return option ? [{ unitPrice: option.price, quantity }] : [];
                 })),
               }) : 0)}</Text>
-              <Pressable onPress={addCustomizedProduct} style={styles.primaryButton}><Text style={styles.primaryButtonText}>加入購物車</Text></Pressable>
+              <FeedbackPressable onPress={addCustomizedProduct} style={styles.primaryButton}><Text style={styles.primaryButtonText}>加入購物車</Text></FeedbackPressable>
             </View>
           </View>
         </View>

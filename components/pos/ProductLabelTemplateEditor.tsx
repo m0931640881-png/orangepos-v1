@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import type { ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import {
   getProductLabelTemplateFitError,
   type LabelSize,
@@ -55,7 +56,7 @@ function Choice({
   onPress: () => void;
 }) {
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
@@ -79,7 +80,7 @@ function Choice({
       >
         {label}
       </Text>
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 

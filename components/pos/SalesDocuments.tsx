@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { DateRangePicker } from "@/components/pos/DateRangePicker";
 import { getOrderStatus, ORDER_FILTERS, remainingReturnQuantity, returnedQuantity } from "@/lib/pos/orders";
 import { getLocalOrderById, queryLocalOrders } from "@/lib/pos/database";
@@ -48,7 +49,7 @@ function StatusBadge({ status }: { status: OrderStatus }) {
 }
 
 function ActionButton({ label, onPress, tone = "normal" }: { label: string; onPress: () => void; tone?: "normal" | "danger" }) {
-  return <Pressable onPress={onPress} style={[styles.actionButton, tone === "danger" && styles.actionDanger]}><Text style={[styles.actionText, tone === "danger" && styles.actionDangerText]}>{label}</Text></Pressable>;
+  return <FeedbackPressable onPress={onPress} style={[styles.actionButton, tone === "danger" && styles.actionDanger]}><Text style={[styles.actionText, tone === "danger" && styles.actionDangerText]}>{label}</Text></FeedbackPressable>;
 }
 
 const EMAIL_SPLITTER = /[,;，；\n\r]+/;
@@ -249,7 +250,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
       const returnQuantity = returnLine ? remainingReturnQuantity(selectedOrder, returnLine.id) : 0;
       const returnAmount = returnLine ? lineTotal({ ...returnLine, quantity: returnQuantity }) : 0;
       return <View style={styles.subPage}>
-        <Pressable onPress={() => { setPendingStatus(null); setPendingItemReturnId(null); setView("details"); }} style={styles.backButton}><Text style={styles.backText}>‹　返回訂單詳情</Text></Pressable>
+        <FeedbackPressable onPress={() => { setPendingStatus(null); setPendingItemReturnId(null); setView("details"); }} style={styles.backButton}><Text style={styles.backText}>‹　返回訂單詳情</Text></FeedbackPressable>
         <View style={styles.confirmCard}>
           <Text style={styles.confirmTitle}>{returningItem ? "確認單品項退貨" : "確認反結帳"}</Text>
           <Text style={styles.confirmOrder}>訂單 #{selectedOrder.number}</Text>
@@ -258,7 +259,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <View style={styles.confirmActions}>
             <ActionButton label="取消" onPress={() => { setPendingStatus(null); setPendingItemReturnId(null); setView("details"); }} />
-            <Pressable disabled={busy || (returningItem && (!returnLine || returnQuantity <= 0))} onPress={() => void confirmStatusChange()} style={[styles.confirmButton, busy && styles.disabled]}><Text style={styles.confirmButtonText}>{busy ? "儲存中…" : returningItem ? "確認退貨此品項" : "確認反結帳"}</Text></Pressable>
+            <FeedbackPressable disabled={busy || (returningItem && (!returnLine || returnQuantity <= 0))} onPress={() => void confirmStatusChange()} style={[styles.confirmButton, busy && styles.disabled]}><Text style={styles.confirmButtonText}>{busy ? "儲存中…" : returningItem ? "確認退貨此品項" : "確認反結帳"}</Text></FeedbackPressable>
           </View>
         </View>
       </View>;
@@ -266,7 +267,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
 
     if (view === "receipt") {
       return <View style={styles.subPage}>
-        <View style={styles.subPageHeader}><Pressable onPress={backToList} style={styles.backButton}><Text style={styles.backText}>‹　返回單據</Text></Pressable><Text style={styles.previewOnly}>預覽模式 · 不會列印</Text></View>
+        <View style={styles.subPageHeader}><FeedbackPressable onPress={backToList} style={styles.backButton}><Text style={styles.backText}>‹　返回單據</Text></FeedbackPressable><Text style={styles.previewOnly}>預覽模式 · 不會列印</Text></View>
         <View style={styles.receiptPaper}>
           <Text style={styles.receiptBrand}>橘點 POS</Text>
           <Text style={styles.receiptTitle}>銷售單據</Text>
@@ -293,7 +294,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
     }
 
     return <View style={styles.subPage}>
-      <Pressable onPress={backToList} style={styles.backButton}><Text style={styles.backText}>‹　返回銷售單據</Text></Pressable>
+      <FeedbackPressable onPress={backToList} style={styles.backButton}><Text style={styles.backText}>‹　返回銷售單據</Text></FeedbackPressable>
       <View style={styles.detailCard}>
         <View style={styles.cardHeader}>
           <View style={styles.orderIcon}><Text style={styles.orderIconText}>▤</Text></View>
@@ -310,7 +311,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
               <Text style={styles.lineAmount}>{money(lineTotal(line))}</Text>
             </View>
             {returned > 0 ? <Text style={styles.returnedText}>已退回 {returned}／{line.quantity}</Text> : null}
-            {status === "已結帳" && remaining > 0 ? <Pressable style={styles.itemReturnButton} onPress={() => askForItemReturn(line.id)}><Text style={styles.itemReturnText}>↩　退貨此品項{remaining > 1 ? `（${remaining} 件）` : ""}</Text></Pressable> : null}
+            {status === "已結帳" && remaining > 0 ? <FeedbackPressable style={styles.itemReturnButton} onPress={() => askForItemReturn(line.id)}><Text style={styles.itemReturnText}>↩　退貨此品項{remaining > 1 ? `（${remaining} 件）` : ""}</Text></FeedbackPressable> : null}
           </View>;
         })}
         <View style={styles.totalRow}><Text style={styles.totalLabel}>訂單金額</Text><Text style={styles.totalAmount}>{money(selectedOrder.subtotal)}</Text></View>
@@ -353,13 +354,13 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
     </View>
     <View style={styles.exportPanel}>
       <Text style={styles.exportTitle}>匯出目前篩選結果</Text>
-      <View style={styles.recipientChoices}>{([0, 1] as const).map((index) => <Pressable key={index} accessibilityRole="button" accessibilityState={{ selected: emailGroup === index }} onPress={() => { setEmailGroup(index); setExportNotice(""); }} style={[styles.recipientChip, emailGroup === index && styles.recipientChipActive]}><Text style={[styles.recipientChipText, emailGroup === index && styles.recipientChipTextActive]}>收件組 {index + 1}</Text></Pressable>)}</View>
-      <Pressable accessibilityRole="button" disabled={exportBusy || queryLoading} onPress={() => void createWorkbookAndEmail()} style={[styles.exportButton, (exportBusy || queryLoading) && styles.disabled]}><Text style={styles.exportButtonText}>{exportBusy ? "正在讀取查詢資料並產生 Excel…" : "產生 Excel、保存本機並寄送 Email"}</Text></Pressable>
+      <View style={styles.recipientChoices}>{([0, 1] as const).map((index) => <FeedbackPressable key={index} accessibilityRole="button" accessibilityState={{ selected: emailGroup === index }} onPress={() => { setEmailGroup(index); setExportNotice(""); }} style={[styles.recipientChip, emailGroup === index && styles.recipientChipActive]}><Text style={[styles.recipientChipText, emailGroup === index && styles.recipientChipTextActive]}>收件組 {index + 1}</Text></FeedbackPressable>)}</View>
+      <FeedbackPressable accessibilityRole="button" disabled={exportBusy || queryLoading} onPress={() => void createWorkbookAndEmail()} style={[styles.exportButton, (exportBusy || queryLoading) && styles.disabled]}><Text style={styles.exportButtonText}>{exportBusy ? "正在讀取查詢資料並產生 Excel…" : "產生 Excel、保存本機並寄送 Email"}</Text></FeedbackPressable>
       {!!exportNotice && <Text accessibilityLiveRegion="polite" style={styles.exportNotice}>{exportNotice}</Text>}
       <Text style={styles.exportHint}>原生檔案保存於 App 文件區；Web 會下載到裝置。郵件由郵件 App／系統分享開啟；系統分享需手動填入收件人，Web 郵件草稿需手動附加檔案，請核對後自行寄出。</Text>
     </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroller} contentContainerStyle={styles.filterRow}>
-      {ORDER_FILTERS.map((item) => <Pressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, filter === item && styles.filterChipActive]}><Text style={[styles.filterText, filter === item && styles.filterTextActive]}>{item}</Text></Pressable>)}
+      {ORDER_FILTERS.map((item) => <FeedbackPressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, filter === item && styles.filterChipActive]}><Text style={[styles.filterText, filter === item && styles.filterTextActive]}>{item}</Text></FeedbackPressable>)}
     </ScrollView>
     {orders.length ? orders.map((order) => {
       const status = getOrderStatus(order);
@@ -382,7 +383,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
         </View>
       </View>;
     }) : !queryLoading && !queryError ? <View style={styles.emptyState}><Text style={styles.emptyTitle}>此條件沒有本機單據</Text><Text style={styles.emptyCopy}>{filter === "全部" ? "完成付款後，銷售單據會顯示在這裡；未收款掃碼單請至「掃碼訂單」。" : `目前沒有「${filter}」的銷售單據。未收款 QR 訂單請至「掃碼訂單」處理。`}</Text></View> : null}
-    {orders.length < totalOrders ? <Pressable accessibilityRole="button" disabled={queryLoading} onPress={() => void loadPage(false)} style={[styles.loadMoreButton, queryLoading && styles.disabled]}><Text style={styles.loadMoreText}>{queryLoading ? "載入中…" : `載入更多（${orders.length}／${totalOrders}）`}</Text></Pressable> : null}
+    {orders.length < totalOrders ? <FeedbackPressable accessibilityRole="button" disabled={queryLoading} onPress={() => void loadPage(false)} style={[styles.loadMoreButton, queryLoading && styles.disabled]}><Text style={styles.loadMoreText}>{queryLoading ? "載入中…" : `載入更多（${orders.length}／${totalOrders}）`}</Text></FeedbackPressable> : null}
   </View>;
 }
 

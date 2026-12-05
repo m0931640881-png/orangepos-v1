@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { isFeatureAuthorizationCodeValid, type FeatureAuthorizationId } from "@/lib/pos/feature-authorization";
 import { getAuthorizationDateLabel } from "@/lib/pos/license-code";
 import { saveLocalFeatureActivation } from "@/lib/pos/feature-license";
@@ -74,10 +75,10 @@ export function FeatureAuthorizationModal({ feature, onCancel, onAuthorized }: P
           <Text style={styles.hint}>需要授權碼請聯絡工作人員。</Text>
           {!!message && <Text accessibilityLiveRegion="polite" style={styles.error}>{message}</Text>}
           <View style={styles.actions}>
-            <Pressable accessibilityRole="button" disabled={saving} onPress={onCancel} style={[styles.cancelButton, saving && styles.disabled]}><Text style={styles.cancelText}>取消</Text></Pressable>
-            <Pressable accessibilityRole="button" disabled={saving || !code} onPress={() => void activate()} style={[styles.activateButton, (saving || !code) && styles.disabled]}>
+            <FeedbackPressable accessibilityRole="button" disabled={saving} onPress={onCancel} style={[styles.cancelButton, saving && styles.disabled]}><Text style={styles.cancelText}>取消</Text></FeedbackPressable>
+            <FeedbackPressable accessibilityRole="button" disabled={saving || !code} onPress={() => void activate()} style={[styles.activateButton, (saving || !code) && styles.disabled]}>
               {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.activateText}>授權並開啟</Text>}
-            </Pressable>
+            </FeedbackPressable>
           </View>
         </View>
       </KeyboardAvoidingView>

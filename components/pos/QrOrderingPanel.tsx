@@ -1,6 +1,7 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
 import QRCode from "react-native-qrcode-svg";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { LAN_ORDER_PORT } from "@/lib/pos/lan-order-server.types";
 import { exportQrLabels } from "@/lib/pos/qr-label-export";
 
@@ -70,10 +71,10 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
     <View style={styles.serviceCard}>
       <View style={{ flex: 1 }}><Text style={styles.cardTitle}>本機服務</Text><Text style={[styles.status, running && styles.statusRunning]}>{statusText}</Text><Text style={styles.ipText}>平板區網 IP：{ipAddress || "尚未讀取"}　·　連接埠 {LAN_ORDER_PORT}</Text></View>
       <View style={styles.actionRow}>
-        <Pressable disabled={!supported || status === "starting"} onPress={onRefreshIp} style={[styles.secondaryButton, (!supported || status === "starting") && styles.disabled]}><Text style={styles.secondaryText}>重新讀取 IP</Text></Pressable>
+        <FeedbackPressable disabled={!supported || status === "starting"} onPress={onRefreshIp} style={[styles.secondaryButton, (!supported || status === "starting") && styles.disabled]}><Text style={styles.secondaryText}>重新讀取 IP</Text></FeedbackPressable>
         {running
-          ? <Pressable onPress={onStop} style={styles.stopButton}><Text style={styles.stopText}>停止服務</Text></Pressable>
-          : <Pressable disabled={!supported || status === "starting"} onPress={onStart} style={[styles.startButton, (!supported || status === "starting") && styles.disabled]}><Text style={styles.startText}>{status === "starting" ? "啟動中…" : "啟動服務並顯示通知"}</Text></Pressable>}
+          ? <FeedbackPressable onPress={onStop} style={styles.stopButton}><Text style={styles.stopText}>停止服務</Text></FeedbackPressable>
+          : <FeedbackPressable disabled={!supported || status === "starting"} onPress={onStart} style={[styles.startButton, (!supported || status === "starting") && styles.disabled]}><Text style={styles.startText}>{status === "starting" ? "啟動中…" : "啟動服務並顯示通知"}</Text></FeedbackPressable>}
       </View>
       {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
       {pendingCount > 0 && <Text style={styles.pending}>POS 目前有 {pendingCount} 筆掃碼訂單等待接單；請至獨立「掃碼訂單」區處理。已接單但尚未人工收款的訂單也會留在該區。</Text>}
@@ -82,9 +83,9 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
     {ipAddress ? <>
       {!running && <Text style={styles.offlineNotice}>目前服務已停止，掃描下方標籤暫時無法送單。</Text>}
       <Text style={styles.sectionTitle}>通用點餐 QR 標籤</Text>
-      <Pressable disabled={exportingLabels || qrLabels.length === 0} onPress={handleExportLabels} style={[styles.exportButton, exportingLabels && styles.disabled]}>
+      <FeedbackPressable disabled={exportingLabels || qrLabels.length === 0} onPress={handleExportLabels} style={[styles.exportButton, exportingLabels && styles.disabled]}>
         <Text style={styles.exportButtonText}>{exportingLabels ? "正在準備標籤…" : "輸出／列印 QR 標籤"}</Text>
-      </Pressable>
+      </FeedbackPressable>
       <Text style={styles.exportHint}>只需張貼這一張通用標籤。顧客掃描後先選內用或外帶；選內用時會從 POS 桌號清單選擇桌號。Android／iOS 會產生 PDF 並開啟系統分享；Web 可列印或另存 PDF。</Text>
       {!!exportMessage && <Text accessibilityLiveRegion="polite" style={styles.exportMessage}>{exportMessage}</Text>}
       {!!exportError && <Text accessibilityLiveRegion="assertive" style={styles.error}>{exportError}</Text>}

@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import {
   invoiceRequiresPaper,
   validateInvoiceCheckoutDraft,
@@ -51,7 +52,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
         {modes.map((mode) => {
           const selected = value.mode === mode.id;
           return (
-            <Pressable
+            <FeedbackPressable
               key={mode.id}
               accessibilityRole="button"
               accessibilityState={{ selected }}
@@ -60,7 +61,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
               style={[styles.modeButton, compact && styles.modeButtonCompact, selected && styles.modeButtonSelected]}
             >
               <Text style={[styles.modeText, selected && styles.modeTextSelected]}>{compact ? mode.shortLabel : mode.label}</Text>
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
       </View>
@@ -89,7 +90,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
       {value.mode === "donation" && (
         <View style={styles.inputBlock}>
           <Text style={styles.inputLabel}>愛心碼</Text>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityState={{ expanded: showDonationOptions }}
             onPress={() => setShowDonationOptions((current) => !current)}
@@ -99,11 +100,11 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
               {donationOptions.find((option) => option.code === value.donationCode)?.label ?? "選擇常用愛心碼（或下方手動輸入）"}
             </Text>
             <Text style={styles.dropdownArrow}>{showDonationOptions ? "⌃" : "⌄"}</Text>
-          </Pressable>
+          </FeedbackPressable>
           {showDonationOptions && (
             <View style={styles.optionsList}>
               {donationOptions.length ? donationOptions.map((option) => (
-                <Pressable
+                <FeedbackPressable
                   key={option.code}
                   accessibilityRole="button"
                   onPress={() => {
@@ -114,7 +115,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
                 >
                   <Text style={styles.optionLabel}>{option.label}</Text>
                   <Text style={styles.optionCode}>{option.code}</Text>
-                </Pressable>
+                </FeedbackPressable>
               )) : <Text style={styles.emptyOptions}>尚未設定常用愛心碼，請以手動方式輸入。</Text>}
             </View>
           )}

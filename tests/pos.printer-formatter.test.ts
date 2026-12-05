@@ -83,7 +83,7 @@ describe("共用印表機 formatter", () => {
     expect(itemRow).toContain("   2");
     expect(receipt).toMatch(/\x1b!\x10\x1d!\x01\x1bE\x01[^\n]*應收：310/);
     expect(receipt.startsWith("\x1b@\x1c&")).toBe(true);
-    expect(receipt.endsWith("\x1b\x64\x03\x1d\x56\x42\x00")).toBe(true);
+    expect(receipt.endsWith("\x1b\x64\x05\x1d\x56\x42\x00")).toBe(true);
   });
 
   it("掛單收據清楚標示尚未結帳，不輸出實收或找零金額", () => {
@@ -298,9 +298,10 @@ describe("共用印表機 formatter", () => {
       ...baseJob,
       profile: { ...baseJob.profile, lineSpacingDots: 24 },
     });
-    expect(receipt).toContain("\x1b@\x1c&\x1b3\x18");
-    expect(receipt).toContain("\x1b3\x18\x1ba\x01");
-    expect(receipt).toMatch(/\x1b2\x1bd\x03\x1dVB\x00$/);
+    expect(receipt).toContain("\x1b@\x1c&\x1b3\x3c");
+    expect(receipt).toContain("\x1b3\x18\x1ba\x00");
+    expect(receipt).toContain("\x1b3\x18\x1ba\x00");
+    expect(receipt).toMatch(/\x1b2\x1bd\x05\x1dVB\x00$/);
 
     const kitchen = formatPrinterJob({
       ...baseJob,
@@ -309,7 +310,18 @@ describe("共用印表機 formatter", () => {
     });
     expect(kitchen).toContain("\x1b3\x18");
     expect(kitchen).not.toContain("\x1b3\x22");
-    expect(kitchen).toMatch(/\x1b2\x1bd\x03\x1dVB\x00$/);
+    expect(kitchen).toMatch(/\x1b2\x1bd\x05\x1dVB\x00$/);
+  });
+
+  it("逐行以 LF 結束、放大行使用足夠行距並在換行後重置 ESC ! 與 GS !", () => {
+    const kitchen = formatPrinterJob({
+      ...baseJob,
+      profile: { ...baseJob.profile, paperWidth: 80, lineSpacingDots: 24 },
+      printFullOrder: false,
+    });
+    expect(kitchen).toContain("\x1b3\x3c\x1ba\x01");
+    expect(kitchen).toMatch(/珍珠奶茶 x 2\n\x1b!\x00\x1d!\x00\x1bE\x00/);
+    expect(kitchen.match(/\n/g)?.length).toBeGreaterThan(6);
   });
 
   it("放大標題與品項先依放大高度換行，再復原字級以推移後續 Y 位置", () => {
@@ -342,6 +354,21 @@ describe("共用印表機 formatter", () => {
     expect(kitchen).toContain("少冰");
     expect(kitchen).not.toContain("$");
     expect(kitchen).not.toContain("$75");
+    expect(kitchen).not.toContain("應收");
+    expect(kitchen).not.toContain("實收");
+    expect(kitchen).not.toContain("找零");
+    expect(kitchen).not.toContain("(+");
+  });
+
+  it("Big5 完整位元組流保留中文字與 ASCII x 數量，不讓控制碼穿插拆寫", () => {
+    const job = { ...baseJob, profile: { ...baseJob.profile, paperWidth: 80 as const }, printFullOrder: false };
+    const command = formatPrinterJob(job);
+    const bytes = formatPrinterJobBytes(job);
+    expect(decodeBig5(bytes)).toBe(command);
+    const needle = [0x78, 0x20, 0x32];
+    const index = bytes.findIndex((value, offset) => needle.every((byte, i) => bytes[offset + i] === byte));
+    expect(index).toBeGreaterThan(0);
+    expect(Array.from(bytes.slice(index, index + needle.length))).toEqual(needle);
   });
 
   it("外帶 ESC/POS 單保留原有牌號輸出", () => {

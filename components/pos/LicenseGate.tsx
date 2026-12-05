@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { getAuthorizationDateLabel, getDateAuthorizationCode, hasLocalActivation, saveLocalActivation } from "@/lib/pos/license";
 
 type Props = { children: ReactNode };
@@ -7,7 +8,7 @@ type Props = { children: ReactNode };
 function isPublicPeerRoute(): boolean {
   if (Platform.OS !== "web" || typeof window === "undefined") return false;
   const query = new URLSearchParams(window.location.search);
-  return query.has("host") || query.get("mode") === "hq" || window.location.pathname.startsWith("/customer-order");
+  return query.has("host") || query.get("mode") === "hq" || window.location.pathname.startsWith("/customer-order") || localStorage.getItem("orangepos-firebase-store-session") !== null;
 }
 
 export function LicenseGate({ children }: Props) {
@@ -73,9 +74,9 @@ export function LicenseGate({ children }: Props) {
         value={code}
       />
       {!!message && <Text accessibilityLiveRegion="polite" style={s.error}>{message}</Text>}
-      <Pressable accessibilityRole="button" disabled={saving || !code} onPress={() => void activate()} style={[s.button, (saving || !code) && s.buttonDisabled]}>
+      <FeedbackPressable accessibilityRole="button" disabled={saving || !code} onPress={() => void activate()} style={[s.button, (saving || !code) && s.buttonDisabled]}>
         {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>啟用 POS</Text>}
-      </Pressable>
+      </FeedbackPressable>
       <Text style={s.footer}>啟用紀錄只保存於本機裝置。</Text>
     </View>
   </View>;

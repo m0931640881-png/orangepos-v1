@@ -230,7 +230,10 @@ function formatEscPos(job: PrinterBatchJob): string {
   const feedLines = Math.max(0, Math.min(5, Math.trunc(profile.receiptTopFeedLines ?? 0)));
   const lines: string[] = [`${ESC}@`, ...(profile.fontMode === "utf8" ? [] : ["\x1c&"]), LF.repeat(feedLines)];
   const horizontalScale = (size: EscPosFontSize) => size === "doubleWidthHeight" ? 2 : 1;
-  const lineSpacingCommand = () => `${ESC}3${String.fromCharCode(lineSpacingDots)}`;
+  const lineSpacingCommand = (size: EscPosFontSize) => {
+    const minimumDots = size === "standard" ? 0 : 60;
+    return `${ESC}3${String.fromCharCode(Math.max(lineSpacingDots, minimumDots))}`;
+  };
   const line = (
     text: string,
     alignment: "left" | "center" = "left",
@@ -239,7 +242,7 @@ function formatEscPos(job: PrinterBatchJob): string {
   ) => {
     const available = Math.max(1, Math.floor(width / horizontalScale(size)));
     const fitted = fitColumns(text, available);
-    lines.push(lineSpacingCommand(), `${ESC}a${alignment === "center" ? "\x01" : "\x00"}`, alignment === "left" ? " ".repeat(margin) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+    lines.push(lineSpacingCommand(size), `${ESC}a${alignment === "center" ? "\x01" : "\x00"}`, alignment === "left" ? " ".repeat(margin) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
   };
   const rowLine = (
     section: "receipt" | "kitchen",
@@ -374,7 +377,7 @@ function formatEscPos(job: PrinterBatchJob): string {
       for (const row of wrapColumns(`備註：${note}`, noteColumns)) rowLine("kitchen", "note", row, "doubleHeight");
     }
   }
-  return `${lines.join("")}${ESC}2\x1b\x64\x03\x1d\x56\x42\x00`;
+  return `${lines.join("")}${ESC}2\x1b\x64\x05\x1d\x56\x42\x00`;
 }
 
 function safeTsplText(value: unknown, maxLength = 160): string {
@@ -603,7 +606,7 @@ function formatTspl(job: PrinterBatchJob, now: Date): string {
     .join("");
 }
 
-/** Builds the exact Unicode command stream consumed by the native module; Kotlin encodes it as Big5 before transport. */
+/** Builds the Unicode command stream used for previews and paired with its exact encoded byte stream for native transport. */
 export function formatPrinterJob(
   job: PrinterBatchJob,
   now = new Date(),
@@ -615,15 +618,19 @@ export function formatPrinterJob(
     : payload;
 }
 
+/** Encode the complete command stream once; ESC/POS controls remain in-order ASCII bytes. */
+function encodePrinterJobPayload(job: PrinterBatchJob, payload: string): Uint8Array {
+  if (job.profile.mode === "escpos" && job.profile.fontMode === "utf8") return new TextEncoder().encode(payload);
+  if (job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk") return encodeGBK(payload);
+  return encodeBig5(payload);
+}
+
 /** Bytes represented by the command text in the selected character encoding. */
 export function formatPrinterJobBytes(
   job: PrinterBatchJob,
   now = new Date(),
 ): Uint8Array {
-  const payload = formatPrinterJob(job, now);
-  if (job.profile.mode === "escpos" && job.profile.fontMode === "utf8") return new TextEncoder().encode(payload);
-  if (job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk") return encodeGBK(payload);
-  return encodeBig5(payload);
+  return encodePrinterJobPayload(job, formatPrinterJob(job, now));
 }
 
 export type PrinterFormattingFailure = { id: string; error: string };
@@ -631,14 +638,15 @@ export function preparePrinterBatch(
   jobs: readonly PrinterBatchJob[],
   now = new Date(),
 ): {
-  formatted: (PrinterBatchJob & { payload: string })[];
+  formatted: (PrinterBatchJob & { payload: string; payloadBytes: Uint8Array })[];
   failures: PrinterFormattingFailure[];
 } {
-  const formatted: (PrinterBatchJob & { payload: string })[] = [];
+  const formatted: (PrinterBatchJob & { payload: string; payloadBytes: Uint8Array })[] = [];
   const failures: PrinterFormattingFailure[] = [];
   for (const job of jobs) {
     try {
-      formatted.push({ ...job, payload: formatPrinterJob(job, now) });
+      const payload = formatPrinterJob(job, now);
+      formatted.push({ ...job, payload, payloadBytes: encodePrinterJobPayload(job, payload) });
     } catch (error) {
       failures.push({
         id: job.id,

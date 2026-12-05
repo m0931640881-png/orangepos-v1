@@ -330,12 +330,14 @@ describe("POS local JSON backup", () => {
     fontWeights.kitchen.choices = "bold";
     state.printerProfiles = [{
       id: "receipt-with-toggles", name: "收據機", enabled: true, printFullOrder: true,
+      printOnHold: true, printOnReversal: false,
       categoryIds: [], mode: "escpos", connection: "network", host: "192.168.1.80", port: 9100,
       paperWidth: 80, lineVisibility: visibility, lineFontWeights: fontWeights,
     }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect((parsed.state.printerProfiles?.[0] as { lineVisibility?: unknown } | undefined)?.lineVisibility).toEqual(visibility);
+    expect(normalizePosState(parsed.state as PosState).printerProfiles?.[0]).toMatchObject({ printOnHold: true, printOnReversal: false });
     expect(normalizePosState(parsed.state as PosState).printerProfiles?.[0]?.lineFontWeights).toEqual(fontWeights);
 
     const legacy = createBackup();

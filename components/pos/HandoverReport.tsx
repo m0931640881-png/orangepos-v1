@@ -1,11 +1,13 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Modal, Platform, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { sendHandoverEmail } from "@/lib/pos/handover-email";
 import { buildCurrentShiftReport, buildHandoverReport, formatRevenuePeriodLabel, getRevenuePeriodBounds, type RevenuePeriod } from "@/lib/pos/revenue";
 import { queryLocalOrders } from "@/lib/pos/database";
 import { money, type EmailRecipientGroups, type HandoverRecord, type MerchantProfile, type Order, type PrinterProfile } from "@/lib/pos/types";
 import { buildShiftReport, createShiftReportSample, type ShiftSettlementReport } from "@/lib/pos/shift-report-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
+import { selectPrinterForShiftReport } from "@/lib/pos/printer-routing";
 import { ShiftReportPreview } from "./ShiftReportPreview";
 
 const C = {
@@ -269,9 +271,10 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
 
   const printSettlementReport = async (settlement: ShiftSettlementReport): Promise<string> => {
     if (Platform.OS !== "android") throw new Error("實體報表列印需使用含原生出單模組的 Android 自訂 build；Web 僅提供 bytes 沙盒預覽。");
-    const profile = printerProfiles.find((item) => item.enabled !== false && item.mode === "escpos" && item.printFullOrder === true && (item.paperWidth ?? 80) === 80);
-    if (!profile) throw new Error("找不到已啟用的 80mm ESC/POS 收據機，請先在出單機設定中設定收據機與連線方式。");
-    const bytes = buildShiftReport(settlement, { paperWidth: 80, titleSize: "doubleWidthHeight", lineSpacingDots: profile.lineSpacingDots });
+    const profile = selectPrinterForShiftReport(printerProfiles);
+    if (!profile) throw new Error("找不到已啟用的 ESC/POS 印表機，請先在出單機設定中啟用並設定收據機與連線方式。");
+    const paperWidth = profile.paperWidth ?? 80;
+    const bytes = buildShiftReport(settlement, { paperWidth, titleSize: "doubleWidthHeight", lineSpacingDots: profile.lineSpacingDots });
     const result = await sendRawBytesToBridge(profile, bytes);
     return `交接班報表已送出 ${result.bytesWritten} bytes（僅代表資料已寫入傳輸通道，請確認實際出紙）。`;
   };
@@ -351,13 +354,13 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         <Text style={styles.caption}>依本機訂單與退貨／反結帳歷程計算；不讀取雲端資料。</Text>
       </View>
       {orderQueryLoading && <Text accessibilityLiveRegion="polite" style={styles.notice}>正在讀取所選報表期間與本班所需的本機訂單；查詢完成前不會顯示或列印營收數字。</Text>}
-      {!!orderQueryError && <View style={styles.queryErrorBox}><Text accessibilityLiveRegion="polite" style={styles.notice}>本機訂單查詢失敗，營收資料目前不可用（不會以 NT$ 0 代替）：{orderQueryError}</Text><Pressable accessibilityRole="button" onPress={() => setQueryRetry((retry) => retry + 1)} style={styles.recordButton}><Text style={styles.recordButtonText}>重新查詢</Text></Pressable></View>}
+      {!!orderQueryError && <View style={styles.queryErrorBox}><Text accessibilityLiveRegion="polite" style={styles.notice}>本機訂單查詢失敗，營收資料目前不可用（不會以 NT$ 0 代替）：{orderQueryError}</Text><FeedbackPressable accessibilityRole="button" onPress={() => setQueryRetry((retry) => retry + 1)} style={styles.recordButton}><Text style={styles.recordButtonText}>重新查詢</Text></FeedbackPressable></View>}
 
       <View style={styles.periodTabs}>
         {PERIODS.map((option) => {
           const selected = period === option.value;
           return (
-            <Pressable
+            <FeedbackPressable
               accessibilityRole="button"
               accessibilityState={{ selected }}
               key={option.value}
@@ -365,41 +368,41 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
               style={[styles.periodTab, selected && styles.periodTabActive]}
             >
               <Text style={[styles.periodTabText, selected && styles.periodTabTextActive]}>{option.label}</Text>
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
       </View>
 
       <View style={styles.dateNavigator}>
-        <Pressable accessibilityLabel="上一個統計期間" onPress={() => setAnchor((date) => movePeriod(date, period, -1))} style={styles.dateArrow}>
+        <FeedbackPressable accessibilityLabel="上一個統計期間" onPress={() => setAnchor((date) => movePeriod(date, period, -1))} style={styles.dateArrow}>
           <Text style={styles.dateArrowText}>‹</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={period === "day" ? "選擇日報日期" : period === "month" ? "選擇月報月份" : "選擇年報年份"} accessibilityHint="開啟選擇器以指定報表期間" onPress={togglePicker} style={styles.dateCenter}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={period === "day" ? "選擇日報日期" : period === "month" ? "選擇月報月份" : "選擇年報年份"} accessibilityHint="開啟選擇器以指定報表期間" onPress={togglePicker} style={styles.dateCenter}>
           <View style={styles.dateLabelRow}><Text style={styles.dateLabel}>{dateLabel(anchor, period)}</Text><Text style={styles.datePickerChevron}>{pickerOpen ? "⌃" : "⌄"}</Text></View>
           <Text style={styles.dateRangeHint}>{period === "day" ? "點選選擇日期" : period === "month" ? "點選選擇月份" : "點選選擇年份"}</Text>
-        </Pressable>
-        <Pressable accessibilityLabel="下一個統計期間" onPress={() => setAnchor((date) => movePeriod(date, period, 1))} style={styles.dateArrow}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="下一個統計期間" onPress={() => setAnchor((date) => movePeriod(date, period, 1))} style={styles.dateArrow}>
           <Text style={styles.dateArrowText}>›</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
       {pickerOpen && <View style={styles.pickerPanel}>
         <View style={styles.pickerHeader}>
-          <Pressable accessibilityLabel={period === "day" ? "上一個月份" : period === "month" ? "上一年" : "前十二年"} onPress={() => shiftPicker(-1)} style={styles.pickerArrow}><Text style={styles.pickerArrowText}>‹</Text></Pressable>
+          <FeedbackPressable accessibilityLabel={period === "day" ? "上一個月份" : period === "month" ? "上一年" : "前十二年"} onPress={() => shiftPicker(-1)} style={styles.pickerArrow}><Text style={styles.pickerArrowText}>‹</Text></FeedbackPressable>
           <Text style={styles.pickerHeaderTitle}>{period === "day" ? `${pickerYear} 年 ${String(pickerMonth + 1).padStart(2, "0")} 月` : period === "month" ? `${pickerYear} 年選擇月份` : "選擇報表年份"}</Text>
-          <Pressable accessibilityLabel={period === "day" ? "下一個月份" : period === "month" ? "下一年" : "後十二年"} onPress={() => shiftPicker(1)} style={styles.pickerArrow}><Text style={styles.pickerArrowText}>›</Text></Pressable>
+          <FeedbackPressable accessibilityLabel={period === "day" ? "下一個月份" : period === "month" ? "下一年" : "後十二年"} onPress={() => shiftPicker(1)} style={styles.pickerArrow}><Text style={styles.pickerArrowText}>›</Text></FeedbackPressable>
         </View>
         {period === "day" ? <>
           <View style={styles.weekdayRow}>{["日", "一", "二", "三", "四", "五", "六"].map((day) => <Text key={day} style={styles.weekdayLabel}>{day}</Text>)}</View>
           <View style={styles.calendarGrid}>{calendarCells.map((day, index) => day === null
             ? <View key={`blank-${index}`} style={styles.dayCell} />
-            : <Pressable key={day} accessibilityRole="button" accessibilityLabel={`${pickerYear}年${pickerMonth + 1}月${day}日`} accessibilityState={{ selected: anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day }} onPress={() => selectDay(day)} style={[styles.dayCell, anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day && styles.pickerCellTextSelected]}>{day}</Text></Pressable>,
+            : <FeedbackPressable key={day} accessibilityRole="button" accessibilityLabel={`${pickerYear}年${pickerMonth + 1}月${day}日`} accessibilityState={{ selected: anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day }} onPress={() => selectDay(day)} style={[styles.dayCell, anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, anchor.getFullYear() === pickerYear && anchor.getMonth() === pickerMonth && anchor.getDate() === day && styles.pickerCellTextSelected]}>{day}</Text></FeedbackPressable>,
           )}</View>
         </> : period === "month" ? <View style={styles.selectionGrid}>{pickerMonths.map((month) => {
           const selected = anchor.getFullYear() === pickerYear && anchor.getMonth() === month;
-          return <Pressable key={month} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => selectMonth(month)} style={[styles.selectionCell, selected && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, selected && styles.pickerCellTextSelected]}>{month + 1} 月</Text></Pressable>;
+          return <FeedbackPressable key={month} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => selectMonth(month)} style={[styles.selectionCell, selected && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, selected && styles.pickerCellTextSelected]}>{month + 1} 月</Text></FeedbackPressable>;
         })}</View> : <View style={styles.selectionGrid}>{pickerYears.map((year) => {
           const selected = anchor.getFullYear() === year;
-          return <Pressable key={year} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => selectYear(year)} style={[styles.selectionCell, selected && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, selected && styles.pickerCellTextSelected]}>{year}</Text></Pressable>;
+          return <FeedbackPressable key={year} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => selectYear(year)} style={[styles.selectionCell, selected && styles.pickerCellSelected]}><Text style={[styles.pickerCellText, selected && styles.pickerCellTextSelected]}>{year}</Text></FeedbackPressable>;
         })}</View>}
         <Text style={styles.pickerHint}>{period === "day" ? "選擇日期後立即查詢當日報表" : period === "month" ? "選擇月份後立即查詢該月報表" : "選擇年份後立即查詢年度報表"}</Text>
       </View>}
@@ -409,9 +412,9 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           <Text style={styles.handoverCountLabel}>本期交接班記錄</Text>
           <Text style={styles.handoverCount}>{report.handoverCount.toLocaleString("zh-TW")} 次</Text>
         </View>
-        <Pressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => setHandoverChoiceOpen(true)} style={[styles.recordButton, (busy || queryUnavailable) && styles.disabledButton]}>
+        <FeedbackPressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => setHandoverChoiceOpen(true)} style={[styles.recordButton, (busy || queryUnavailable) && styles.disabledButton]}>
           <Text style={styles.recordButtonText}>{busy ? "正在交班…" : "交接班"}</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
       <View style={styles.shiftSummary}>
         <Text style={styles.shiftTitle}>本班銷售金額</Text>
@@ -421,9 +424,9 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {displayedMoney(shiftReport.salesAmount)}</Text>
         </View>
         <Text style={styles.shiftNetLine}>本班淨營收：{displayedMoney(shiftReport.netRevenue)}</Text>
-        <Pressable accessibilityRole="button" disabled={printing || busy || queryUnavailable} onPress={() => void printCurrentShift()} style={[styles.recordButton, (printing || busy || queryUnavailable) && styles.disabledButton]}>
+        <FeedbackPressable accessibilityRole="button" disabled={printing || busy || queryUnavailable} onPress={() => void printCurrentShift()} style={[styles.recordButton, (printing || busy || queryUnavailable) && styles.disabledButton]}>
           <Text style={styles.recordButtonText}>{printing ? "正在列印…" : "列印交接班結算報表（80mm）"}</Text>
-        </Pressable>
+        </FeedbackPressable>
         <ProductSalesTable title="本班各商品銷售明細" products={queryUnavailable ? [] : shiftReport.productSales} emptyMessage={orderQueryError ? "訂單查詢失敗，商品營收明細不可用。" : orderQueryLoading ? "正在讀取本機訂單…" : "本班尚無商品銷售"} />
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
         <View style={{ gap: 7, paddingTop: 8, borderTopWidth: 1, borderColor: "#C7E2D0" }}>
@@ -490,12 +493,12 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           <View style={styles.choiceCard}>
             <Text style={styles.choiceTitle}>要如何處理本班？</Text>
             <Text style={styles.choiceDescription}>選「繼續營業」不會保存交班或登出；選「交接並登出」會保存本班結算，完成後登出目前員工。</Text>
-            <Pressable accessibilityRole="button" onPress={() => setHandoverChoiceOpen(false)} style={styles.continueButton}>
+            <FeedbackPressable accessibilityRole="button" onPress={() => setHandoverChoiceOpen(false)} style={styles.continueButton}>
               <Text style={styles.continueButtonText}>繼續營業</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => { setHandoverChoiceOpen(false); void completeHandover(); }} style={[styles.confirmHandoverButton, (busy || queryUnavailable) && styles.disabledButton]}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => { setHandoverChoiceOpen(false); void completeHandover(); }} style={[styles.confirmHandoverButton, (busy || queryUnavailable) && styles.disabledButton]}>
               <Text style={styles.confirmHandoverButtonText}>{busy ? "正在交班…" : "交接並登出"}</Text>
-            </Pressable>
+            </FeedbackPressable>
           </View>
         </View>
       </Modal>

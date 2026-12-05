@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, View } from "react-native";
+import { ActivityIndicator, Alert, StyleSheet, Switch, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import QRCode from "react-native-qrcode-svg";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -267,8 +268,8 @@ export function PeerOrderingPanel({ state, visible = true, onSaveSettings, onSub
             {customerUrl ? <QRCode value={customerUrl} size={190} /> : <Text style={styles.errorText}>請先完成分店系統開通。</Text>}
             {!!customerUrl && <Text selectable style={styles.url}>{customerUrl}</Text>}
             <View style={styles.buttonRow}>
-              <Pressable disabled={!customerUrl} onPress={() => void copyText(customerUrl, "點餐連結")} style={[styles.button, !customerUrl && styles.disabled]}><Text style={styles.buttonText}>複製點餐連結</Text></Pressable>
-              <Pressable disabled={!bindingCode} onPress={() => void copyText(bindingCode, "總部綁定碼")} style={[styles.button, !bindingCode && styles.disabled]}><Text style={styles.buttonText}>複製總部綁定碼</Text></Pressable>
+              <FeedbackPressable disabled={!customerUrl} onPress={() => void copyText(customerUrl, "點餐連結")} style={[styles.button, !customerUrl && styles.disabled]}><Text style={styles.buttonText}>複製點餐連結</Text></FeedbackPressable>
+              <FeedbackPressable disabled={!bindingCode} onPress={() => void copyText(bindingCode, "總部綁定碼")} style={[styles.button, !bindingCode && styles.disabled]}><Text style={styles.buttonText}>複製總部綁定碼</Text></FeedbackPressable>
             </View>
             {!bindingCode && <Text style={styles.hint}>請使用總部開通 QR Code 保存配對資料後，才能使用 HQ 配對及遠端菜單功能。</Text>}
           </View>

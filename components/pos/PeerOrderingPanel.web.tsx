@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Image, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import Peer, { type DataConnection } from "peerjs";
 import * as QRCode from "qrcode";
 import {
@@ -639,9 +640,9 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   };
 
   const action = (label: string, onPress: () => void, primary = false, disabled = false) => (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.button, primary && styles.primaryButton, disabled && styles.disabled]}>
+    <FeedbackPressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.button, primary && styles.primaryButton, disabled && styles.disabled]}>
       <Text style={[styles.buttonText, primary && styles.primaryButtonText]}>{label}</Text>
-    </Pressable>
+    </FeedbackPressable>
   );
   const settingSwitch = (label: string, value: boolean, onValueChange: (next: boolean) => void) => (
     <View style={styles.switchRow} key={label}>

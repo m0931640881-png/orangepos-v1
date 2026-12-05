@@ -3,15 +3,18 @@ import type { PrinterBatchJob } from "@/lib/pos/types";
 export type PrinterFontMode =
   | "traditional-big5"
   | "simplified-gbk"
+  | "utf8"
   | "raster";
 
 export type FormattedPrinterBatchJob = Pick<PrinterBatchJob, "id" | "profile"> & {
   payload: string;
+  payloadBytes: Uint8Array;
 };
 
 export type NativePrinterBatchJob = {
   id: string;
-  payload: string;
+  payload?: string;
+  payloadBase64?: string;
   profile: {
     connection: string;
     mode?: string;
@@ -24,6 +27,13 @@ export type NativePrinterBatchJob = {
   };
 };
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return globalThis.btoa(binary);
+}
+
 /**
  * Expo Modules converts nested JS objects to Kotlin Map<String, Any>. Passing the
  * full persisted profile can include optional properties whose value is undefined,
@@ -33,7 +43,7 @@ export type NativePrinterBatchJob = {
 export function toNativePrinterBatchJobs(
   jobs: readonly FormattedPrinterBatchJob[],
 ): NativePrinterBatchJob[] {
-  return jobs.map(({ id, payload, profile }) => {
+  return jobs.map(({ id, payload, payloadBytes, profile }) => {
     const nativeProfile: NativePrinterBatchJob["profile"] = {
       connection: profile.connection,
     };
@@ -52,6 +62,9 @@ export function toNativePrinterBatchJobs(
     if (typeof profile.usbDeviceId === "string")
       nativeProfile.usbDeviceId = profile.usbDeviceId;
 
-    return { id, payload, profile: nativeProfile };
+    const isRaster = profile.mode === "escpos" && fontMode === "raster";
+    return isRaster
+      ? { id, payload, profile: nativeProfile }
+      : { id, payloadBase64: bytesToBase64(payloadBytes), profile: nativeProfile };
   });
 }

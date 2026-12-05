@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import type { HeldOrder } from "@/lib/pos/types";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import { cartTotal, money } from "@/lib/pos/types";
@@ -92,9 +93,9 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
           <Text style={styles.mergeTitle}>並單　已選 {activeSelectedIds.length} 筆</Text>
           <Text style={styles.note}>限相同用餐方式；電話單須為相同電話。不同桌號會合併顯示。</Text>
         </View>
-        <Pressable accessibilityRole="button" disabled={busy || activeSelectedIds.length < 2} onPress={() => void mergeSelected()} style={[styles.mergeButton, (busy || activeSelectedIds.length < 2) && styles.disabled]}>
+        <FeedbackPressable accessibilityRole="button" disabled={busy || activeSelectedIds.length < 2} onPress={() => void mergeSelected()} style={[styles.mergeButton, (busy || activeSelectedIds.length < 2) && styles.disabled]}>
           <Text style={styles.mergeButtonText}>合併所選</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       {orders.map((order) => {
@@ -110,9 +111,9 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
         return (
           <View key={order.id} style={styles.orderBlock}>
             <View style={styles.card}>
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected, disabled: busy || locked }} accessibilityLabel={`選取${context}以並單`} disabled={busy || locked} onPress={() => { setNotice(""); setSelectedOrderIds((current) => current.includes(order.id) ? current.filter((id) => id !== order.id) : [...current, order.id]); }} style={[styles.select, selected && styles.selectSelected, (busy || locked) && styles.disabled]}>
+              <FeedbackPressable accessibilityRole="checkbox" accessibilityState={{ checked: selected, disabled: busy || locked }} accessibilityLabel={`選取${context}以並單`} disabled={busy || locked} onPress={() => { setNotice(""); setSelectedOrderIds((current) => current.includes(order.id) ? current.filter((id) => id !== order.id) : [...current, order.id]); }} style={[styles.select, selected && styles.selectSelected, (busy || locked) && styles.disabled]}>
                 <Text style={[styles.selectText, selected && styles.selectTextSelected]}>{selected ? "✓" : "＋"}</Text>
-              </Pressable>
+              </FeedbackPressable>
               <View style={styles.details}>
                 <Text style={styles.title}>{context}</Text>
                 {locked && <Text style={styles.lockedNote}>此掛單已取回編輯；請先結帳或清空購物車後再管理。</Text>}
@@ -142,15 +143,15 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
                         <Text style={styles.splitCount}>移出 {moved}　·　留在原單 {line.quantity - moved}</Text>
                       </View>
                       <View style={styles.quantityControl}>
-                        <Pressable accessibilityRole="button" accessibilityLabel={`減少${line.name}分單數量`} disabled={busy || moved === 0} onPress={() => setSplitQuantities((current) => ({ ...current, [line.id]: Math.max(0, (current[line.id] ?? 0) - 1) }))} style={[styles.stepButton, (busy || moved === 0) && styles.disabled]}><Text style={styles.stepText}>−</Text></Pressable>
-                        <Pressable accessibilityRole="button" accessibilityLabel={`增加${line.name}分單數量`} disabled={busy || moved >= line.quantity} onPress={() => setSplitQuantities((current) => ({ ...current, [line.id]: Math.min(line.quantity, (current[line.id] ?? 0) + 1) }))} style={[styles.stepButton, (busy || moved >= line.quantity) && styles.disabled]}><Text style={styles.stepText}>＋</Text></Pressable>
+                        <FeedbackPressable accessibilityRole="button" accessibilityLabel={`減少${line.name}分單數量`} disabled={busy || moved === 0} onPress={() => setSplitQuantities((current) => ({ ...current, [line.id]: Math.max(0, (current[line.id] ?? 0) - 1) }))} style={[styles.stepButton, (busy || moved === 0) && styles.disabled]}><Text style={styles.stepText}>−</Text></FeedbackPressable>
+                        <FeedbackPressable accessibilityRole="button" accessibilityLabel={`增加${line.name}分單數量`} disabled={busy || moved >= line.quantity} onPress={() => setSplitQuantities((current) => ({ ...current, [line.id]: Math.min(line.quantity, (current[line.id] ?? 0) + 1) }))} style={[styles.stepButton, (busy || moved >= line.quantity) && styles.disabled]}><Text style={styles.stepText}>＋</Text></FeedbackPressable>
                       </View>
                     </View>
                   );
                 })}
-                <Pressable accessibilityRole="button" disabled={busy || !canCommitSplit} onPress={() => void commitSplit(order)} style={[styles.splitConfirm, (busy || !canCommitSplit) && styles.disabled]}>
+                <FeedbackPressable accessibilityRole="button" disabled={busy || !canCommitSplit} onPress={() => void commitSplit(order)} style={[styles.splitConfirm, (busy || !canCommitSplit) && styles.disabled]}>
                   <Text style={styles.splitConfirmText}>{busy ? "保存中…" : `建立分單（${movedUnits} 件）`}</Text>
-                </Pressable>
+                </FeedbackPressable>
               </View>
             )}
           </View>
@@ -161,7 +162,7 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
 }
 
 function ActionButton({ label, primary, danger, disabled, onPress }: { label: string; primary?: boolean; danger?: boolean; disabled?: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.actionButton, primary && styles.actionPrimary, danger && styles.actionDanger, disabled && styles.disabled]}><Text style={[styles.actionText, primary && styles.actionPrimaryText, danger && styles.actionDangerText]}>{label}</Text></Pressable>;
+  return <FeedbackPressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.actionButton, primary && styles.actionPrimary, danger && styles.actionDanger, disabled && styles.disabled]}><Text style={[styles.actionText, primary && styles.actionPrimaryText, danger && styles.actionDangerText]}>{label}</Text></FeedbackPressable>;
 }
 
 const styles = StyleSheet.create({

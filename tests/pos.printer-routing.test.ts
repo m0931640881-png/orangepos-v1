@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyPosState, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
 import {
   createPrinterBatchJobs,
+  selectPrinterForShiftReport,
   selectPrintersForReprint,
 } from "../lib/pos/printer-routing";
 
@@ -195,4 +196,22 @@ describe("銷售單據補印", () => {
     expect(selectPrintersForReprint(profiles, "label").map((item) => item.id)).toEqual(["label"]);
   });
 
+});
+
+describe("交接班報表印表機選擇", () => {
+  it("優先使用啟用的80mm收據機，且不因訂單全單列印旗標限制報表", () => {
+    const disabled = profile({ id: "disabled", enabled: false, paperWidth: 80, printFullOrder: true });
+    const kitchen = profile({ id: "kitchen", paperWidth: 80, printFullOrder: false });
+    const receipt = profile({ id: "receipt", paperWidth: 80, printFullOrder: true });
+    expect(selectPrinterForShiftReport([disabled, kitchen, receipt])?.id).toBe("receipt");
+    expect(selectPrinterForShiftReport([disabled, kitchen])?.id).toBe("kitchen");
+  });
+
+  it("沒有80mm機時退回其他啟用的ESC/POS設備，忽略TSPL與停用設備", () => {
+    const label = profile({ id: "label", mode: "tspl", paperWidth: 80 });
+    const disabled = profile({ id: "disabled", enabled: false, paperWidth: 58 });
+    const receipt58 = profile({ id: "receipt-58", paperWidth: 58, printFullOrder: true });
+    expect(selectPrinterForShiftReport([label, disabled, receipt58])?.id).toBe("receipt-58");
+    expect(selectPrinterForShiftReport([label, disabled])).toBeUndefined();
+  });
 });

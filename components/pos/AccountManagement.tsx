@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import type { EmailRecipientGroups, MerchantProfile } from "@/lib/pos/types";
 
 const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" };
@@ -83,17 +84,17 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
       <Field label="Email" value={draft.email} onChange={(value) => update("email", value)} placeholder="選填" keyboardType="email-address" />
       <Field label="地址" value={draft.address} onChange={(value) => update("address", value)} placeholder="選填" />
       <Field label="統一編號" value={draft.taxId} onChange={(value) => update("taxId", value)} placeholder="選填" keyboardType="numeric" />
-      <Pressable disabled={saving} onPress={() => void saveProfile()} style={[styles.primaryButton, saving && styles.disabled]}><Text style={styles.primaryText}>{saving ? "保存中…" : "保存商家資料"}</Text></Pressable>
+      <FeedbackPressable disabled={saving} onPress={() => void saveProfile()} style={[styles.primaryButton, saving && styles.disabled]}><Text style={styles.primaryText}>{saving ? "保存中…" : "保存商家資料"}</Text></FeedbackPressable>
       {!!localNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{localNotice}</Text>}
     </View>
 
     <View style={styles.section}>
       <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>備</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>資料備份／還原</Text><Text style={styles.caption}>使用 Excel 活頁簿（.xlsx）保存商品、訂單、設定、商家資料與商品圖片。</Text></View></View>
-      <Pressable disabled={busy} onPress={() => void createLocalBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "正在保存 Excel 備份…" : "一鍵備份至裝置「橘點POS」資料夾"}</Text></Pressable>
+      <FeedbackPressable disabled={busy} onPress={() => void createLocalBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "正在保存 Excel 備份…" : "一鍵備份至裝置「橘點POS」資料夾"}</Text></FeedbackPressable>
       <Text style={styles.label}>備份 Email 收件組（沿用交班報表設定）</Text>
-      <View style={styles.groupRow}>{([0, 1] as const).map((index) => <Pressable key={index} onPress={() => setSelectedGroup(index)} style={[styles.groupChip, selectedGroup === index && styles.groupChipSelected]}><Text style={[styles.groupText, selectedGroup === index && styles.groupTextSelected]}>收件組 {index + 1}{emailGroups[index].trim() ? " · 已設定" : " · 空白"}</Text></Pressable>)}</View>
-      <Pressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "正在建立 Excel 備份…" : "備份至本機並建立 Email 草稿"}</Text></Pressable>
-      <Pressable disabled={busy} onPress={() => void onImportBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>選取還原檔並匯入</Text></Pressable>
+      <View style={styles.groupRow}>{([0, 1] as const).map((index) => <FeedbackPressable key={index} onPress={() => setSelectedGroup(index)} style={[styles.groupChip, selectedGroup === index && styles.groupChipSelected]}><Text style={[styles.groupText, selectedGroup === index && styles.groupTextSelected]}>收件組 {index + 1}{emailGroups[index].trim() ? " · 已設定" : " · 空白"}</Text></FeedbackPressable>)}</View>
+      <FeedbackPressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "正在建立 Excel 備份…" : "備份至本機並建立 Email 草稿"}</Text></FeedbackPressable>
+      <FeedbackPressable disabled={busy} onPress={() => void onImportBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>選取還原檔並匯入</Text></FeedbackPressable>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       <Text style={styles.warning}>Android 首次備份會請你選擇裝置共用儲存位置，並在其中建立可見的「橘點POS」資料夾；之後沿用已授權位置。Web 以下載保存，iOS 存於 App 文件區。Email 僅建立草稿，需你確認寄出。此 Excel 活頁簿供橘點 POS 還原使用，請勿手動編輯；匯入前會驗證檔案並再次確認，還原會取代目前資料。舊版 JSON 備份仍可匯入。</Text>
     </View>

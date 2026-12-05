@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, StyleSheet, Text, TextInput, View } from "react-native";
 
 const palette = { ink: "#292724", muted: "#8A8580", line: "#E2DED7", orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#FFFDF9", pale: "#FFF0E8", green: "#3B8D65" };
 
@@ -52,9 +53,9 @@ export function PickupNumberSettingsModal({ visible, startNumber, onClose, onSav
             <Text style={styles.title}>牌號設定</Text>
             <Text style={styles.subtitle}>各用餐方式分開計號</Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="關閉牌號設定" onPress={onClose} style={styles.close}>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="關閉牌號設定" onPress={onClose} style={styles.close}>
             <Text style={{ fontSize: 20, color: palette.ink }}>×</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         <View style={styles.content}>
           <Text style={styles.label}>牌號起始號（1–999999）</Text>
@@ -72,12 +73,12 @@ export function PickupNumberSettingsModal({ visible, startNumber, onClose, onSav
           {!!notice && <Text accessibilityLiveRegion="polite" style={[styles.notice, isError && styles.error]}>{notice}</Text>}
         </View>
         <View style={styles.footer}>
-          <Pressable accessibilityRole="button" onPress={onClose} disabled={busy} style={styles.cancel}>
+          <FeedbackPressable accessibilityRole="button" onPress={onClose} disabled={busy} style={styles.cancel}>
             <Text style={styles.cancelText}>關閉</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => void save()} disabled={busy} style={[styles.save, busy && { opacity: 0.65 }]}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityRole="button" onPress={() => void save()} disabled={busy} style={[styles.save, busy && { opacity: 0.65 }]}>
             {busy ? <ActivityIndicator color="white" /> : <Text style={styles.saveText}>保存並套用</Text>}
-          </Pressable>
+          </FeedbackPressable>
         </View>
       </View>
     </View>

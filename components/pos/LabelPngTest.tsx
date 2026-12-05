@@ -1,14 +1,8 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useRef, useState } from "react";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
-import {
-  PixelRatio,
-  Platform,
-  Pressable,
-  Text,
-  View,
-  type ViewInstance,
-} from "react-native";
+import { PixelRatio, Platform, Text, View, type ViewInstance } from "react-native";
 import {
   getLabelImageCaptureSize,
   LABEL_IMAGE_MIME_TYPE,
@@ -106,7 +100,7 @@ export function LabelPngTest({ disabled = false }: Props) {
       <Text style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
         卡片以 203 dpi 產生 320 × 240 px PNG。此路徑會開啟 Android 分享選單，請選擇列印應用程式；它與 TSPL 原始資料列印分開，紙張尺寸及濃度由列印應用程式或打印機設定決定。
       </Text>
-      <Pressable
+      <FeedbackPressable
         accessibilityRole="button"
         disabled={disabled || busy}
         onPress={() => void sharePngLabel()}
@@ -125,7 +119,7 @@ export function LabelPngTest({ disabled = false }: Props) {
         <Text style={{ color: C.orange, fontSize: 10, fontWeight: "900" }}>
           {busy ? "正在產生 PNG…" : "分享 PNG 圖形測試"}
         </Text>
-      </Pressable>
+      </FeedbackPressable>
       {!!notice && (
         <Text accessibilityLiveRegion="polite" style={{ color: C.muted, fontSize: 9, lineHeight: 14 }}>
           {notice}

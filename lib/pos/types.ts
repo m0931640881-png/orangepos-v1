@@ -75,7 +75,31 @@ export type HandoverRecord = {
   productSales?: HandoverProductSale[];
 };
 export type EmployeeRole = "owner" | "manager" | "cashier" | "viewer";
-export type Employee = { id: string; employeeNumber: string; name: string; active?: boolean; role?: EmployeeRole };
+export type Employee = {
+  id: string;
+  employeeNumber: string;
+  name: string;
+  active?: boolean;
+  role?: EmployeeRole;
+  payScheme?: "hourly" | "monthly";
+  hourlyRate?: number;
+  monthlySalary?: number;
+  breakMinutesPerShift?: number;
+  hourlyOvertimeEnabled?: boolean;
+  overtimeFirstTwoMultiplier?: number;
+  overtimeAfterTwoMultiplier?: number;
+  customOvertimeHourlyRate?: number;
+};
+export type EmployeePaySettings = {
+  payScheme: "hourly" | "monthly";
+  hourlyRate: number;
+  monthlySalary: number;
+  breakMinutesPerShift: number;
+  hourlyOvertimeEnabled: boolean;
+  overtimeFirstTwoMultiplier: number;
+  overtimeAfterTwoMultiplier: number;
+  customOvertimeHourlyRate?: number;
+};
 export type AuditAction = "employee.create" | "employee.disable" | "employee.restore" | "employee.role.change" | "price.change" | "order.checkout" | "order.void" | "order.return" | "refund.record" | "qr.reject" | "handover.record" | "settings.change" | "backup.restore" | "cash-drawer.command" | "order.fulfillment";
 export type AuditEvent = {
   id: string;
@@ -201,6 +225,8 @@ export type PrinterProfile = {
   name: string;
   enabled?: boolean;
   printFullOrder?: boolean;
+  printOnHold?: boolean;
+  printOnReversal?: boolean;
   categoryIds?: string[];
   mode: PrinterMode;
   connection: PrinterConnection;
@@ -467,6 +493,8 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       enabled: typeof source.enabled === "boolean" ? source.enabled : true,
       ...(typeof source.temporaryDelegateToId === "string" && source.temporaryDelegateToId.length <= 200 ? { temporaryDelegateToId: source.temporaryDelegateToId } : {}),
       printFullOrder: source.printFullOrder === true,
+      printOnHold: source.printOnHold === true,
+      printOnReversal: source.printOnReversal === true,
       categoryIds: Array.isArray(source.categoryIds) ? [...new Set(source.categoryIds.filter((categoryId): categoryId is string => typeof categoryId === "string" && categoryId.length > 0))].slice(0, 500) : [],
       mode,
       connection,

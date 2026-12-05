@@ -1,5 +1,6 @@
+import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { findOpenAttendanceRecord, formatLocalDateTime, validateAttendanceIdentity } from "@/lib/pos/attendance";
 import { getAttendanceRoster } from "@/lib/pos/employee-access";
 import type { AttendanceRecord, Employee } from "@/lib/pos/types";
@@ -55,7 +56,7 @@ export function EmployeeSelfClockInPanel({ employees, attendanceRecords, onClock
       <View style={styles.employeeChoices}>{attendanceEmployees.map((employee) => {
         const selected = employee.id === selectedEmployeeId;
         const employeeOpenRecord = findOpenAttendanceRecord(attendanceRecords, employee.id);
-        return <Pressable
+        return <FeedbackPressable
           key={employee.id}
           accessibilityRole="button"
           accessibilityState={{ selected }}
@@ -64,7 +65,7 @@ export function EmployeeSelfClockInPanel({ employees, attendanceRecords, onClock
         >
           <Text style={[styles.employeeName, selected && styles.employeeNameActive]}>{employee.name}</Text>
           {employeeOpenRecord ? <Text style={styles.alreadyClocked}>上班中</Text> : null}
-        </Pressable>;
+        </FeedbackPressable>;
       })}</View>
 
       {selectedEmployee ? <View style={[styles.statusBox, openRecord && styles.statusBoxOpen]}>
@@ -73,14 +74,14 @@ export function EmployeeSelfClockInPanel({ employees, attendanceRecords, onClock
         {openRecord ? <Text style={styles.statusTime}>上班時間：{formatLocalDateTime(openRecord.clockIn)}</Text> : null}
       </View> : <Text style={styles.hint}>請點選上方姓名，再按「上班打卡」。</Text>}
 
-      <Pressable
+      <FeedbackPressable
         accessibilityRole="button"
         disabled={busy || !selectedEmployee || Boolean(identityError) || Boolean(openRecord)}
         onPress={() => void clockIn()}
         style={[styles.clockInButton, (busy || !selectedEmployee || Boolean(identityError) || Boolean(openRecord)) && styles.disabled]}
       >
         <Text style={styles.clockInButtonText}>{busy ? "正在保存…" : openRecord ? "已打卡" : "上班打卡"}</Text>
-      </Pressable>
+      </FeedbackPressable>
       {!!notice && <Text accessibilityLiveRegion="polite" style={[styles.notice, notice.includes("失敗") || notice.includes("請先") ? styles.noticeError : null]}>{notice}</Text>}
     </>}
 

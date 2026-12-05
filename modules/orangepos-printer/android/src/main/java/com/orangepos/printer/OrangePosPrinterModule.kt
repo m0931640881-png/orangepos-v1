@@ -236,18 +236,29 @@ class OrangePosPrinterModule : Module() {
                 for ((index, job) in endpointJobs) {
                   val id = job["id"] as? String ?: "unknown-$index"
                   val result = try {
-                    val formattedPayload = job["payload"] as? String ?: throw IllegalArgumentException("列印任務缺少共用 formatter 產生的 payload。")
                     val profile = job["profile"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少出單機設定。")
                     val mode = profile["mode"] as? String
                     val fontMode = profile["fontMode"] as? String ?: "traditional-big5"
-                    val bytes = if (mode == "tspl") {
-                      formattedPayload.toByteArray(big5)
-                    } else {
-                      when (fontMode) {
-                        "traditional-big5" -> formattedPayload.toByteArray(big5)
-                        "simplified-gbk" -> formattedPayload.toByteArray(Charset.forName("GBK"))
-                        "raster" -> rasterizeEscPos(formattedPayload, (profile["paperWidth"] as? Number)?.toInt() ?: 80)
-                        else -> throw IllegalArgumentException("不支援的字體模式：$fontMode")
+                    val payloadBase64 = job["payloadBase64"] as? String
+                    val formattedPayload = job["payload"] as? String
+                    val bytes = when {
+                      mode != "tspl" && fontMode == "raster" -> rasterizeEscPos(
+                        formattedPayload ?: throw IllegalArgumentException("點陣列印缺少 formatter 產生的文字 payload。"),
+                        (profile["paperWidth"] as? Number)?.toInt() ?: 80,
+                      )
+                      payloadBase64 != null -> decodePrinterPayload(payloadBase64)
+                      else -> {
+                        // Compatibility fallback for older JS bundles; current batches pass exact encoded bytes.
+                        val legacyPayload = formattedPayload ?: throw IllegalArgumentException("列印任務缺少 formatter 產生的 payload bytes。")
+                        when (mode) {
+                          "tspl" -> legacyPayload.toByteArray(big5)
+                          else -> when (fontMode) {
+                            "traditional-big5" -> legacyPayload.toByteArray(big5)
+                            "simplified-gbk" -> legacyPayload.toByteArray(Charset.forName("GBK"))
+                            "raster" -> rasterizeEscPos(legacyPayload, (profile["paperWidth"] as? Number)?.toInt() ?: 80)
+                            else -> throw IllegalArgumentException("不支援的字體模式：$fontMode")
+                          }
+                        }
                       }
                     }
                     if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
@@ -445,6 +456,19 @@ class OrangePosPrinterModule : Module() {
     else -> throw IllegalArgumentException("不支援的傳輸方式：${target["connection"]}")
   }
 
+  private fun decodePrinterPayload(payloadBase64: String): ByteArray {
+    if (payloadBase64.length > ((maxPayload + 2) / 3) * 4 + 8)
+      throw IllegalArgumentException("列印資料超過 4 MiB 上限。")
+    val bytes = try {
+      Base64.decode(payloadBase64, Base64.DEFAULT)
+    } catch (error: IllegalArgumentException) {
+      throw IllegalArgumentException("列印資料不是有效 Base64。", error)
+    }
+    if (bytes.isEmpty() || bytes.size > maxPayload)
+      throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
+    return bytes
+  }
+
   private fun printerTargetKey(target: Map<String, Any>): String = when (target["connection"] as? String) {
     "network" -> {
       val host = target["host"] as? String ?: throw IllegalArgumentException("缺少印表機 IP。")
@@ -500,7 +524,7 @@ class OrangePosPrinterModule : Module() {
       val output = socket.getOutputStream()
       output.write(bytes)
       output.flush()
-      Thread.sleep(300)
+      Thread.sleep(400)
       return bytes.size
     } finally { try { socket.close() } catch (_: Exception) {} }
   }
@@ -524,14 +548,10 @@ class OrangePosPrinterModule : Module() {
       try {
         writeBluetoothChunks(socket, bytes)
         socket.outputStream.flush()
-        Thread.sleep(300)
-        if (target["mode"] == "tspl") {
-          bluetoothHeartbeatJobs.remove(key)?.cancel()
-          bluetoothSockets.remove(key, socket)
-          try { socket.close() } catch (_: Exception) {}
-        } else {
-          startBluetoothHeartbeat(key, socket)
-        }
+        Thread.sleep(400)
+        bluetoothHeartbeatJobs.remove(key)?.cancel()
+        bluetoothSockets.remove(key, socket)
+        try { socket.close() } catch (_: Exception) {}
         return bytes.size
       } catch (e: Exception) {
         if (bluetoothSockets.remove(key, socket)) try { socket.close() } catch (_: Exception) {}
@@ -620,7 +640,8 @@ class OrangePosPrinterModule : Module() {
           if (sent <= 0) throw IOException("USB Bulk OUT 傳輸失敗（$sent）。")
           offset += sent
         }
-        Thread.sleep(300)
+        // bulkTransfer is synchronous; allow the printer to consume feed/cut commands before releasing USB.
+        Thread.sleep(400)
         return bytes.size
       } finally { try { connection.releaseInterface(intf) } catch (_: Exception) {}; connection.close() }
     }
