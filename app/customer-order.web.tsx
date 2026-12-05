@@ -90,14 +90,17 @@ function sendBounded(connection: DataConnection, message: PeerMessage) {
 }
 
 export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: string }) {
-  const params = useLocalSearchParams<{ peer?: string | string[]; host?: string | string[] }>();
+  const params = useLocalSearchParams<{ peer?: string | string[]; host?: string | string[]; name?: string | string[] }>();
   const peer = Array.isArray(params.peer) ? params.peer[0] : params.peer;
   const host = Array.isArray(params.host) ? params.host[0] : params.host;
+  const urlNameValue = Array.isArray(params.name) ? params.name[0] : params.name;
+  const urlStoreName = typeof urlNameValue === "string" ? urlNameValue.trim().slice(0, 120) : "";
   const peerId = peerIdOverride ?? host ?? peer;
   const [retryKey, setRetryKey] = useState(0);
   const [connectionLabel, setConnectionLabel] = useState("正在連線到店家…");
   const [connectionError, setConnectionError] = useState("");
   const [menu, setMenu] = useState<PeerMenuSnapshot | null>(null);
+  const [displayStoreName, setDisplayStoreName] = useState(urlStoreName);
   const [hostMessage, setHostMessage] = useState("");
   const [categoryId, setCategoryId] = useState("all");
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -123,6 +126,8 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef(0);
   const fulfillmentRef = useRef<{ clientRequestId: string; orderId?: string; number?: string } | null>(null);
+  const displayStoreNameRef = useRef(displayStoreName);
+  displayStoreNameRef.current = displayStoreName;
 
   useEffect(() => {
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) void navigator.serviceWorker.register("/peer-order-notifications-sw.js", { scope: "/" }).catch(() => setNotificationInfo("系統通知背景元件無法啟用；頁面內仍會顯示訂單狀態。"));
@@ -131,6 +136,14 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
     else if (Notification.permission === "default") setNotificationInfo("送出訂單後會詢問是否允許取餐系統通知。");
     else setNotificationInfo("系統通知已允許；仍建議保持訂單頁開啟以接收即時更新。");
   }, []);
+
+  useEffect(() => {
+    setDisplayStoreName(urlStoreName);
+    if (!peerId || typeof localStorage === "undefined") return;
+    const key = `orangepos-peer-store-name:${peerId}`;
+    if (urlStoreName) { try { localStorage.setItem(key, urlStoreName); } catch { /* private mode */ } return; }
+    try { const saved = localStorage.getItem(key); if (saved) setDisplayStoreName(saved.slice(0, 120)); } catch { /* local cache unavailable */ }
+  }, [peerId, urlStoreName]);
 
   useEffect(() => {
     if (!peerId || typeof localStorage === "undefined") return;
@@ -147,10 +160,11 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
     let lookupTimer: ReturnType<typeof setTimeout> | null = null;
     let menuReceived = false;
     let lookupTimedOut = false;
+    const initialStoreName = displayStoreNameRef.current;
     setMenu(null);
     setConnectionError("");
     setHostMessage("");
-    setConnectionLabel(peerId ? `正在連線到分店 ${peerId}…` : "缺少店家連線資訊");
+    setConnectionLabel(peerId ? `正在連線到${initialStoreName || "店家"}…` : "缺少店家連線資訊");
     connectionRef.current = null;
 
     if (peerId) {
@@ -160,15 +174,15 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
           lookupTimer = setTimeout(() => {
             if (disposed || menuReceived) return;
             lookupTimedOut = true;
-            setConnectionLabel("🔴 找不到分店");
+            setConnectionLabel(`🔴 找不到【${initialStoreName || "店家"}】`);
             setConnectionError(stage === "lookup"
-              ? `找不到分店 ${peerId}（請確認分店平板已開啟營業並連上網路）`
-              : `已連線到分店 ${peerId}，但菜單尚未送達；請確認主機在線後重試。`);
+              ? `找不到【${initialStoreName || "店家"}】，請確認店家是否已開啟營業並連上網路`
+              : `已連線到【${initialStoreName || "店家"}】，但菜單尚未送達；請確認主機在線後重試。`);
             try { connection?.close(); } catch { /* Connection may already be closed. */ }
           }, PEER_BRANCH_LOOKUP_TIMEOUT_MS);
         };
         armTimeout("lookup");
-        peer = new Peer({ config: createPeerRtcConfig() });
+        peer = new Peer({ config: createPeerRtcConfig(), pingInterval: 10_000 } as never);
         peer.on("error", (error) => {
           if (!disposed && !lookupTimedOut) {
             setConnectionError(`連線發生問題：${error.message || "無法連線"}`);
@@ -207,6 +221,11 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
               menuReceived = true;
               if (lookupTimer) { clearTimeout(lookupTimer); lookupTimer = null; }
               setMenu(nextMenu);
+              if (nextMenu.storeName?.trim()) {
+                const name = nextMenu.storeName.trim().slice(0, 120);
+                setDisplayStoreName(name);
+                try { localStorage.setItem(`orangepos-peer-store-name:${peerId}`, name); } catch { /* cache is optional */ }
+              }
               setConnectionLabel("已連線");
               setHostMessage("");
               return;
@@ -499,7 +518,7 @@ export function CustomerOrderWebView({ peerIdOverride }: { peerIdOverride?: stri
         <View style={styles.header}>
           <View style={styles.headerTitleBlock}>
             <Text style={styles.eyebrow}>線上點餐</Text>
-            <Text style={styles.storeName}>{menu?.storeName || (peerId ? `分店 ${peerId}` : "店家菜單")}</Text>
+            <Text style={styles.storeName}>{displayStoreName || menu?.storeName || "店家菜單"}</Text>
             <Text style={styles.connectionLabel}>{connectionLabel}</Text>
           </View>
           <Pressable accessibilityRole="button" onPress={() => { setMenu(null); setRetryKey((value) => value + 1); }} style={styles.outlineButton}>

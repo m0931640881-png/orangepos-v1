@@ -297,3 +297,12 @@ Android printer Expo config plugin 於每次原生預建置保證網路（INTERN
 HQ 只在分店狀態為 online 時啟用「遠端改菜單」，透過 PeerJS 傳送帶協定版本、分店 ID、配對金鑰及 request ID 的 `GET_MENU`，取得分類、全部商品（含停用品）及客製群組／選項 JSON，不包含訂單、付款或商家其他設定。HQ modal 可新增／刪除商品、分類、群組與選項，並修改名稱、分類、價格、啟用狀態及商品—客製群組關聯；按「推送更新至分店」時送出 `UPDATE_MENU`。
 
 Web 與 Android host 僅接受已通過 `HQ_HELLO` 配對驗證的連線。兩端對協定版本、request ID、訊息大小上限及完整菜單關聯 schema 做驗證；任何欄位／ID／價格／引用錯誤都拒絕整包更新，並回覆 ACK 或錯誤。分店在保存成功前不改 UI；保存時以最新 PosState 為底，只替換 categories、products、groups，保持商家、付款、印表機等設定、其他欄位和所有舊訂單快照不變。保存成功後透過既有狀態更新入口立即刷新 POS 商品畫面，並提示「總部已更新本店菜單」。PeerJS 原生 adapter 對 Android APK 提供 host，HQ 仍使用 Web PeerJS client；PeerJS protocol 與 SDK 58 WebRTC plugin 組合要待 Dashboard build／實機連線確認。
+
+## 總部建立分店與首次開通（2026-12-05）
+
+HQ 看板以既有本機分店清單為基礎新增帳號建立表單，按固定專案演算法按分店 ID 產生 6 位英數開通碼及可掃描 QR；卡片保存並展示碼、複製入口及預設關閉的線上點餐授權。總部欲望狀態先寫本機清單，再在已配對 PeerJS 連線發送版本化 UPDATE_AUTH；分店驗證 branch ID、HQ 配對金鑰與 revision，保存設定後才 ACK。離線時保留 HQ 本機最新版，下次巡店 PING_STATUS 再補發。
+
+分店全域 BranchIdentityGate 位於 LicenseGate 外層；新安裝需輸入 ID/碼或掃描 QR，成功後將 identity 與啟用標記持久保存並略過舊日期碼 gate。為避免升級既有裝置被鎖死，僅保留已存在的本機舊啟用標記之遷移放行。原生分店身份可保存，但既有 PeerJS host 明確為 Web-only，因此在原生 PeerJS transport 完成前不得把 UPDATE_AUTH 描述為已同步至 APK。固定共享密鑰雜湊只屬可被反編譯的低強度本機門檻，不是可信安全授權；不得作為不可繞過授權的宣稱。
+
+## PeerJS 閒置保活與重連（2026-12-05）
+既有 PeerJS host 只在 PeerOrderingPanel.web；原生 PeerOrderingPanel 明確不支援 PeerJS。對現存 Web peer constructors 設定 pingInterval=10000，已建立資料通道兩端 HEARTBEAT/15s，分店 peer 每 5 秒檢查 signaling disconnected 狀態，呼叫 reconnect；連續失敗最多三次後以固定 branch ID 重新建構 peer instance。拆除 timers/listeners 時必須隨連線及 effect dispose 清理。Foreground Service 模組雖為 LAN 點餐存在，與 Web-only PeerJS 無關；不得因 manifest 註冊就宣稱 APK 的 WebRTC 背景保活已實現。Android 背景 JS/WebRTC 需真機且 Android lifecycle 驗收。

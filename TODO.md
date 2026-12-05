@@ -274,3 +274,17 @@
 - [x] 顯示匯入列預覽、新增／更新數量及紅字列號錯誤；格式錯誤或重複商品列時不套用部分菜單。支援覆蓋整份菜單與保留並追加／更新兩種模式；確認套用後沿用既有「推送更新至分店」與 `UPDATE_MENU`／`PeerEditableMenu` payload，沒有變更協定版本或需重裝 APK 的資料結構。
 - [x] 客人 QR 預設網域改為 `https://orangepos.m0931640881.workers.dev`，Web 主機 QR 確實使用共用 URL helper 產生連結。
 - [x] 已完成 TypeScript 檢查、全套測試（364 passed、1 skipped）、`git diff --check` 與 Expo Web export；靜態網站 ZIP 已重建為 `/home/ubuntu/orangepos-cloudflare-web-2026-12-05.zip`（42 個檔案、`index.html` 位於 ZIP 根目錄，bundle 含完整指定網域），供使用者自行更新 Cloudflare。此工作僅產生可下載檔案，並未部署正式網站。
+
+## 總部建立分店帳號與首次開通（2026-12-05）
+- [ ] HQ 看板新增帳號建立：輸入有效唯一分店 ID 與店名，按固定共享密鑰雜湊為 ID 產生確定性的 6 位英數碼及含 ID／店名／開通碼的 QR；卡片顯示帳號、開通碼及複製控制，線上掃碼點餐授權預設關閉；帳號與授權設定保存於 HQ 本機清單並可匯出／匯入。
+- [ ] HQ 授權開關以版本號保存最新意圖；PeerJS PING_STATUS 成功回覆時，以已配對通道即時送 UPDATE_AUTH，離線變更不可丟失，下一次巡店／PING 時補送最新 revision；分店拒絕錯誤身分、錯誤 HQ key、無效欄位及過期 revision，先安全保存授權再回 ACK。
+- [ ] 新裝置首次啟動全螢幕封鎖所有 POS 畫面，提供分店 ID、開通碼、掃描總部 QR、驗證並開通；ID／碼錯誤時顯示「帳號或開通驗證碼錯誤，請向總部確認」；成功後永久保存 identity／開通狀態並解鎖。已持有舊日期碼啟用標記的升級裝置不得被意外鎖住；成功的新開通需略過舊日期碼 LicenseGate。
+- [ ] 原生 Android 相機 QR 掃描採 Expo SDK 相容相機／掃碼模組及必要權限，手動輸入仍可用；Web 靜態版與 Android APK 各自按平台保存身分，開通 QR 只自動填入表單，不繞過相同驗證。
+- [ ] 完成演算法、QR parse、Gate/遷移、HQ 持久化授權、PeerJS UPDATE_AUTH 與重連補發測試；執行 `pnpm check`、`pnpm test`、`git diff --check`、`CI=1 pnpm build:web`，確認靜態 ZIP 根目錄有 `index.html` 且客人網址基底仍為 `https://orangepos.m0931640881.workers.dev`。
+- [ ] Android APK 由 Dashboard Mobile → Android → APK → `tablet-apk` 實際建置後才提供；未有建置結果不得聲稱 APK 已產生。Native QR/身分保存須實機驗收。Native PeerJS host/remote auth transport 目前未整合：未完成前不得聲稱 APK 接收 UPDATE_AUTH；不得部署正式網站。
+- [ ] 固定共享密鑰置於客戶端可被抽取或 patch；六位碼只是低強度防誤用門檻，不能宣稱防反編譯、防偽造或防篡改授權。
+
+## PeerJS 閒置保活與斷線重連
+- [ ] Peer 初始化明確設定 signaling pingInterval 10000；HQ 與分店建立的開啟中 PeerJS 資料通道兩端每 15 秒互送 `{ type: 'HEARTBEAT' }`，接收端忽略該控制封包不視為非法訂單。
+- [ ] 分店 host 每 5 秒檢查 peer disconnected/destroyed；disconnected 時 peer.reconnect，三次仍失敗或 destroyed 時清理舊 peer、以原 branch ID 重建並重新註冊；component 卸載時清除 watchdog/heartbeat timers、連線及 listeners。
+- [ ] 原生分店 APK 目前沒有 PeerJS host，前景服務現有用途是 LAN 訂單；須把此限制列入交付，除非完成 Native PeerJS host、通知服務整合及 Android 真機背景驗收，不可稱 APK 已具 WebRTC 背景保活。

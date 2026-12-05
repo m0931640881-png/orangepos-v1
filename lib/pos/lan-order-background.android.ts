@@ -19,7 +19,7 @@ export async function startLanOrderBackgroundService(
       while (BackgroundService.isRunning()) await delay(5000);
     }, {
       taskName: "OrangePOSLocalOrders",
-      taskTitle: "橘點 POS 掃碼點餐服務",
+      taskTitle: "橘點 POS 接單服務運作中",
       taskDesc: "同 Wi‑Fi 訂單接收中；開啟 POS 可查看及收銀",
       taskIcon: { name: "ic_launcher", type: "mipmap" },
       color: "#F15A24",

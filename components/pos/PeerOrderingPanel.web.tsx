@@ -85,6 +85,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   const [branchNameDraft, setBranchNameDraft] = useState("");
   const [thresholdText, setThresholdText] = useState(() => String(state.peerOrderingSettings?.cashHiddenAtAmount ?? ""));
   const [hostState, setHostState] = useState<HostState>("disabled");
+  const [watchdogGeneration, setWatchdogGeneration] = useState(0);
   const [peerId, setPeerId] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [bindingQrDataUrl, setBindingQrDataUrl] = useState("");
@@ -217,10 +218,28 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     setHostState("starting");
     setHostError("");
     let disposed = false;
-    const peer = new Peer(branch.branchId, { config: createPeerRtcConfig() }); // Keep the fixed ID; never fall back to random.
+    const peer = new Peer(branch.branchId, { config: createPeerRtcConfig(), pingInterval: 10_000 } as never); // Keep the fixed ID; never fall back to random.
     peerRef.current = peer;
+    let reconnectAttempts = 0;
+    let awaitingReconnect = false;
+    let restarting = false;
+    const watchdog = window.setInterval(() => {
+      if (disposed || restarting) return;
+      if (peer.destroyed) { restarting = true; setWatchdogGeneration((value) => value + 1); return; }
+      if (!peer.disconnected) return;
+      if (awaitingReconnect) { awaitingReconnect = false; reconnectAttempts += 1; }
+      if (reconnectAttempts >= 3) {
+        restarting = true;
+        try { peer.destroy(); } catch { /* force a fresh fixed-ID registration */ }
+        setWatchdogGeneration((value) => value + 1);
+        return;
+      }
+      try { peer.reconnect(); awaitingReconnect = true; } catch { reconnectAttempts += 1; }
+    }, 5_000);
 
     peer.on("open", (id) => {
+      reconnectAttempts = 0;
+      awaitingReconnect = false;
       if (disposed) return;
       if (id !== branch.branchId) {
         setHostState("error");
@@ -235,6 +254,12 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     peer.on("connection", (connection) => {
       if (disposed) { connection.close(); return; }
       connectionsRef.current.add(connection);
+      let heartbeatTimer: number | undefined;
+      connection.on("open", () => {
+        heartbeatTimer = window.setInterval(() => {
+          if (connection.open) { try { connection.send({ type: "HEARTBEAT" } satisfies PeerProtocolMessage); } catch { /* closed channel */ } }
+        }, 15_000);
+      });
       connection.on("data", (raw) => {
         let record: Record<string, unknown> | null = null;
         try {
@@ -254,6 +279,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
           try { connection.send({ type: "HOST_STATUS", message: "訊息格式無效；請重新整理顧客點餐頁。" } satisfies PeerProtocolMessage); } catch { /* disconnected guest */ }
           return;
         }
+        if (record.type === "HEARTBEAT") return;
         if (record.type === "HQ_HELLO" || record.type === "PING_STATUS") {
           const currentIdentity = identityRef.current;
           if (!currentIdentity || record.protocolVersion !== PEER_PROTOCOL_VERSION || record.branchId !== currentIdentity.branchId || record.hqKey !== currentIdentity.hqKey) {
@@ -355,6 +381,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
         })();
       });
       const removeConnection = () => {
+        if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer);
         connectionsRef.current.delete(connection);
         authorizedHqConnectionsRef.current.delete(connection);
         for (const [requestId, clients] of orderConnectionsRef.current) {
@@ -368,7 +395,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     peer.on("disconnected", () => {
       if (disposed) return;
       setHostState("disconnected");
-      setHostError("PeerJS 公開訊號服務連線中斷；可嘗試重新連線或重新載入此面板。");
+      setHostError("PeerJS 訊號服務中斷；看門狗正在嘗試自動重連。");
     });
     peer.on("error", (cause) => {
       if (disposed) return;
@@ -381,6 +408,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
 
     return () => {
       disposed = true;
+      window.clearInterval(watchdog);
       for (const connection of connectionsRef.current) {
         try { connection.close(); } catch { /* best effort cleanup */ }
       }
@@ -389,12 +417,12 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
       try { peer.destroy(); } catch { /* already destroyed */ }
       if (peerRef.current === peer) peerRef.current = null;
     };
-  }, [settings.enabled, identity?.branchId]);
+  }, [settings.enabled, identity?.branchId, watchdogGeneration]);
 
   useEffect(() => { if (settings.enabled && hostState === "online") shareMenu(); }, [state, identity?.displayName, settings.enabled, hostState, shareMenu]);
 
   const link = peerId && identity
-    ? buildPeerCustomerUrl(identity.branchId)
+    ? buildPeerCustomerUrl(identity.branchId, identity.displayName)
     : "";
   useEffect(() => {
     let cancelled = false;

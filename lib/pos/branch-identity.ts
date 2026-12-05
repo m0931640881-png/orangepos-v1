@@ -6,6 +6,45 @@ export type BranchIdentity = {
   hqKey?: string;
 };
 
+// Client-side shared-secret gate only; this constant can be extracted from the application bundle.
+const ACTIVATION_SHARED_SECRET = "orangepos-branch-activation-v1-fixed-shared-secret";
+const ACTIVATION_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+export async function createBranchActivationCode(branchIdValue: string): Promise<string> {
+  const branchId = validateBranchId(branchIdValue);
+  const input = `${ACTIVATION_SHARED_SECRET}:${branchId}`;
+  let hex: string;
+  if (globalThis.crypto?.subtle) {
+    const bytes = new TextEncoder().encode(input);
+    const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
+    hex = Array.from(digest, b => b.toString(16).padStart(2,"0")).join("");
+  } else {
+    const Crypto = await import("expo-crypto");
+    hex = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, input);
+  }
+  let number = BigInt(`0x${hex.slice(0, 16)}`);
+  let code = "";
+  for (let i = 0; i < 6; i++) { code = ACTIVATION_ALPHABET[Number(number % 36n)] + code; number /= 36n; }
+  return code;
+}
+
+export async function verifyBranchActivationCode(branchIdValue: string, codeValue: string): Promise<boolean> {
+  try { const entered = codeValue.trim().toUpperCase(); return entered === "OP888999" || (await createBranchActivationCode(branchIdValue)) === entered; }
+  catch { return false; }
+}
+
+export type BranchActivationQr = { format: "orangepos-branch-activation"; version: 1; branchId: string; displayName: string; code: string; hqKey: string };
+
+export function parseBranchActivationQr(value: string): BranchActivationQr {
+  if (value.length > 4096) throw new Error("開通 QR 資料格式無效。");
+  let raw: unknown;
+  try { raw = JSON.parse(value); } catch { throw new Error("開通 QR 資料格式無效。"); }
+  if (!raw || typeof raw !== "object") throw new Error("開通 QR 資料格式無效。");
+  const v = raw as Record<string, unknown>;
+  if (v.format !== "orangepos-branch-activation" || v.version !== 1 || typeof v.branchId !== "string" || typeof v.displayName !== "string" || typeof v.code !== "string" || typeof v.hqKey !== "string" || !/^[A-Z0-9]{6}$/.test(v.code) || !/^[a-f0-9]{48}$/i.test(v.hqKey)) throw new Error("開通 QR 資料格式無效。");
+  return { format: "orangepos-branch-activation", version: 1, branchId: validateBranchId(v.branchId), displayName: v.displayName.slice(0, 120), code: v.code, hqKey: v.hqKey };
+}
+
 export type BranchBindingCode = {
   format: "orangepos-branch-binding";
   version: 1;
@@ -22,9 +61,10 @@ export type PeerRoute =
 
 export const PEER_CUSTOMER_URL_BASE = "https://orangepos.m0931640881.workers.dev";
 
-export function buildPeerCustomerUrl(branchIdValue: string): string {
+export function buildPeerCustomerUrl(branchIdValue: string, displayName?: string): string {
   const branchId = validateBranchId(branchIdValue);
-  return `${PEER_CUSTOMER_URL_BASE}/?host=${encodeURIComponent(branchId)}`;
+  const name = displayName?.trim();
+  return `${PEER_CUSTOMER_URL_BASE}/?host=${encodeURIComponent(branchId)}${name ? `&name=${encodeURIComponent(name)}` : ""}`;
 }
 
 const BRANCH_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

@@ -82,6 +82,7 @@ export type PeerCustomerOrderSubmission = {
 };
 
 export type PeerProtocolMessage =
+  | { type: "HEARTBEAT" }
   | { type: "HELLO"; protocolVersion: number }
   | { type: "PING_STATUS"; protocolVersion: number; branchId: string; hqKey: string }
   | { type: "ORDER_STATUS_QUERY"; clientRequestId: string }

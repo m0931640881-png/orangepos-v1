@@ -6,6 +6,8 @@ import { assertPeerMessageSize, PEER_PROTOCOL_VERSION, validatePeerEditableMenu,
 import { createPeerRtcConfig } from "@/lib/pos/peer-network";
 import { PeerRemoteMenuEditor } from "@/components/pos/PeerRemoteMenuEditor.web";
 import { createHqPasswordRecord, parseHqBranchList, serializeHqBranchList, verifyHqPassword, type HqPasswordRecord } from "@/lib/pos/hq-local-security";
+import QRCode from "react-native-qrcode-svg";
+import { createBranchActivationCode, validateBranchId } from "@/lib/pos/branch-identity";
 
 const STORAGE_KEY = "orangepos-hq-branch-bindings-v1";
 const AUTH_KEY = "orangepos-hq-local-auth-v1";
@@ -54,6 +56,9 @@ function asStatus(value: unknown, expectedId: string): PeerBranchStatus | null {
 export function PeerHqDashboard() {
   const [branches, setBranches] = useState<BranchIdentity[]>(readBindings);
   const [bindingText, setBindingText] = useState("");
+  const [newBranchId, setNewBranchId] = useState("");
+  const [newBranchName, setNewBranchName] = useState("");
+  const [accountCards, setAccountCards] = useState<Record<string, {code:string; qr:string; authorized:boolean}>>(()=>{try{return JSON.parse(localStorage.getItem("orangepos-hq-activation-accounts-v1")||"{}")}catch{return {}}});
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -71,7 +76,7 @@ export function PeerHqDashboard() {
   const [menuBusy, setMenuBusy] = useState(false);
   const [menuError, setMenuError] = useState("");
   const [menuNotice, setMenuNotice] = useState("");
-  const menuSessionRef = useRef<{ peer: Peer; connection: DataConnection; branch: BranchIdentity; pendingRequestId?: string; pendingResolve?: () => void; pendingReject?: (error: Error) => void } | null>(null);
+  const menuSessionRef = useRef<{ peer: Peer; connection: DataConnection; branch: BranchIdentity; heartbeatTimer?: number; pendingRequestId?: string; pendingResolve?: () => void; pendingReject?: (error: Error) => void } | null>(null);
 
   const submitPassword = async () => {
     setAuthBusy(true); setAuthError("");
@@ -138,6 +143,22 @@ export function PeerHqDashboard() {
     }
   }, []);
 
+  const createAccount = async () => {
+    try {
+      const branchId = validateBranchId(newBranchId);
+      const displayName = newBranchName.trim(); if (!displayName) throw new Error("請輸入分店名稱。");
+      if (branches.some((b) => b.branchId === branchId)) throw new Error("此分店 ID 已存在。");
+      const bytes = crypto.getRandomValues(new Uint8Array(24)); const hqKey = Array.from(bytes, b=>b.toString(16).padStart(2,"0")).join("");
+      const activationCode = await createBranchActivationCode(branchId);
+      const identity = {branchId,displayName,hqKey};
+      const qr = JSON.stringify({format:"orangepos-branch-activation",version:1,branchId,displayName,code:activationCode,hqKey});
+      const nextAccounts={...accountCards,[branchId]:{code:activationCode,qr,authorized:false}};
+      setAccountCards(nextAccounts);localStorage.setItem("orangepos-hq-activation-accounts-v1",JSON.stringify(nextAccounts));
+      setBranches(current=>{const next=[...current,identity].sort((a,b)=>a.branchId.localeCompare(b.branchId));persistBindings(next);return next;});
+      setNewBranchId("");setNewBranchName("");setNotice(`已建立 ${branchId} 帳號；線上點餐授權預設關閉。`);setError("");
+    } catch(e){setError(e instanceof Error?e.message:"建立分店帳號失敗。");}
+  };
+
   const scanBindingImage = () => {
     const detectorConstructor = (window as BarcodeWindow).BarcodeDetector;
     if (!detectorConstructor || typeof createImageBitmap !== "function") {
@@ -194,7 +215,7 @@ export function PeerHqDashboard() {
     setConnectionState(Object.fromEntries(branches.map((branch) => [branch.branchId, { state: "checking" } satisfies BranchConnection])));
     let peer: Peer | null = null;
     try {
-      peer = new Peer({ config: createPeerRtcConfig() });
+      peer = new Peer({ config: createPeerRtcConfig(), pingInterval: 10_000 } as never);
       await new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => reject(new Error("無法連上 PeerJS 訊號服務，請檢查網路後重試。")), 8000);
         peer!.once("open", () => { window.clearTimeout(timeout); resolve(); });
@@ -255,6 +276,7 @@ export function PeerHqDashboard() {
   const closeMenuSession = () => {
     const session = menuSessionRef.current;
     menuSessionRef.current = null;
+    if (session?.heartbeatTimer !== undefined) window.clearInterval(session.heartbeatTimer);
     try { session?.connection.close(); } catch { /* best-effort cleanup */ }
     try { session?.peer.destroy(); } catch { /* best-effort cleanup */ }
   };
@@ -264,7 +286,7 @@ export function PeerHqDashboard() {
     const hqKey = branch.hqKey;
     if (!hqKey) { setMenuError("此分店缺少 HQ 配對金鑰，請重新匯入綁定碼。"); return; }
     closeMenuSession(); setMenuBusy(true); setMenuError(""); setMenuNotice(""); setEditorMenu(null);
-    const peer = new Peer({ config: createPeerRtcConfig() });
+    const peer = new Peer({ config: createPeerRtcConfig(), pingInterval: 10_000 } as never);
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = window.setTimeout(() => reject(new Error("PeerJS signaling 連線逾時，請重新檢查分店狀態。")), 10_000);
@@ -276,6 +298,7 @@ export function PeerHqDashboard() {
         let timer = window.setTimeout(() => reject(new Error("分店未在時限內回傳菜單。請確認主機在線及 HQ 綁定碼正確。")), 15_000);
         let statusReceived = false;
         const requestId = `hq-get-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        let heartbeatTimer: number | undefined;
         connection.on("open", () => {
           try {
             const hello: PeerProtocolMessage = { type: "HQ_HELLO", protocolVersion: PEER_PROTOCOL_VERSION, branchId: branch.branchId, hqKey };
@@ -300,10 +323,12 @@ export function PeerHqDashboard() {
             }
           } catch (cause) { window.clearTimeout(timer); reject(cause instanceof Error ? cause : new Error("分店菜單回覆格式無效。")); }
         });
-        connection.on("error", (cause) => { window.clearTimeout(timer); reject(cause instanceof Error ? cause : new Error("PeerJS 菜單連線失敗。")); });
-        connection.on("close", () => { window.clearTimeout(timer); reject(new Error("分店已中斷連線。")); });
+        connection.on("error", (cause) => { if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer); window.clearTimeout(timer); reject(cause instanceof Error ? cause : new Error("PeerJS 菜單連線失敗。")); });
+        connection.on("close", () => { if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer); window.clearTimeout(timer); reject(new Error("分店已中斷連線。")); });
+        connection.on("data", (raw) => { try { const packet=(typeof raw==="string"?JSON.parse(raw):raw) as {type?:string}; if(packet?.type==="HEARTBEAT") return; } catch { /* normal handler validates payload */ } });
       });
-      menuSessionRef.current = { peer, connection, branch };
+      const heartbeatTimer = window.setInterval(() => { if(connection.open) { try { connection.send({type:"HEARTBEAT"}); } catch { /* channel closure listener handles teardown */ } } }, 15_000);
+      menuSessionRef.current = { peer, connection, branch, heartbeatTimer };
       connection.on("data", (raw) => {
         try {
           assertPeerMessageSize(raw);
@@ -387,6 +412,21 @@ export function PeerHqDashboard() {
       </View>
       {!!notice && <Text accessibilityLiveRegion="polite" style={s.notice}>{notice}</Text>}
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+    </View>
+
+    <View style={s.card}>
+      <Text style={s.sectionTitle}>建立分店帳號</Text>
+      <TextInput value={newBranchId} onChangeText={setNewBranchId} placeholder="分店 ID，例如 op-a-001" autoCapitalize="none" style={s.input}/>
+      <TextInput value={newBranchName} onChangeText={setNewBranchName} placeholder="分店名稱" style={s.input}/>
+      <Pressable accessibilityRole="button" onPress={()=>void createAccount()} style={[s.button,s.primary]}><Text style={s.primaryText}>建立帳號並產生開通碼</Text></Pressable>
+      {branches.filter(b=>accountCards[b.branchId]).map(branch=>{const account=accountCards[branch.branchId];return <View key={`activation-${branch.branchId}`} style={s.branchCard}>
+        <Text style={s.sectionTitle}>{branch.displayName} · {branch.branchId}</Text>
+        <Text style={s.branchId}>開通驗證碼：{account.code}</Text>
+        <View style={s.actions}><Pressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.code)}><Text style={s.buttonText}>複製開通碼</Text></Pressable><Pressable style={s.button} onPress={()=>void navigator.clipboard?.writeText(account.qr)}><Text style={s.buttonText}>複製 QR 資料</Text></Pressable></View>
+        <QRCode value={account.qr} size={150}/>
+        <Pressable style={s.button} onPress={()=>{const next={...accountCards,[branch.branchId]:{...account,authorized:!account.authorized}};setAccountCards(next);localStorage.setItem("orangepos-hq-activation-accounts-v1",JSON.stringify(next));}}><Text style={s.buttonText}>線上掃碼點餐授權：{account.authorized?"開啟":"關閉（預設）"}</Text></Pressable>
+        <Text style={s.hint}>授權狀態目前保存於總部此瀏覽器。分店 Native PeerJS host 尚未整合；未完成分店端 UPDATE_AUTH 接收前，勿視為 APK 即時授權已生效。</Text>
+      </View>})}
     </View>
 
     <View style={s.card}>
