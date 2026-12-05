@@ -97,12 +97,25 @@ export function sharedMenuRevisionMatches(value: unknown, expectedUpdatedAt?: nu
   return isValidSharedMenu(value) && value.updatedAt === expectedUpdatedAt;
 }
 
+function normalizedLoginIdentifier(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+export function storeMatchesLoginIdentifier(storeId: string, store: unknown, identifier: string): boolean {
+  if (!isRecord(store)) return false;
+  const account = normalizedLoginIdentifier(identifier);
+  if (!account) return false;
+  return [store.loginAccount, store.account, store.id, store.username, store.storeId, storeId]
+    .some((candidate) => normalizedLoginIdentifier(candidate) === account);
+}
+
+export function findStoreByLoginIdentifier(stores: Record<string, Record<string, unknown>>, identifier: string) {
+  return Object.entries(stores).find(([storeId, store]) => storeMatchesLoginIdentifier(storeId, store, identifier));
+}
+
 export function findStoreByCredentials(stores: Record<string, Record<string, unknown>>, username: string, password: string) {
-  const account = username.trim().toLowerCase();
-  return Object.entries(stores).find(([, store]) => typeof store.username === "string"
-    && store.username.toLowerCase() === account
-    && typeof store.password === "string"
-    && store.password === password);
+  const match = findStoreByLoginIdentifier(stores, username);
+  return match && typeof match[1].password === "string" && match[1].password === password ? match : undefined;
 }
 
 export function projectMenuOnly(menu: FirebaseSharedMenu): FirebaseSharedMenu {

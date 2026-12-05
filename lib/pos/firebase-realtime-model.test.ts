@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { seedState } from "./seed";
-import { classifyDeviceBinding, findStoreByCredentials, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, mergeRemoteMenuPreservingLocalImages, needsDefaultSharedMenu, normalizeBoundDevices, parseSharedMenuJson, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu } from "./firebase-realtime-model";
+import { classifyDeviceBinding, findStoreByCredentials, findStoreByLoginIdentifier, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, mergeRemoteMenuPreservingLocalImages, needsDefaultSharedMenu, normalizeBoundDevices, parseSharedMenuJson, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu } from "./firebase-realtime-model";
 
 const defaultMenu: FirebaseSharedMenu = {
   categories: seedState.categories,
@@ -14,6 +14,18 @@ describe("Firebase Realtime Database data model", () => {
     expect(findStoreByCredentials(stores, " northshop ", "local-pass")?.[0]).toBe("op-a-001");
     expect(findStoreByCredentials(stores, "northshop", "wrong")).toBeUndefined();
     expect(findStoreByCredentials(stores, "unknown", "local-pass")).toBeUndefined();
+  });
+
+  it("matches loginAccount, merchant id, legacy username, or database key while trimming surrounding spaces", () => {
+    const stores = {
+      "merchant-node": { id: "pos-31a-01", loginAccount: "Cashier-31", account: "legacy-account", username: "legacy-name", password: "local-pass", isActive: true },
+    };
+    expect(findStoreByLoginIdentifier(stores, " Cashier-31 ")?.[0]).toBe("merchant-node");
+    expect(findStoreByLoginIdentifier(stores, " LEGACY-ACCOUNT ")?.[0]).toBe("merchant-node");
+    expect(findStoreByLoginIdentifier(stores, " POS-31A-01 ")?.[0]).toBe("merchant-node");
+    expect(findStoreByCredentials(stores, " legacy-name ", "local-pass")?.[0]).toBe("merchant-node");
+    expect(findStoreByCredentials(stores, "merchant-node", "local-pass")?.[0]).toBe("merchant-node");
+    expect(findStoreByCredentials(stores, "Cashier-31", "wrong")).toBeUndefined();
   });
 
   it("derives online state from all active connection children", () => {

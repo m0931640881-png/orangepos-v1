@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import { getDatabase, get, onValue, onDisconnect, push, ref, remove, runTransaction, serverTimestamp, set, update } from "firebase/database";
-import { findStoreByCredentials, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, needsDefaultSharedMenu, normalizeBoundDevices, projectMenuOnly, sharedMenuRevisionMatches, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
+import { findStoreByLoginIdentifier, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, needsDefaultSharedMenu, normalizeBoundDevices, projectMenuOnly, sharedMenuRevisionMatches, storeMatchesLoginIdentifier, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
 
 export const FIREBASE_DATABASE_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
 const config = {
@@ -15,6 +15,14 @@ const config = {
 };
 const app = getApps().length ? getApp() : initializeApp(config);
 export const firebaseDatabase = getDatabase(app, FIREBASE_DATABASE_URL);
+export const FIREBASE_CONNECTION_ERROR_MESSAGE = "無法連線至 Firebase 資料庫（請檢查網路或資料庫設定）";
+export const STORE_ACCOUNT_NOT_FOUND_MESSAGE = "商家帳號不存在，請重新登入或聯絡總部。";
+export function firebaseConnectionErrorMessage(cause: unknown): string {
+  const code = cause !== null && typeof cause === "object" && "code" in cause && typeof cause.code === "string" ? cause.code : "";
+  const detail = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  const diagnostics = [code, detail].filter(Boolean).join(": ");
+  return diagnostics ? `${FIREBASE_CONNECTION_ERROR_MESSAGE}（${diagnostics}）` : FIREBASE_CONNECTION_ERROR_MESSAGE;
+}
 
 export type { FirebaseSharedMenu, FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
 
@@ -24,7 +32,7 @@ function toStoreRecord(storeId: string, raw: Record<string, unknown>): FirebaseS
     ? raw.connections as Record<string, unknown> : {};
   return {
     storeId,
-    username: typeof raw.username === "string" ? raw.username : storeId,
+    username: typeof raw.loginAccount === "string" ? raw.loginAccount : typeof raw.account === "string" ? raw.account : typeof raw.username === "string" ? raw.username : storeId,
     password: typeof raw.password === "string" ? raw.password : "",
     storeName: typeof raw.storeName === "string" ? raw.storeName : storeId,
     isActive: isStoreAccountActive(raw),
@@ -61,11 +69,11 @@ export async function createStoreAccount(input: { username: string; password: st
   const username = input.username.trim();
   const password = input.password;
   const storeName = input.storeName.trim();
-  if (!username || password.length < 4 || !storeName) throw new Error("請填寫分店名稱、登入帳號及至少 4 位登入密碼。");
+  if (!username || password.length < 4 || !storeName) throw new Error("請填寫商家名稱、登入帳號及至少 4 位登入密碼。");
   if (!Number.isSafeInteger(input.maxDevices) || input.maxDevices < 1 || input.maxDevices > 100) throw new Error("允許台數上限須為 1 到 100 的整數。");
   const storesSnapshot = await get(ref(firebaseDatabase, "stores"));
   const stores = storesSnapshot.val() as Record<string, Record<string, unknown>> | null;
-  if (Object.values(stores ?? {}).some((store) => typeof store.username === "string" && store.username.trim().toLowerCase() === username.toLowerCase())) {
+  if (Object.entries(stores ?? {}).some(([storeId, store]) => storeMatchesLoginIdentifier(storeId, store, username))) {
     throw new Error("此登入帳號已存在，請使用不同帳號。");
   }
   const baseId = key(username) || `store-${Date.now().toString(36)}`;
@@ -73,7 +81,7 @@ export async function createStoreAccount(input: { username: string; password: st
   const target = ref(firebaseDatabase, `stores/${storeId}`);
   const current = await get(target);
   if (current.exists()) throw new Error("無法產生唯一分店代碼，請稍後重試。");
-  await set(target, { storeId, username, password, storeName, max_devices: input.maxDevices, bound_devices: [], isActive: true, enableScan: false, online: false, isOpen: false, updatedAt: serverTimestamp() });
+  await set(target, { storeId, id: storeId, loginAccount: username, account: username, username, password, storeName, max_devices: input.maxDevices, bound_devices: [], isActive: true, enableScan: false, online: false, isOpen: false, updatedAt: serverTimestamp() });
 }
 
 export async function updateStoreAuthorization(storeId: string, maxDevices: number): Promise<void> {
@@ -125,7 +133,7 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
   const result = await runTransaction(storeRef, (value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
     const current = value as Record<string, unknown>;
-    if (!isStoreAccountActive(current) || typeof current.username !== "string" || current.username.trim().toLowerCase() !== username.trim().toLowerCase() || current.password !== password) return;
+    if (!isStoreAccountActive(current) || !storeMatchesLoginIdentifier(key(storeId), current, username) || current.password !== password) return;
     const devices = normalizeBoundDevices(current);
     if (devices.some((device) => device.deviceId === deviceId)) return;
     const maxDevices = Number.isSafeInteger(current.max_devices) && Number(current.max_devices) >= 1 ? Number(current.max_devices) : 1;
@@ -137,12 +145,12 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
     const boundAt = Date.now();
     const persistedDevices = nextDevices.map((device) => ({ device_id: device.deviceId, device_name: device.deviceName, bound_at: device.boundAt }));
     return { ...current, bound_devices: [...persistedDevices, { device_id: deviceId, device_name: "未命名裝置", bound_at: boundAt }], bound_device_id: deviceId, bound_device_at: boundAt };
-  });
+  }).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); });
   const latest = result.snapshot.val();
-  if (!latest || typeof latest !== "object" || Array.isArray(latest)) throw new Error("分店帳號不存在，請重新登入或聯絡總部。");
+  if (!latest || typeof latest !== "object" || Array.isArray(latest)) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
   const raw = latest as Record<string, unknown>;
-  if (!isStoreAccountActive(raw)) throw new Error("此分店帳號已停用，請聯絡總部。");
-  if (typeof raw.username !== "string" || raw.username.trim().toLowerCase() !== username.trim().toLowerCase() || raw.password !== password) throw new Error("登入資訊已變更，請重新輸入帳號密碼。");
+  if (!isStoreAccountActive(raw)) throw new Error("此商家帳號已停用，請聯絡總部。");
+  if (!storeMatchesLoginIdentifier(key(storeId), raw, username) || raw.password !== password) throw new Error("登入資訊已變更，請重新輸入商家帳號密碼。");
   const boundDevices = normalizeBoundDevices(raw);
   if (!boundDevices.some((device) => device.deviceId === deviceId)) {
     const maxDevices = Number.isSafeInteger(raw.max_devices) && Number(raw.max_devices) >= 1 ? Number(raw.max_devices) : 1;
@@ -154,20 +162,22 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
 }
 
 export async function verifyStoreAccount(username: string, password: string, deviceId: string): Promise<FirebaseStoreRecord> {
-  if (!username.trim() || !password) throw new Error("請輸入分店帳號與密碼。");
+  if (!username.trim() || !password) throw new Error("請輸入商家帳號與密碼。");
   if (!deviceId.trim()) throw new Error("本機裝置識別碼尚未準備完成，請稍後重試。");
-  const snapshot = await get(ref(firebaseDatabase, "stores"));
-  const stores = snapshot.val() as Record<string, Record<string, unknown>> | null;
-  const match = findStoreByCredentials(stores ?? {}, username, password);
-  if (!match) throw new Error("分店帳號或密碼錯誤。");
+  const snapshot = await get(ref(firebaseDatabase, "stores")).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); });
+  const stores: unknown = snapshot.val();
+  if (!stores || typeof stores !== "object" || Array.isArray(stores)) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
+  const match = findStoreByLoginIdentifier(stores as Record<string, Record<string, unknown>>, username);
+  if (!match) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
   const [storeId, raw] = match;
-  if (!isStoreAccountActive(raw)) throw new Error("此分店帳號已停用，請聯絡總部。");
+  if (typeof raw.password !== "string" || raw.password !== password) throw new Error("商家帳號或密碼錯誤");
+  if (!isStoreAccountActive(raw)) throw new Error("此商家帳號已停用，請聯絡總部。");
   return bindStoreDevice(storeId, username, password, deviceId);
 }
 
 export async function authorizeStoreDeviceChange(storeId: string, username: string, password: string, deviceId: string, masterPassword: string): Promise<FirebaseStoreRecord> {
   if (!masterPassword) throw new Error("請輸入管理員萬用密碼。");
-  const masterSnapshot = await get(ref(firebaseDatabase, "config/master_password"));
+  const masterSnapshot = await get(ref(firebaseDatabase, "config/master_password")).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); });
   const configuredMasterPassword: unknown = masterSnapshot.val();
   if (typeof configuredMasterPassword !== "string" || !configuredMasterPassword) {
     throw new Error("Firebase config/master_password 尚未設定，請聯絡總部管理員。");

@@ -1,12 +1,13 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { authorizeStoreDeviceChange, connectStorePresence, listenStoreMenu, readStoreAccountStatus, setStoreOpen, StoreDeviceAlreadyBoundError, StoreDeviceLimitError, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime.web";
+import { authorizeStoreDeviceChange, connectStorePresence, firebaseConnectionErrorMessage, listenStoreMenu, readStoreAccountStatus, setStoreOpen, StoreDeviceAlreadyBoundError, StoreDeviceLimitError, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime.web";
 import { getOrCreateDeviceId } from "@/lib/pos/device-id";
 import { withTimeout } from "@/lib/pos/timeout";
 import { clearLocalFirebaseStoreInfo, saveLocalFirebaseStoreInfo } from "@/lib/pos/firebase-store-session";
 const LOGIN_KEY = "orangepos-firebase-store-session";
 const C = { ink: "#292724", muted: "#716B64", line: "#E2DED7", orange: "#F15A24", cream: "#F6F2EB", red: "#B83D38", green: "#278052" };
+const loginErrorMessage = (cause: unknown, fallback: string) => cause instanceof Error && cause.message.includes("逾時") ? firebaseConnectionErrorMessage(cause) : cause instanceof Error ? cause.message : fallback;
 export type FirebaseSession = { store: FirebaseStoreRecord; menu: FirebaseSharedMenu | null; setOpen(value: boolean): Promise<void>; getSessionRevision(): number; isSessionRevisionCurrent(revision: number): boolean; ensureStoreActive(revision?: number): Promise<boolean>; logout(): void };
 const SessionContext = createContext<FirebaseSession | null>(null);
 export const useFirebaseStoreSession = () => useContext(SessionContext);
@@ -58,9 +59,9 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       if (!next || !next.isActive) { forceLogout("此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。"); return; }
       const allowed = next.boundDevices.length ? next.boundDevices.some((item) => item.deviceId === deviceId) : next.boundDeviceId === deviceId;
       if (!allowed) { forceLogout("此裝置的綁定已被總部或新裝置取代，POS 已自動登出。"); return; }
-      void saveLocalFirebaseStoreInfo(next).catch((cause) => setError(`分店資料本機保存失敗：${cause instanceof Error ? cause.message : "未知錯誤"}`));
+      void saveLocalFirebaseStoreInfo(next).catch((cause) => setError(`商家資料本機保存失敗：${cause instanceof Error ? cause.message : "未知錯誤"}`));
       setStore(next);
-    }, (cause) => setError(`Firebase 連線失敗：${cause.message}`));
+    }, (cause) => setError(firebaseConnectionErrorMessage(cause)));
   }, [store?.storeId, deviceId, forceLogout, isSessionRevisionCurrent]);
   useEffect(() => { if (!store) return; return listenStoreMenu(store.storeId, setMenu, (cause) => setError(`分店菜單同步失敗：${cause.message}`)); }, [store?.storeId]);
 
@@ -70,9 +71,9 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     await saveLocalFirebaseStoreInfo(record);
     setStore(record); setBoundStoreId(""); setMasterPassword(""); if (typeof localStorage !== "undefined") localStorage.setItem(LOGIN_KEY, record.storeId); setPassword(""); setNotice(`已連線至 ${record.storeName}。`);
   };
-  const login = async () => { if (busy || !deviceId) return; setBusy(true); setError(""); setNotice(""); try { await withTimeout((async () => acceptLogin(await verifyStoreAccount(username, password, deviceId)))(), 5000, "分店登入與本機授權保存"); } catch (cause) { if (cause instanceof StoreDeviceAlreadyBoundError || cause instanceof StoreDeviceLimitError) setBoundStoreId(cause.storeId); setError(cause instanceof Error ? cause.message : "商家登入失敗。"); } finally { setBusy(false); } };
-  const authorizeChange = async () => { if (busy || !deviceId || !boundStoreId) return; setBusy(true); setError(""); setNotice(""); try { await withTimeout((async () => acceptLogin(await authorizeStoreDeviceChange(boundStoreId, username, password, deviceId, masterPassword)))(), 5000, "管理員裝置授權與本機保存"); } catch (cause) { setError(cause instanceof Error ? cause.message : "換機授權失敗。"); } finally { setBusy(false); } };
-  const logout = () => { forcedLogoutRef.current = true; sessionRevisionRef.current += 1; setStore(null); setMenu(null); setBoundStoreId(""); setMasterPassword(""); try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* session still clears in memory */ } void clearLocalFirebaseStoreInfo(); setPassword(""); setNotice("已登出分店雲端帳號。"); };
+  const login = async () => { if (busy || !deviceId) return; setBusy(true); setError(""); setNotice(""); try { await withTimeout((async () => acceptLogin(await verifyStoreAccount(username, password, deviceId)))(), 5000, "商家登入與本機授權保存"); } catch (cause) { if (cause instanceof StoreDeviceAlreadyBoundError || cause instanceof StoreDeviceLimitError) setBoundStoreId(cause.storeId); setError(loginErrorMessage(cause, "商家登入失敗。")); } finally { setBusy(false); } };
+  const authorizeChange = async () => { if (busy || !deviceId || !boundStoreId) return; setBusy(true); setError(""); setNotice(""); try { await withTimeout((async () => acceptLogin(await authorizeStoreDeviceChange(boundStoreId, username, password, deviceId, masterPassword)))(), 5000, "管理員裝置授權與本機保存"); } catch (cause) { setError(loginErrorMessage(cause, "換機授權失敗。")); } finally { setBusy(false); } };
+  const logout = () => { forcedLogoutRef.current = true; sessionRevisionRef.current += 1; setStore(null); setMenu(null); setBoundStoreId(""); setMasterPassword(""); try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* session still clears in memory */ } void clearLocalFirebaseStoreInfo(); setPassword(""); setNotice("已登出商家雲端帳號。"); };
   const value = useMemo<FirebaseSession | null>(() => store ? ({ store, menu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, setOpen: async (open) => { if (!(await ensureStoreActive())) return; await withTimeout(setStoreOpen(store.storeId, open), 5000, "更新 Firebase 營業狀態"); }, logout }) : null, [store, menu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive]);
 
   if (!store) return <View style={s.root}><View style={s.card}>
@@ -86,7 +87,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     <FeedbackPressable disabled={busy || !username || !password || !deviceId} onPress={() => void login()} style={[s.button,(busy||!username||!password||!deviceId)&&s.disabled]}><Text style={s.buttonText}>{!deviceId?"準備裝置識別碼…":busy?"連線驗證中…":"登入商家 POS"}</Text></FeedbackPressable>
     <Text style={s.warning}>裝置綁定為客戶端控制，無法阻止直接操作資料庫的管理者繞過。商家帳密以明文儲存在 Firebase，任何具讀取權限者都可能看到；訂單明細及營業額不會上傳。</Text>
   </View></View>;
-  if (!store.isActive) return <View style={s.root}><Text style={s.error}>分店帳號已停用，無法使用 POS。</Text><FeedbackPressable onPress={logout} style={s.button}><Text style={s.buttonText}>返回登入</Text></FeedbackPressable></View>;
+  if (!store.isActive) return <View style={s.root}><Text style={s.error}>商家帳號已停用，無法使用 POS。</Text><FeedbackPressable onPress={logout} style={s.button}><Text style={s.buttonText}>返回登入</Text></FeedbackPressable></View>;
   return <SessionContext.Provider value={value}><View style={{ flex: 1 }}><View style={s.toolbar}><View style={s.state}><View style={[s.dot,{backgroundColor:store.online?C.green:C.red}]}/><Text style={s.toolbarTitle}>{store.storeName} · {store.online?"在線":"離線"} · {store.isOpen?"營業中":"已打烊"}</Text></View>
     <View style={s.control}><Text style={s.controlLabel}>營業</Text><Switch value={store.isOpen} onValueChange={(open)=>void value?.setOpen(open).catch((cause)=>setError(cause instanceof Error?cause.message:"營業狀態更新失敗。"))}/></View>
     <View style={s.control}><Text style={s.controlLabel}>掃碼</Text><Switch value={store.enableScan} disabled/></View><FeedbackPressable onPress={logout} style={s.logout}><Text style={s.logoutText}>登出</Text></FeedbackPressable></View>{!!error&&<Text style={s.bannerError}>{error}</Text>}{children}</View></SessionContext.Provider>;
