@@ -351,3 +351,10 @@
 - [x] 入口／商家登入及本機設定頁底部顯示 `版本：v4.0` 和 `https://orange-pos-1b2e5-default-rtdb.firebaseio.com`；已更新撤銷、離線、session／菜單快取、註冊不覆寫、授權碼本機驗證、後台新增 UI 移除等測試。
 - [x] 執行 `pnpm check`、`pnpm test -- --run`（414 passed、1 skipped）、`pnpm build:web`；Cloudflare Pages 靜態 ZIP 根目錄含 `index.html`，CRC 與 v4.0／固定資料庫 URL／註冊與離線文字已驗證。Android APK 不在 Sandbox 建置。
 - [ ] Android APK 僅在實際 Dashboard build 成功後交付；尚未執行 Mobile Dashboard build，也未產生或驗收 APK。
+
+
+## 刪除商家後可重用相同帳號（2026-12-06）
+- [x] Firebase 明確確認 `stores/{storeId}` 不存在時，前台強制登出、清除該商家的本機登入與菜單快取，切換至「建立商家帳號」模式並預填原商家 ID，提示可使用相同帳號重新建立。
+- [x] Firebase 確認商家仍存在但 `isActive !== true` 時仍阻擋登入並提示聯絡總管，不切換為註冊模式；既有註冊交易只在目標節點不存在時建立，不覆蓋任何仍存在的商家資料（包含停用帳號）。
+- [x] 新增刪除後原帳號重建流程回歸測試；`pnpm check` 通過，完整測試 59 個檔案通過、415 passed／1 個既有 skipped，`pnpm build:web` 成功；Cloudflare ZIP 已重建，根目錄含 `index.html` 且 `unzip -t` 通過。
+- [ ] Android APK 未在此工作階段建置；仍須透過 Manus Dashboard Android APK build action 產生並實際驗收。

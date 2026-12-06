@@ -40,4 +40,11 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain("catch { markOffline(); return true; }");
     expect(gate).toContain("if (!next) return; // null, empty or invalid remote data never destroys the last valid cache");
   });
+
+  it("returns a confirmed-deleted merchant to registration with the same account prefilled", () => {
+    expect(gate).toContain('if (!latest) { forceLogout(STORE_REVOKED, id, true); return false; }');
+    expect(gate).toContain('if (!confirmed) forceLogout(STORE_REVOKED, id, true);');
+    expect(gate).toContain('setMode("register"); setUsername(revokedStoreId);');
+    expect(gate).toContain("可使用相同帳號重新建立");
+  });
 });

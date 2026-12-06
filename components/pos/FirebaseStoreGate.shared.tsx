@@ -29,10 +29,14 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   useEffect(() => { if (Platform.OS !== "web") return; const sync = () => setExternal(isExternalRoute()); window.addEventListener("popstate", sync); return () => window.removeEventListener("popstate", sync); }, []);
   useEffect(() => { if (external) return; void getOrCreateDeviceId().then(setDeviceId).catch((e: unknown) => setError(e instanceof Error ? e.message : "無法建立裝置識別碼。")); }, [external]);
   const markOffline = useCallback(() => { cloudRef.current = false; setCloudOnline(false); }, []);
-  const forceLogout = useCallback((message: string, revokedStoreId?: string) => {
+  const forceLogout = useCallback((message: string, revokedStoreId?: string, deleted = false) => {
     if (revokedRef.current) return;
     revokedRef.current = true; generationRef.current += 1; sessionRevisionRef.current += 1;
-    setStore(null); setMenu(null); setError(message); setNotice("");
+    setStore(null); setMenu(null); setError(deleted ? "" : message);
+    if (deleted && revokedStoreId) {
+      setMode("register"); setUsername(revokedStoreId); setPassword(""); setAuthorizationCode("");
+      setNotice("此商家帳號已刪除，可使用相同帳號重新建立。");
+    } else setNotice("");
     try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* in-memory state is cleared */ }
     void clearLocalFirebaseStoreInfo();
     if (revokedStoreId) void removeStoreMenuCache(revokedStoreId);
@@ -48,7 +52,8 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       const latest = await withTimeout(readStoreAccountStatus(id), 5000, "確認商家狀態");
       if (!isSessionRevisionCurrent(revision)) return false;
       if (!cloudRef.current) return true;
-      if (!latest || latest.isActive !== true) { forceLogout(STORE_REVOKED, id); return false; }
+      if (!latest) { forceLogout(STORE_REVOKED, id, true); return false; }
+      if (latest.isActive !== true) { forceLogout(STORE_REVOKED, id); return false; }
       const safe = { ...latest, password: "" };
       void saveLocalFirebaseStoreInfo(safe).catch(() => undefined);
       setStore(safe); return true;
@@ -100,7 +105,11 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     return connectStorePresence(id, (next) => {
       if (!isSessionRevisionCurrent(revision) || !cloudRef.current) return;
       if (!next || !next.isActive) {
-        void readStoreAccountStatus(id).then((confirmed) => { if (cloudRef.current && (!confirmed || !confirmed.isActive)) forceLogout(STORE_REVOKED, id); }).catch(() => markOffline());
+        void readStoreAccountStatus(id).then((confirmed) => {
+          if (!cloudRef.current) return;
+          if (!confirmed) forceLogout(STORE_REVOKED, id, true);
+          else if (!confirmed.isActive) forceLogout(STORE_REVOKED, id);
+        }).catch(() => markOffline());
         return;
       }
       const safe = { ...next, password: "" };
