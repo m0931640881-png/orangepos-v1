@@ -29,9 +29,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Build Android APK
+      - name: Generate debug keystore & Build APK
         working-directory: android
         run: |
+          keytool -genkeypair -v -storetype PKCS12 -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           chmod +x gradlew
           ./gradlew assembleDebug
 
