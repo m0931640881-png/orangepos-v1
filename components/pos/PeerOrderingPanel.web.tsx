@@ -33,13 +33,15 @@ import {
 } from "@/lib/pos/peer-ordering-report";
 import { formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { getWebPrinterSupport, requestWebSerialPrinter, requestWebUsbPrinter, type WebPrinterSession } from "@/lib/pos/web-printer";
-import { buildPeerCustomerUrl, createBranchBindingCode, formatPeerRegistrationError, type BranchIdentity } from "@/lib/pos/branch-identity";
-import { getActiveBranchIdentity, saveBranchIdentityAsync } from "@/lib/pos/branch-identity-store";
+import { buildPeerCustomerUrl, createBranchBindingCode, createMerchantPeerIdentity, formatPeerRegistrationError, type BranchIdentity } from "@/lib/pos/branch-identity";
+import { getActiveBranchIdentity } from "@/lib/pos/branch-identity-store";
 import { createPeerBranchStatus } from "@/lib/pos/peer-ordering";
 import { createPeerRtcConfig, splitPeerMenuSnapshot } from "@/lib/pos/peer-network";
 
 export type PeerOrderingPanelProps = {
   state: PosState;
+  merchantIdentity: { storeId: string; storeName: string };
+  scanAuthorized: boolean;
   visible?: boolean;
   onSaveSettings(settings: PeerOrderingSettings): Promise<void>;
   onSubmitOrder(submission: PeerCustomerOrderSubmission): Promise<Order>;
@@ -66,8 +68,10 @@ const errorText = (cause: unknown) => cause instanceof Error ? cause.message : S
 const localDateString = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const asRecord = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
-function sendCustomerMenu(connection: DataConnection, state: PosState, displayName?: string) {
-  const transfer = splitPeerMenuSnapshot(createPeerMenuSnapshot(state, displayName));
+function sendCustomerMenu(connection: DataConnection, state: PosState, displayName?: string, allowOrders = true) {
+  const menu = createPeerMenuSnapshot(state, displayName);
+  menu.acceptingOrders = menu.acceptingOrders && allowOrders;
+  const transfer = splitPeerMenuSnapshot(menu);
   const message: PeerProtocolMessage = { type: "MENU", menu: transfer.menu };
   assertPeerMessageSize(message);
   connection.send(message);
@@ -81,10 +85,14 @@ function sendCustomerMenu(connection: DataConnection, state: PosState, displayNa
   }
 }
 
-export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConfirmPayment, onUpdateFulfillment, onExportBackup, onImportBackup, onApplyRemoteMenu }: PeerOrderingPanelProps) {
+export function PeerOrderingPanel({ state, merchantIdentity, scanAuthorized, onSaveSettings, onSubmitOrder, onConfirmPayment, onUpdateFulfillment, onExportBackup, onImportBackup, onApplyRemoteMenu }: PeerOrderingPanelProps) {
   const [settings, setSettings] = useState<PeerOrderingSettings>(() => normalizePeerPaymentSettings(state.peerOrderingSettings ?? createDefaultPeerOrderingSettings()));
-  const [identity, setIdentity] = useState<BranchIdentity | null>(() => getActiveBranchIdentity());
-  const [branchNameDraft, setBranchNameDraft] = useState("");
+  const [cachedPairingIdentity] = useState<BranchIdentity | null>(() => getActiveBranchIdentity());
+  const identityResult = useMemo(() => {
+    try { return { identity: createMerchantPeerIdentity(merchantIdentity.storeId, merchantIdentity.storeName, cachedPairingIdentity), error: "" }; }
+    catch (cause) { return { identity: null, error: errorText(cause) }; }
+  }, [cachedPairingIdentity, merchantIdentity.storeId, merchantIdentity.storeName]);
+  const identity = identityResult.identity;
   const [thresholdText, setThresholdText] = useState(() => String(state.peerOrderingSettings?.cashHiddenAtAmount ?? ""));
   const [hostState, setHostState] = useState<HostState>("disabled");
   const [watchdogGeneration, setWatchdogGeneration] = useState(0);
@@ -103,12 +111,14 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   const submitRef = useRef(onSubmitOrder);
   const applyMenuRef = useRef(onApplyRemoteMenu);
   const settingsRef = useRef(settings);
+  const scanAuthorizedRef = useRef(scanAuthorized);
   const orderConnectionsRef = useRef(new Map<string, Set<DataConnection>>());
   const lastBroadcastStatusRef = useRef(new Map<string, string>());
   const autoPrintedOrderIdsRef = useRef(new Set<string>());
   const peerRef = useRef<Peer | null>(null);
   const identityRef = useRef(identity);
   identityRef.current = identity;
+  scanAuthorizedRef.current = scanAuthorized;
   const connectionsRef = useRef(new Set<DataConnection>());
   const authorizedHqConnectionsRef = useRef(new Set<DataConnection>());
   const printerRef = useRef<WebPrinterSession | null>(null);
@@ -177,15 +187,14 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   const shareMenu = useCallback(() => {
     for (const connection of connectionsRef.current) {
       if (connection.open) {
-        try { sendCustomerMenu(connection, stateRef.current, identityRef.current?.displayName); }
+        try { sendCustomerMenu(connection, stateRef.current, identityRef.current?.displayName, scanAuthorizedRef.current && settingsRef.current.enabled); }
         catch (cause) { setHostError(`更新顧客菜單失敗：${errorText(cause)}`); }
       }
     }
   }, []);
 
-  useEffect(() => { setBranchNameDraft(identity?.displayName ?? ""); }, [identity?.displayName]);
   useEffect(() => {
-    if (!settings.enabled) { setWakeLockLabel("主機未啟用"); return; }
+    if (!settings.enabled || !scanAuthorized) { setWakeLockLabel(scanAuthorized ? "主機未啟用" : "總部尚未開通掃碼點餐權限"); return; }
     let disposed = false;
     let lock: { release(): Promise<void>; addEventListener?(name: string, handler: () => void): void } | null = null;
     const wake = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<typeof lock> } }).wakeLock;
@@ -198,11 +207,11 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     const visibility = () => { if (document.visibilityState === "visible") void acquire(); };
     void acquire(); document.addEventListener("visibilitychange", visibility);
     return () => { disposed = true; document.removeEventListener("visibilitychange", visibility); if (lock) void lock.release().catch(() => undefined); };
-  }, [settings.enabled]);
+  }, [settings.enabled, scanAuthorized]);
 
 
   useEffect(() => {
-    if (!settings.enabled) {
+    if (!settings.enabled || !scanAuthorized) {
       setHostState("disabled");
       setPeerId("");
       setQrDataUrl("");
@@ -213,7 +222,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     const branch = identityRef.current;
     if (!branch) {
       setHostState("error");
-      setHostError("尚未設定本機分店帳號，請先完成安裝後的分店 ID 設定。");
+      setHostError(identityResult.error ? `目前登入商家 ID 無法作為 PeerJS 固定 ID：${identityResult.error}` : "登入商家 POS 後會自動帶入商家帳號。");
       return;
     }
 
@@ -289,7 +298,9 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
             return;
           }
           if (record.type === "HQ_HELLO") authorizedHqConnectionsRef.current.add(connection);
-          const response: PeerProtocolMessage = { type: "BRANCH_STATUS", status: createPeerBranchStatus(stateRef.current, currentIdentity) };
+          const status = createPeerBranchStatus(stateRef.current, currentIdentity);
+          status.acceptingOrders = status.acceptingOrders && scanAuthorizedRef.current && settingsRef.current.enabled;
+          const response: PeerProtocolMessage = { type: "BRANCH_STATUS", status };
           try { connection.send(response); } catch (cause) { setHostError(`無法回覆 HQ 巡店狀態：${errorText(cause)}`); }
           return;
         }
@@ -338,7 +349,7 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
             try { connection.send({ type: "HOST_STATUS", message: "顧客點餐頁版本不相容，請重新掃描最新 QR。" } satisfies PeerProtocolMessage); } catch { /* disconnected guest */ }
             return;
           }
-          try { sendCustomerMenu(connection, stateRef.current, identityRef.current?.displayName); }
+          try { sendCustomerMenu(connection, stateRef.current, identityRef.current?.displayName, scanAuthorizedRef.current && settingsRef.current.enabled); }
           catch (cause) { setHostError(`更新顧客菜單失敗：${errorText(cause)}`); }
           return;
         }
@@ -360,6 +371,11 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
         const clientRequestId = order?.clientRequestId;
         if (!order || typeof clientRequestId !== "string" || !clientRequestId.trim() || clientRequestId.length > 160) {
           try { connection.send({ type: "ORDER_REJECTED", clientRequestId: typeof clientRequestId === "string" ? clientRequestId.slice(0, 160) : "", reason: "訂單識別資料無效，請重新送出。" } satisfies PeerProtocolMessage); } catch { /* disconnected guest */ }
+          return;
+        }
+        if (!scanAuthorizedRef.current || !settingsRef.current.enabled) {
+          const reason = !scanAuthorizedRef.current ? "總部尚未開通掃碼點餐權限。" : "本店尚未啟用顧客菜單與線上送單。";
+          try { connection.send({ type: "ORDER_REJECTED", clientRequestId, reason } satisfies PeerProtocolMessage); } catch { /* disconnected guest */ }
           return;
         }
         void (async () => {
@@ -419,9 +435,9 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
       try { peer.destroy(); } catch { /* already destroyed */ }
       if (peerRef.current === peer) peerRef.current = null;
     };
-  }, [settings.enabled, identity?.branchId, watchdogGeneration]);
+  }, [settings.enabled, scanAuthorized, identity?.branchId, identityResult.error, watchdogGeneration]);
 
-  useEffect(() => { if (settings.enabled && hostState === "online") shareMenu(); }, [state, identity?.displayName, settings.enabled, hostState, shareMenu]);
+  useEffect(() => { if (settings.enabled && scanAuthorized && hostState === "online") shareMenu(); }, [state, identity?.displayName, settings.enabled, scanAuthorized, hostState, shareMenu]);
 
   const link = peerId && identity
     ? buildPeerCustomerUrl(identity.branchId, identity.displayName)
@@ -483,16 +499,6 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
     }
   }, [onSaveSettings]);
 
-  const saveBranchDisplayName = async () => {
-    if (!identity) return;
-    try {
-      const next = await saveBranchIdentityAsync({ ...identity, displayName: branchNameDraft });
-      setIdentity(next);
-      setNotice("分店名稱已保存至此裝置，客人菜單與 HQ 狀態將使用新名稱。");
-      setError("");
-    } catch (cause) { setError(`分店設定保存失敗：${errorText(cause)}`); }
-  };
-
   const copyText = async (text: string, label: string) => {
     if (!text) return;
     try {
@@ -514,6 +520,10 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
   };
 
   const patchSettings = (patch: Partial<PeerOrderingSettings>) => {
+    if (patch.enabled === true && !scanAuthorizedRef.current) {
+      setError("總部尚未開通掃碼點餐權限");
+      return;
+    }
     const next = { ...settings, ...patch };
     void persistSettings(next);
   };
@@ -644,10 +654,10 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
       <Text style={[styles.buttonText, primary && styles.primaryButtonText]}>{label}</Text>
     </FeedbackPressable>
   );
-  const settingSwitch = (label: string, value: boolean, onValueChange: (next: boolean) => void) => (
+  const settingSwitch = (label: string, value: boolean, onValueChange: (next: boolean) => void, disabled = false) => (
     <View style={styles.switchRow} key={label}>
       <Text style={styles.switchLabel}>{label}</Text>
-      <Switch value={value} onValueChange={onValueChange} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={value ? C.orange : "#F4F3F1"} />
+      <Switch disabled={disabled} value={value} onValueChange={onValueChange} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={value ? C.orange : "#F4F3F1"} />
     </View>
   );
   const field = (label: string, value: string, onChangeText: (value: string) => void, keyboardType: "default" | "numeric" = "default") => (
@@ -666,18 +676,17 @@ export function PeerOrderingPanel({ state, onSaveSettings, onSubmitOrder, onConf
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>分店本機帳號</Text>
+        <Text style={styles.sectionTitle}>商家本機帳號</Text>
         {identity ? <>
-          <Text style={styles.hint}>分店 ID 同時作固定 Peer ID；安裝設定時已指定，此處不會產生隨機替代 ID。</Text>
-          <Text selectable style={styles.fixedPeerId}>固定 ID：{identity.branchId}</Text>
-          <View style={styles.field}><Text style={styles.fieldLabel}>分店顯示名稱</Text><TextInput value={branchNameDraft} onChangeText={setBranchNameDraft} style={styles.input} maxLength={120} placeholder="例如 橘點 POS - 台中一中店" /></View>
-          {action("保存分店顯示名稱", saveBranchDisplayName, true, !branchNameDraft.trim() || branchNameDraft.trim() === identity.displayName)}
-        </> : <Text style={styles.errorText}>尚未設定本機分店帳號；請先完成安裝後設定。</Text>}
+          <Text style={styles.hint}>登入後自動使用目前商家帳號作為固定 PeerJS ID，不需另外設定本機分店帳號。</Text>
+          <Text selectable style={styles.fixedPeerId}>已綁定：{identity.displayName} ({identity.branchId})</Text>
+        </> : <Text style={styles.errorText}>{identityResult.error ? `目前登入商家 ID 無法作為 PeerJS 固定 ID：${identityResult.error}` : "登入商家 POS 後會自動帶入商家帳號。"}</Text>}
       </View>
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>店家與付款設定</Text>
-        {settingSwitch("啟用顧客菜單與線上送單", settings.enabled, (enabled) => patchSettings({ enabled }))}
+        {!scanAuthorized && <Text accessibilityLiveRegion="polite" style={styles.errorText}>總部尚未開通掃碼點餐權限</Text>}
+        {settingSwitch("啟用顧客菜單與線上送單", settings.enabled && scanAuthorized, (enabled) => patchSettings({ enabled }), !scanAuthorized || !identity)}
         {settingSwitch("提供現場現金收款", settings.cashEnabled, (cashEnabled) => patchSettings({ cashEnabled }))}
         <Text style={styles.hint}>可選擇在訂單金額達門檻時隱藏現金選項（門檻為正整數，含門檻金額即隱藏）。</Text>
         {field("現金隱藏門檻（留空代表不設門檻）", thresholdText, (value) => {

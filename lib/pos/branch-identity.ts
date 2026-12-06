@@ -6,6 +6,17 @@ export type BranchIdentity = {
   hqKey?: string;
 };
 
+/** Build PeerJS identity from the authenticated POS merchant; cached identity may contribute only a matching merchant's HQ key. */
+export function createMerchantPeerIdentity(storeIdValue: string, storeNameValue: string, cachedIdentity?: BranchIdentity | null): BranchIdentity {
+  const branchId = validateBranchId(storeIdValue);
+  const displayName = storeNameValue.trim().slice(0, 120) || branchId;
+  return {
+    branchId,
+    displayName,
+    ...(cachedIdentity?.branchId === branchId && cachedIdentity.hqKey ? { hqKey: cachedIdentity.hqKey } : {}),
+  };
+}
+
 // Client-side shared-secret gate only; this constant can be extracted from the application bundle.
 const ACTIVATION_SHARED_SECRET = "orangepos-branch-activation-v1-fixed-shared-secret";
 const ACTIVATION_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";

@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, StyleSheet, Switch, Text, View } from "react-
 import * as Clipboard from "expo-clipboard";
 import QRCode from "react-native-qrcode-svg";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { buildPeerCustomerUrl, createBranchBindingCode, validateBranchId, type BranchIdentity } from "@/lib/pos/branch-identity";
+import { buildPeerCustomerUrl, createBranchBindingCode, createMerchantPeerIdentity, type BranchIdentity } from "@/lib/pos/branch-identity";
 import {
   createPeerBranchStatus,
   createPeerEditableMenu,
@@ -57,12 +57,7 @@ export function PeerOrderingPanel({ state, merchantIdentity, scanAuthorized, vis
   stateRef.current = state;
   const identity = useMemo<BranchIdentity | null>(() => {
     try {
-      const storeId = validateBranchId(merchantIdentity.storeId);
-      return {
-        branchId: storeId,
-        displayName: merchantIdentity.storeName.trim() || storeId,
-        ...(storedPairingIdentity?.branchId === storeId && storedPairingIdentity.hqKey ? { hqKey: storedPairingIdentity.hqKey } : {}),
-      };
+      return createMerchantPeerIdentity(merchantIdentity.storeId, merchantIdentity.storeName, storedPairingIdentity);
     } catch {
       return null;
     }
@@ -90,7 +85,7 @@ export function PeerOrderingPanel({ state, merchantIdentity, scanAuthorized, vis
     return {
       identity,
       authorized,
-      localEnabled: settings.enabled,
+      localEnabled: settings.enabled && authorized,
       businessOpen: settings.businessOpen !== false,
       menu,
       editableMenu: createPeerEditableMenu(state),
@@ -218,11 +213,15 @@ export function PeerOrderingPanel({ state, merchantIdentity, scanAuthorized, vis
   }, []);
 
   const toggleSetting = useCallback(async (key: "enabled" | "businessOpen", value: boolean) => {
+    if (key === "enabled" && value && !authorized) {
+      setNotice("總部尚未開通掃碼點餐權限");
+      return;
+    }
     setBusy(true);
     try { await onSaveSettings({ ...settings, [key]: value }); }
     catch (error) { Alert.alert("設定未保存", error instanceof Error ? error.message : "請重試。" ); }
     finally { setBusy(false); }
-  }, [onSaveSettings, settings]);
+  }, [authorized, onSaveSettings, settings]);
 
   const customerUrl = identity ? buildPeerCustomerUrl(identity.branchId, identity.displayName) : "";
   const bindingCode = useMemo(() => {
@@ -248,7 +247,7 @@ export function PeerOrderingPanel({ state, merchantIdentity, scanAuthorized, vis
             <View style={styles.headingCopy}>
               <Text style={styles.title}>PeerJS 客人點餐</Text>
               <Text accessibilityLiveRegion="polite" style={[styles.statusText, online && styles.onlineText]}>{online ? `🟢 ${statusLabel}` : `🔴 ${statusLabel}`}</Text>
-              {!!identity && <Text style={styles.meta}>{identity.displayName} · ID: {identity.branchId}</Text>}
+              {!!identity && <Text style={styles.meta}>商家本機帳號：已綁定：{identity.displayName} ({identity.branchId})</Text>}
               {!!hostStatus.peerId && <Text style={styles.meta}>Peer ID: {hostStatus.peerId}</Text>}
             </View>
             {hostStatus.state === "connecting" && <ActivityIndicator color="#F15A24" />}
@@ -256,15 +255,15 @@ export function PeerOrderingPanel({ state, merchantIdentity, scanAuthorized, vis
 
           <View style={styles.switchCard}>
             <View style={styles.switchCopy}>
-              <Text style={styles.switchTitle}>線上點餐主機</Text>
-              <Text style={styles.meta}>主機需在線且本機開放、總部授權，客人才能送單</Text>
+              <Text style={styles.switchTitle}>啟用顧客菜單與線上送單</Text>
+              <Text style={styles.meta}>{authorized ? "主機需在線且本機開放，客人才能送單" : "總部尚未開通掃碼點餐權限"}</Text>
             </View>
-            <Switch disabled={busy || !identity} value={settings.enabled} onValueChange={(value) => void toggleSetting("enabled", value)} trackColor={{ false: "#D6D1CA", true: "#E9A183" }} thumbColor={settings.enabled ? "#F15A24" : "#F4F3F0"} />
+            <Switch disabled={busy || !identity || !authorized} value={settings.enabled && authorized} onValueChange={(value) => void toggleSetting("enabled", value)} trackColor={{ false: "#D6D1CA", true: "#E9A183" }} thumbColor={settings.enabled && authorized ? "#F15A24" : "#F4F3F0"} />
           </View>
           <View style={styles.switchCard}>
             <View style={styles.switchCopy}>
               <Text style={styles.switchTitle}>營業接單</Text>
-              <Text style={styles.meta}>{authorized ? "總部掃碼點餐授權：已開啟" : "總部掃碼點餐授權：未開啟"}</Text>
+              <Text style={styles.meta}>{authorized ? "總部掃碼點餐授權：已開啟" : "總部尚未開通掃碼點餐權限"}</Text>
             </View>
             <Switch disabled={busy || !identity} value={settings.businessOpen !== false} onValueChange={(value) => void toggleSetting("businessOpen", value)} trackColor={{ false: "#D6D1CA", true: "#E9A183" }} thumbColor={settings.businessOpen !== false ? "#F15A24" : "#F4F3F0"} />
           </View>

@@ -417,3 +417,11 @@
 - [x] 空菜單提示僅於本機 `products.length === 0` 時顯示；有商品時不得顯示「目前尚無菜單資料，請至總管後台匯入 Excel 菜單」。
 - [x] 版本標記升至 `v4.7`、Expo version `1.0.20`、Android `versionCode` `20`；最終 `pnpm check` 通過、全套測試 61 檔 434 passed／1 skipped、`CI=1 pnpm build:web` 成功、Web ZIP 根目錄含 `index.html` 且 CRC 有效、`git diff --check` 通過。
 - [ ] v4.7 APK 尚未由 Dashboard 實際建置或取得；工作區只找到舊 `1.0.4`（`versionCode 10004`）APK，不能作為本輪交付。需 Dashboard Android build 成功後再提供；不可用 Web bundle 代替 APK。
+
+
+## PeerJS 商家身份自動帶入與 Firebase 掃碼權限（沿用 v4.7；2026-12-06）
+- [x] Web／Android「PeerJS 顧客自助點餐」設定頁標示「商家本機帳號」，登入 POS 後直接使用目前 session 的 `storeId` 與 `storeName`，顯示「已綁定：{storeName} ({storeId})」；不讀舊分店身份作商家 ID，不顯示「尚未設定本機分店帳號；請先完成安裝後設定」或要求額外安裝開通設定。只有目前商家 ID 與既有 HQ 配對身分相同時可沿用其配對金鑰。
+- [x] Web／Android 前台依 Firebase `stores/{storeId}.enableScan` 決定顧客掃碼點餐授權；HQ 開啟時可切換「啟用顧客菜單與線上送單」，HQ 關閉時鎖定該開關並提示「總部尚未開通掃碼點餐權限」，不得受理顧客新單。商家狀態 listener 應令 HQ 權限切換即時反映。
+- [x] 保留 v4.7 樂觀登入、背景 Firebase 驗證／監控及商品數為零才顯示空菜單提示；版本仍標示 v4.7，不改變驗證及離線點餐行為。
+- [x] TypeScript、PeerJS／登入權限聚焦與完整測試通過；Web export 成功；Cloudflare ZIP 根目錄含 `index.html` 且 CRC 驗證有效；`git diff --check` 通過。
+- [ ] Android APK 只在 Dashboard 實際 build 成功後提供；Web bundle 或舊版 APK 不可冒充本輪 APK。

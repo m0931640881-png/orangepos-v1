@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildPeerCustomerUrl, createBranchBindingCode, formatPeerRegistrationError, parseBranchBindingCode, resolvePeerRoute, validateBranchId } from "../lib/pos/branch-identity";
+import { buildPeerCustomerUrl, createBranchBindingCode, createMerchantPeerIdentity, formatPeerRegistrationError, parseBranchBindingCode, resolvePeerRoute, validateBranchId } from "../lib/pos/branch-identity";
 
 const HQ_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -26,6 +26,13 @@ async function withStorage<T>(storage: Storage, task: () => Promise<T>): Promise
 }
 
 describe("多分店本機帳號與模式路由", () => {
+  it("uses the current merchant identity and only preserves a matching merchant pairing key", () => {
+    const matching = createMerchantPeerIdentity("0931640881", "小平", { branchId: "0931640881", displayName: "舊名稱", hqKey: HQ_KEY });
+    expect(matching).toEqual({ branchId: "0931640881", displayName: "小平", hqKey: HQ_KEY });
+    const otherMerchant = createMerchantPeerIdentity("0931640881", "小平", { branchId: "other-store", displayName: "其他店", hqKey: HQ_KEY });
+    expect(otherMerchant).toEqual({ branchId: "0931640881", displayName: "小平" });
+  });
+
   it("builds customer QR URLs from the configured Cloudflare base domain", () => {
     expect(buildPeerCustomerUrl("op-a-001")).toBe("https://orangepos.m0931640881.workers.dev/?host=op-a-001");
     expect(buildPeerCustomerUrl("op-a-001", "台中一中店 POS")).toBe("https://orangepos.m0931640881.workers.dev/?host=op-a-001&name=%E5%8F%B0%E4%B8%AD%E4%B8%80%E4%B8%AD%E5%BA%97%20POS");
