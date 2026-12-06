@@ -23,8 +23,11 @@ describe("v4.0 offline-first merchant registration", () => {
   it("creates accounts at stores/{account} without overwriting existing data", () => {
     expect(firebase).toContain("export function createLocalStoreRegistration");
     expect(firebase).toContain("export async function syncStoreRegistration");
-    expect(firebase).toContain("current == null ? { ...registration");
+    expect(firebase).toContain("current == null ? {");
+    expect(firebase).toContain("...storeData");
     expect(firebase).toContain("max_devices: 1");
+    expect(firebase).toContain("bound_devices: [{ device_id: deviceId, device_name: \"未命名裝置\"");
+    expect(gate).toContain("boundDevices: [{ deviceId, deviceName: \"未命名裝置\"");
   });
   it("removes HQ account-creation controls while keeping merchant management", () => {
     expect(hq).not.toContain("新增 Firebase 分店帳號");

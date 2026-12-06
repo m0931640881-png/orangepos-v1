@@ -15,6 +15,7 @@ export type PendingStoreRegistration = {
   account: string;
   storeName: string;
   password: string;
+  deviceId: string;
   isActive: true;
   isOpen: false;
   online: true;

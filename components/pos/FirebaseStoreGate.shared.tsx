@@ -119,10 +119,10 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     setBusy(true); setError(""); setNotice("");
     try {
       if (!isDateAuthorizationCodeValid(authorizationCode, new Date())) throw new Error("授權碼錯誤，請確認今日授權碼。");
-      const registration = createLocalStoreRegistration({ storeName, account: username, password });
+      const registration = createLocalStoreRegistration({ storeName, account: username, password, deviceId });
       await saveLocalActivation();
       await queueStoreRegistration(registration);
-      const local = { storeId: registration.storeId, username: registration.username, storeName: registration.storeName, password: "", isActive: true, enableScan: false, online: false, isOpen: false, boundDevices: [], maxDevices: 1 } as FirebaseStoreRecord;
+      const local = { storeId: registration.storeId, username: registration.username, storeName: registration.storeName, password: "", isActive: true, enableScan: false, online: false, isOpen: false, boundDeviceId: deviceId, boundDeviceAt: registration.createdAt, boundDevices: [{ deviceId, deviceName: "未命名裝置", boundAt: registration.createdAt }], maxDevices: 1 } as FirebaseStoreRecord;
       await saveLocalFirebaseStoreInfo(local);
       await acceptLogin(local, cloudRef.current ? "帳號已在本機建立，正在背景同步。" : "帳號已先保存本機，離線作業中；恢復網路後會自動同步。");
       setMode("login");

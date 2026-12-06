@@ -69,14 +69,15 @@ export async function readStoreAccountStatus(storeId: string): Promise<FirebaseS
   return toStoreRecord(key(storeId), raw as Record<string, unknown>);
 }
 
-export function createLocalStoreRegistration(input: { storeName: string; account: string; password: string }): PendingStoreRegistration {
+export function createLocalStoreRegistration(input: { storeName: string; account: string; password: string; deviceId: string }): PendingStoreRegistration {
   const storeName = input.storeName.trim();
   const account = input.account.trim().toLowerCase();
   if (!storeName) throw new Error("請輸入商家名稱。");
   if (!/^[a-z0-9]+$/.test(account)) throw new Error("商家帳號僅可使用英文字母與數字。");
   if (input.password.length < 4) throw new Error("商家密碼至少需要 4 碼。");
+  if (!input.deviceId.trim()) throw new Error("本機裝置識別碼尚未準備完成。");
   return { id: account, storeId: account, username: account, account, storeName, password: input.password,
-    isActive: true, isOpen: false, online: true, enableScan: false, max_devices: 1, createdAt: Date.now() };
+    deviceId: input.deviceId, isActive: true, isOpen: false, online: true, enableScan: false, max_devices: 1, createdAt: Date.now() };
 }
 
 /** Idempotently uploads a locally queued signup, and never overwrites an existing merchant. */
@@ -90,7 +91,14 @@ export async function syncStoreRegistration(registration: PendingStoreRegistrati
     throw new Error("此商家帳號已存在，待同步註冊未覆蓋原有資料。");
   }
   const target = ref(firebaseDatabase, `stores/${key(registration.storeId)}`);
-  const result = await runTransaction(target, (current: unknown) => current == null ? { ...registration, bound_devices: [], updatedAt: Date.now() } : undefined);
+  const { deviceId, ...storeData } = registration;
+  const result = await runTransaction(target, (current: unknown) => current == null ? {
+    ...storeData,
+    bound_devices: [{ device_id: deviceId, device_name: "未命名裝置", bound_at: registration.createdAt }],
+    bound_device_id: deviceId,
+    bound_device_at: registration.createdAt,
+    updatedAt: Date.now(),
+  } : undefined);
   if (result.committed) return;
   const saved = result.snapshot.val() as Record<string, unknown> | null;
   if (saved?.password === registration.password && saved.storeName === registration.storeName) return;

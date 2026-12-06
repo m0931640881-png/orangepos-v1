@@ -3,7 +3,7 @@ const SESSION_KEY = "orangepos.firebase-store-info.v2";
 const PENDING_KEY = "orangepos.firebase-pending-registrations.v1";
 const MENU_PREFIX = "orangepos.firebase-store-menu.v1:";
 export type LocalFirebaseStoreInfo = Omit<FirebaseStoreRecord, "password" | "connections">;
-export type PendingStoreRegistration = { id: string; storeId: string; username: string; account: string; storeName: string; password: string; isActive: true; isOpen: false; online: true; enableScan: false; max_devices: 1; createdAt: number };
+export type PendingStoreRegistration = { id: string; storeId: string; username: string; account: string; storeName: string; password: string; deviceId: string; isActive: true; isOpen: false; online: true; enableScan: false; max_devices: 1; createdAt: number };
 const store = () => { if (typeof localStorage === "undefined") throw new Error("本機瀏覽器儲存不可用。"); return localStorage; };
 export async function saveLocalFirebaseStoreInfo(info: FirebaseStoreRecord): Promise<void> { const { password: _password, connections: _connections, ...safe } = info; store().setItem(SESSION_KEY, JSON.stringify(safe)); }
 export async function readLocalFirebaseStoreInfo(): Promise<LocalFirebaseStoreInfo | null> {
