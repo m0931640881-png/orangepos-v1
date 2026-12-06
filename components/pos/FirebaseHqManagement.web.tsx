@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { buildSharedMenuWorkbook, parseSharedMenuWorkbook } from "@/lib/pos/shared-menu-spreadsheet";
 import {
-  createStoreAccount,
   listenStores,
   removeStoreDevice,
   deleteStoreAccount,
@@ -38,13 +37,8 @@ function errorMessage(cause: unknown, fallback: string) {
 
 export function FirebaseHqManagement() {
   const [stores, setStores] = useState<FirebaseStoreRecord[]>([]);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [storeName, setStoreName] = useState("");
-  const [maxDevices, setMaxDevices] = useState("1");
   const [licenseDrafts, setLicenseDrafts] = useState<Record<string, { maxDevices: string }>>({});
   const [menuActionStoreId, setMenuActionStoreId] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [resettingStoreId, setResettingStoreId] = useState("");
@@ -70,25 +64,6 @@ export function FirebaseHqManagement() {
       setShowBoundDevices(false);
     }
   }, [selectedStoreId, stores]);
-
-  const createAccount = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await withTimeout(createStoreAccount({ username, password, storeName, maxDevices: Number(maxDevices) }), 5000, "建立分店 Firebase 帳號");
-      setUsername("");
-      setPassword("");
-      setStoreName("");
-      setMaxDevices("1");
-      setNotice("分店帳號已建立於 Firebase stores 節點。");
-    } catch (cause) {
-      setError(errorMessage(cause, "建立分店帳號失敗。"));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const saveAuthorization = async (store: FirebaseStoreRecord) => {
     const draft = licenseDrafts[store.storeId] ?? { maxDevices: String(store.maxDevices) };
@@ -274,17 +249,6 @@ export function FirebaseHqManagement() {
 
       {!!notice && <Text accessibilityLiveRegion="polite" style={s.notice}>{notice}</Text>}
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-      <View style={s.card}>
-        <Text style={s.section}>新增 Firebase 分店帳號</Text>
-        <TextInput style={s.input} value={storeName} onChangeText={setStoreName} placeholder="分店名稱" />
-        <TextInput style={s.input} value={username} onChangeText={setUsername} placeholder="登入帳號" autoCapitalize="none" />
-        <TextInput style={s.input} value={password} onChangeText={setPassword} placeholder="登入密碼（至少 4 位）" secureTextEntry autoCapitalize="none" />
-        <TextInput style={s.input} value={maxDevices} onChangeText={setMaxDevices} placeholder="允許台數上限（預設 1）" keyboardType="number-pad" />
-        <FeedbackPressable disabled={busy} onPress={() => void createAccount()} style={[s.button, s.primary, busy && s.disabled]}>
-          <Text style={s.primaryText}>{busy ? "處理中…" : "建立帳號"}</Text>
-        </FeedbackPressable>
-      </View>
-
       <View style={s.card}>
         <Text style={s.section}>商家即時狀態與權限（{sortedStores.length}）</Text>
         {!sortedStores.length ? <Text style={s.empty}>Firebase stores 尚無商家資料。</Text> : sortedStores.map((store) => (

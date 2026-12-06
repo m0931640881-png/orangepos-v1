@@ -306,3 +306,14 @@ HQ 看板以既有本機分店清單為基礎新增帳號建立表單，按固�
 
 ## PeerJS 閒置保活與重連（2026-12-05）
 既有 PeerJS host 只在 PeerOrderingPanel.web；原生 PeerOrderingPanel 明確不支援 PeerJS。對現存 Web peer constructors 設定 pingInterval=10000，已建立資料通道兩端 HEARTBEAT/15s，分店 peer 每 5 秒檢查 signaling disconnected 狀態，呼叫 reconnect；連續失敗最多三次後以固定 branch ID 重新建構 peer instance。拆除 timers/listeners 時必須隨連線及 effect dispose 清理。Foreground Service 模組雖為 LAN 點餐存在，與 Web-only PeerJS 無關；不得因 manifest 註冊就宣稱 APK 的 WebRTC 背景保活已實現。Android 背景 JS/WebRTC 需真機且 Android lifecycle 驗收。
+
+
+## v4.0 離線優先商家註冊補充（2026-12-06，覆寫早期無雲端帳號／菜單同步的假設）
+
+目前產品範圍允許 Firebase Realtime Database 僅同步商家帳號與狀態、商家專屬 `store_menus/{storeId}` 菜單，以及在線時的最新狀態；訂單明細、營業額、薪資、打卡、員工 PIN 與本機商品圖片仍留在裝置 SQLite／本機儲存，絕不因 Firebase 同步上傳。固定 URL 為 `https://orange-pos-1b2e5-default-rtdb.firebaseio.com`，ID 欄位遵循現有商家記錄模型。Firebase session 僅本機保存非密碼摘要，菜單按 `storeId` 分區落地；Android 菜單快取使用 SQLite，Web 使用該瀏覽器本機儲存。
+
+前台首次預設顯示「建立商家帳號」，另可切換「已有帳號登入」。註冊要求商家名稱、僅英數字帳號、至少 4 碼密碼及現有裝置每日授權碼；授權碼以裝置本機日期函式核對，絕不傳送或上傳 Firebase，也不向雲端查詢萬用密碼。新帳號先保存非敏感 session 與待同步註冊佇列並進入 POS；在線時背景寫入 `stores/{account}`，離線先排隊，重連後使用不覆蓋既有節點的交易補傳。雲端 Master Password 及管理員萬用密碼換機流程移除；台數已滿時需由總管解除裝置綁定。
+
+啟動先 hydrate 本機 session／該商家最後有效菜單。RTDB `.info/connected` 區分已連線與離線；讀取失敗、逾時與未連線不得撤銷 session 或阻擋本機收銀，僅顯示低調「離線模式（本機作業中）」。只有已確認在線時，取得 `stores/{storeId}` 明確不存在或 `isActive === false` 才清 session 並登出；菜單監聽資料無效或為空不得清除舊快取。網路恢復後背景刷新帳號狀態、菜單與待同步註冊。
+
+實作以 `lib/pos/firebase-store-session.ts` 管理非密碼 session、逐店菜單與待註冊佇列，`lib/pos/firebase-realtime.web.ts` 管理在線狀態、不可覆寫註冊、登入、狀態與菜單監聽，兩個 `FirebaseStoreGate` 保持相同產品流程；`app/(tabs)/index.tsx` 結帳僅依 session generation 防止跨登出寫入，本機 SQLite 寫單不再要求網路檢查。移除 `FirebaseHqManagement.web.tsx` 新增帳號 UI，保留管理既有商家；`AccountManagement.tsx` 顯示版本及固定資料庫 URL。

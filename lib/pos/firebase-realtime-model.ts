@@ -100,11 +100,11 @@ function normalizedLoginIdentifier(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-export function storeMatchesLoginIdentifier(storeId: string, store: unknown, identifier: string): boolean {
+export function storeMatchesLoginIdentifier(_storeId: string, store: unknown, identifier: string): boolean {
   if (!isRecord(store)) return false;
   const account = normalizedLoginIdentifier(identifier);
   if (!account) return false;
-  return [store.username, store.storeId]
+  return [store.storeId, store.username, store.account, store.loginAccount]
     .some((candidate) => normalizedLoginIdentifier(candidate) === account);
 }
 

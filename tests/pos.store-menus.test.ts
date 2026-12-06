@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const hqSource = readFileSync(new URL("../components/pos/FirebaseHqManagement.web.tsx", import.meta.url), "utf8");
-const nativeGateSource = readFileSync(new URL("../components/pos/FirebaseStoreGate.tsx", import.meta.url), "utf8");
-const webGateSource = readFileSync(new URL("../components/pos/FirebaseStoreGate.web.tsx", import.meta.url), "utf8");
+const nativeGateSource = readFileSync(new URL("../components/pos/FirebaseStoreGate.shared.tsx", import.meta.url), "utf8");
+const webGateSource = nativeGateSource;
 const firebaseSource = readFileSync(new URL("../lib/pos/firebase-realtime.web.ts", import.meta.url), "utf8");
 const workbookSource = readFileSync(new URL("../lib/pos/shared-menu-spreadsheet.ts", import.meta.url), "utf8");
 
@@ -21,7 +21,7 @@ describe("分店獨立 Excel 菜單同步", () => {
     expect(firebaseSource).toContain("listenStoreMenu(storeId");
     expect(firebaseSource).toContain("await set(target, next)");
     expect(nativeGateSource).toContain("listenStoreMenu(store.storeId");
-    expect(webGateSource).toContain("listenStoreMenu(storeId");
+    expect(webGateSource).toContain("listenStoreMenu(store.storeId");
     expect(nativeGateSource).not.toContain("listenSharedMenu");
     expect(webGateSource).not.toContain("listenSharedMenu");
   });
@@ -39,6 +39,10 @@ describe("分店獨立 Excel 菜單同步", () => {
       expect(source).toContain("商家帳號");
       expect(source).toContain("商家密碼");
       expect(source).toContain("登入商家 POS");
+      expect(source).toContain("版本：v4.0");
+      expect(source).toContain("初次使用：建立商家帳號");
+      expect(source).toContain("已有帳號登入");
+      expect(source).not.toContain("萬用密碼");
     }
   });
 });

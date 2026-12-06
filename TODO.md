@@ -340,3 +340,13 @@
 - [x] 新增撤銷與商家卡片欄位／複製帳密回歸測試；完整 `pnpm test` 為 58 個測試檔通過、405 passed／1 個既有 skipped，`pnpm check` 與 `git diff --check` 通過。
 - [x] 最新 `pnpm build:web` 成功並打包 Cloudflare 靜態 ZIP；`unzip -t` 通過且 `index.html` 位於 ZIP 根目錄。僅有既有 `@noble/hashes/crypto.js` exports fallback 與 Web push listener 支援提示。
 - [ ] Android APK 未在 Sandbox 建置：Expo 專案的 APK 發佈建置須由使用者透過 Manus Dashboard 的 Android APK build action 執行；目前只完成原生 TypeScript 程式修改，尚無新 APK／實機 1–2 秒撤銷延遲驗收。本輪未部署網站。
+
+
+## v4.0 離線優先商家註冊、session 快取與雲端萬用密碼移除（2026-12-06）
+- [ ] 前台首次使用預設顯示「建立商家帳號」，並可切換「已有帳號登入」。建立表單包含商家名稱、限英數字商家帳號、至少 4 碼設定密碼與本機授權碼。授權碼只使用裝置本機每日授權邏輯核對，不送 Firebase、不讀雲端、不以雲端萬用密碼驗證；程式中不得保留 `config/master_password` 讀取、萬用密碼輸入或雲端授權換機流程。已達裝置台數上限時提示聯絡總管解除綁定。
+- [ ] 按「建立帳號並進入 POS」後先將非密碼商家 session 與待同步註冊工作保存於本機並快速進入 POS；背景寫入或排隊補傳至固定 Firebase `stores/{商家帳號}`，欄位 `id/storeId/username/account` 均等於正規化商家帳號，並含 `storeName/password/isActive:true/isOpen:false/online:true/enableScan:false/max_devices:1`。離線時本機立即可用，恢復連線後補傳；佇列寫入不得覆蓋同 ID 或相同登入識別已存在的商家資料。
+- [ ] 移除總管後台「新增帳號」介面與其 handler，保留既有商家資料、啟用／掃碼權限、台數、解除綁定、刪除帳號與菜單管理。
+- [ ] 在線上登入／註冊成功後保存不含密碼的本機 session 與 `store_menus/{storeId}` 專屬菜單；後續啟動先用本機 session 及最後有效菜單進 POS，斷網時仍可點餐、結帳、保存本機訂單及印單。薪資、打卡、訂單與營業額留在分店本機；菜單同步保留本機商品圖片。
+- [ ] 以 Firebase `.info/connected`／伺服器確認區分刪除停用與一般斷線；只有確認在線讀到 `stores/{storeId}` 明確不存在或 `isActive === false` 才清 session 並強制登出。離線、逾時、Firebase 讀取錯誤或不確定快照不得登出或阻擋本機收銀；顯示低調「離線模式（本機作業中）」，恢復網路後背景同步狀態、最新菜單及待註冊佇列。空菜單／錯誤菜單不得清除最後有效快取。
+- [ ] 入口／商家登入及本機設定頁底部顯示 `版本：v4.0` 和 `https://orange-pos-1b2e5-default-rtdb.firebaseio.com`；修正撤銷、離線、session／菜單快取、註冊不覆寫、授權碼本機驗證、後台新增 UI 移除等測試。
+- [ ] 執行 `pnpm check`、`pnpm test -- --run`、`pnpm build:web`；產出 Cloudflare Pages 靜態 ZIP，驗證 ZIP 根目錄 `index.html`、CRC 與 v4.0／固定資料庫 URL。Android APK 僅在實際 Dashboard build 成功後交付；Sandbox Expo Web／JS export 不得稱為 APK。

@@ -1,0 +1,40 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const gate = read("../components/pos/FirebaseStoreGate.shared.tsx");
+const session = read("../lib/pos/firebase-store-session.ts");
+const firebase = read("../lib/pos/firebase-realtime.web.ts");
+const hq = read("../components/pos/FirebaseHqManagement.web.tsx");
+
+describe("v4.0 offline-first merchant registration", () => {
+  it("validates authorization locally and removes cloud master-password flows", () => {
+    expect(gate).toContain("isDateAuthorizationCodeValid(authorizationCode, new Date())");
+    expect(gate).not.toContain("萬用密碼");
+    expect(firebase).not.toContain("config/master_password");
+    expect(firebase).not.toContain("authorizeStoreDeviceChange");
+  });
+  it("stores only non-sensitive session data while retaining an offline registration queue", () => {
+    expect(session).toContain("const { password: _password, connections: _connections, ...safeInfo } = info");
+    expect(session).toContain("queueStoreRegistration");
+    expect(session).toContain("readPendingStoreRegistrations");
+    expect(session).toContain("saveStoreMenuCache");
+    expect(session).toContain("readStoreMenuCache");
+  });
+  it("creates accounts at stores/{account} without overwriting existing data", () => {
+    expect(firebase).toContain("export function createLocalStoreRegistration");
+    expect(firebase).toContain("export async function syncStoreRegistration");
+    expect(firebase).toContain("current == null ? { ...registration");
+    expect(firebase).toContain("max_devices: 1");
+  });
+  it("removes HQ account-creation controls while keeping merchant management", () => {
+    expect(hq).not.toContain("新增 Firebase 分店帳號");
+    expect(hq).toContain("商家即時狀態與權限");
+  });
+  it("restores local sessions and treats offline state separately from revocation", () => {
+    expect(gate).toContain("readLocalFirebaseStoreInfo()");
+    expect(gate).toContain("離線模式（本機作業中）");
+    expect(gate).toContain("if (!cloudRef.current) return true");
+    expect(gate).toContain("catch { markOffline(); return true; }");
+    expect(gate).toContain("if (!next) return; // null, empty or invalid remote data never destroys the last valid cache");
+  });
+});

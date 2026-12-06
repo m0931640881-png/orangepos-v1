@@ -5,25 +5,26 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 const model = read("../lib/pos/firebase-realtime-model.ts");
 const firebase = read("../lib/pos/firebase-realtime.web.ts");
 const database = read("../lib/pos/database.ts");
-const nativeGate = read("../components/pos/FirebaseStoreGate.tsx");
-const webGate = read("../components/pos/FirebaseStoreGate.web.tsx");
+const nativeGate = read("../components/pos/FirebaseStoreGate.shared.tsx");
+const webGate = nativeGate;
 const hq = read("../components/pos/FirebaseHqManagement.web.tsx");
 const pos = read("../app/(tabs)/index.tsx");
 
 const revokedMessage = "此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。";
 
 describe("商家帳號刪除／停用即時撤銷", () => {
-  it("只有 isActive === true 才允許登入；不再讀取 enabled", () => {
+  it("只有 isActive === true 才允許登入；不再讀取 enabled，並採用登入欄位回退", () => {
     expect(model).toContain("export function isStoreAccountActive(value: unknown)");
     expect(model).toContain("return isRecord(value) && value.isActive === true");
     expect(model).not.toContain("value.enabled");
     expect(firebase).toContain("isActive: isStoreAccountActive(raw)");
     expect(firebase).toContain("if (!isStoreAccountActive(raw))");
     expect(firebase).toContain("username: typeof raw.username === \"string\"");
+    expect(firebase).toContain("typeof raw.account === \"string\"");
+    expect(firebase).toContain("typeof raw.loginAccount === \"string\"");
     expect(firebase).toContain("online: raw.online === true");
-    expect(firebase).not.toContain("raw.loginAccount");
     expect(firebase).not.toContain("{ enabled: changes.isActive }");
-    expect(model).toContain("[store.username, store.storeId]");
+    expect(model).toContain("[store.storeId, store.username, store.account, store.loginAccount]");
   });
 
   it("商家節點 onValue 的 null 快照會通知登入 Gate，且可即時重新讀取帳號狀態", () => {
@@ -50,7 +51,7 @@ describe("商家帳號刪除／停用即時撤銷", () => {
 
   it("原生與 Web Gate 清除 session 摘要並將強制登出訊息呈現給使用者", () => {
     for (const source of [nativeGate, webGate]) {
-      expect(source).toContain("if (!next || next.isActive !== true)");
+      expect(source).toContain("if (!next || !next.isActive)");
       expect(source).toContain(revokedMessage);
       expect(source).toContain("localStorage.removeItem(LOGIN_KEY)");
       expect(source).toContain("clearLocalFirebaseStoreInfo()");
@@ -60,16 +61,20 @@ describe("商家帳號刪除／停用即時撤銷", () => {
     expect(webGate).toContain("window.alert(message)");
   });
 
-  it("網頁與 Android 共用指定 Firebase 專案，登入只比對 username/storeId 且使用分店菜單節點", () => {
+  it("網頁與 Android 共用指定 Firebase 專案，登入比對四欄且使用分店菜單節點", () => {
     expect(firebase).toContain('export const FIREBASE_DATABASE_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com"');
     expect(firebase).toContain('projectId: "orange-pos-1b2e5"');
-    expect(model).toContain("[store.username, store.storeId]");
-    expect(model).not.toContain("store.loginAccount");
-    expect(model).not.toContain("store.account");
+    expect(model).toContain("[store.storeId, store.username, store.account, store.loginAccount]");
     expect(firebase).toContain("ref(firebaseDatabase, \"stores\")");
     expect(firebase).toContain("store_menus/${key(storeId)}");
     expect(nativeGate).toContain("listenStoreMenu(store.storeId");
-    expect(webGate).toContain("listenStoreMenu(storeId");
+    expect(webGate).toContain("listenStoreMenu(store.storeId");
+  });
+
+  it("Firebase 讀取錯誤保留 SDK code/detail 並以連線錯誤呈現", () => {
+    expect(firebase).toContain("const diagnostics = [code, detail].filter(Boolean).join(\": \"");
+    expect(firebase).toContain("`連線錯誤：${diagnostics}`");
+    expect(firebase).toContain("await get(ref(firebaseDatabase, \"stores\")).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); }");
   });
 
   it("結帳、Firebase 菜單套用和 Peer 菜單同步前都先確認商家帳號", () => {
@@ -82,8 +87,8 @@ describe("商家帳號刪除／停用即時撤銷", () => {
     for (const gate of [nativeGate, webGate]) {
       expect(gate).toContain("sessionRevisionRef.current += 1");
       expect(gate).toContain("if (!isSessionRevisionCurrent(revision)) return false");
-      expect(gate).toContain("const subscribedRevision = sessionRevisionRef.current");
-      expect(gate).toContain("if (!isSessionRevisionCurrent(subscribedRevision)) return;");
+      expect(gate).toContain("const id = store.storeId, revision = sessionRevisionRef.current");
+      expect(gate).toContain("if (!isSessionRevisionCurrent(revision) || !cloudRef.current) return;");
       expect(gate.match(/isSessionRevisionCurrent\(revision\)/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
     }
   });

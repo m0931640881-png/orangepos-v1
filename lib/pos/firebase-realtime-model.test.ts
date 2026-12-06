@@ -16,13 +16,14 @@ describe("Firebase Realtime Database data model", () => {
     expect(findStoreByCredentials(stores, "unknown", "local-pass")).toBeUndefined();
   });
 
-  it("matches only the actual username and storeId fields while trimming surrounding spaces", () => {
+  it("matches storeId, username, account or loginAccount while trimming surrounding spaces", () => {
     const stores = {
-      "merchant-node": { storeId: "pos-31a-01", username: "Cashier-31", loginAccount: "legacy-account", account: "legacy-account", id: "legacy-id", password: "local-pass", isActive: true },
+      "merchant-node": { storeId: "0931640881", username: "Cashier-31", loginAccount: "pos-login", account: "legacy-account", id: "legacy-id", password: "local-pass", isActive: true },
     };
     expect(findStoreByLoginIdentifier(stores, " Cashier-31 ")?.[0]).toBe("merchant-node");
-    expect(findStoreByLoginIdentifier(stores, " POS-31A-01 ")?.[0]).toBe("merchant-node");
-    expect(findStoreByLoginIdentifier(stores, "LEGACY-ACCOUNT")).toBeUndefined();
+    expect(findStoreByLoginIdentifier(stores, " 0931640881 ")?.[0]).toBe("merchant-node");
+    expect(findStoreByLoginIdentifier(stores, " POS-LOGIN ")?.[0]).toBe("merchant-node");
+    expect(findStoreByLoginIdentifier(stores, "LEGACY-ACCOUNT")?.[0]).toBe("merchant-node");
     expect(findStoreByLoginIdentifier(stores, "legacy-id")).toBeUndefined();
     expect(findStoreByLoginIdentifier(stores, "merchant-node")).toBeUndefined();
     expect(findStoreByCredentials(stores, " cashier-31 ", "local-pass")?.[0]).toBe("merchant-node");
