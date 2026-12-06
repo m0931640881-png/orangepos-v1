@@ -42,7 +42,6 @@ import {
 } from "@/lib/pos/printer-profile-files";
 import { formatPrinterJob } from "@/lib/pos/printer-formatter";
 import { PrinterLayoutPreview } from "./PrinterLayoutPreview";
-import { ShiftReportPreview } from "./ShiftReportPreview";
 
 type Props = {
   profiles: PrinterProfile[];
@@ -150,6 +149,7 @@ const initial = (): PrinterProfile => ({
   name: "",
   enabled: true,
   printFullOrder: false,
+  printHandoverReport: false,
   categoryIds: [],
   mode: "escpos",
   connection: "usb",
@@ -556,6 +556,7 @@ export function PrinterManagement({
         name: draft.name.trim(),
         enabled: draft.enabled !== false,
         printFullOrder: draft.printFullOrder === true,
+        printHandoverReport: draft.printHandoverReport === true,
         categoryIds: draft.printFullOrder
           ? []
           : [...new Set(draft.categoryIds ?? [])],
@@ -1161,6 +1162,7 @@ export function PrinterManagement({
             PRINTER_ROLE_LABELS,
             (role: PrinterRole) => patch(getPrinterRoleSettings(role)),
           )}
+          {draft.mode === "escpos" && getPrinterRole(draft) === "receipt" && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>打印交接班報表</Text><Text style={{ color: C.muted, fontSize: 9 }}>勾選後，此啟用中的 ESC/POS 收據機可供交接班報表使用。</Text></View><Switch value={draft.printHandoverReport === true} onValueChange={(printHandoverReport) => patch({ printHandoverReport })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft.printHandoverReport ? C.orange : "#F4F3F1"} /></View>}
           {draft.mode === "escpos" &&
             option(
               "紙寬",
@@ -1542,11 +1544,6 @@ export function PrinterManagement({
           </View>
         </View>
       )}
-      <View style={{ gap: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC" }}>
-        <Text style={{ color: C.ink, fontSize: 13, fontWeight: "900" }}>交接班結算報表沙盒預覽（ESC/POS 80mm）</Text>
-        <Text style={{ color: C.muted, fontSize: 10 }}>使用指定測試數據；畫面直接解析 buildShiftReport 產生的 Big5 ESC/POS bytes，所有左右欄位依 48 格寬度對齊。範例金額不是目前店家的即時班帳。</Text>
-        <ShiftReportPreview />
-      </View>
       {!!notice && (
         <Text
           accessibilityLiveRegion="polite"

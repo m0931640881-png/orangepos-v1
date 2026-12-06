@@ -225,6 +225,7 @@ export type PrinterProfile = {
   name: string;
   enabled?: boolean;
   printFullOrder?: boolean;
+  printHandoverReport?: boolean;
   printOnHold?: boolean;
   printOnReversal?: boolean;
   categoryIds?: string[];
@@ -493,6 +494,7 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       enabled: typeof source.enabled === "boolean" ? source.enabled : true,
       ...(typeof source.temporaryDelegateToId === "string" && source.temporaryDelegateToId.length <= 200 ? { temporaryDelegateToId: source.temporaryDelegateToId } : {}),
       printFullOrder: source.printFullOrder === true,
+      printHandoverReport: source.printHandoverReport === true,
       printOnHold: source.printOnHold === true,
       printOnReversal: source.printOnReversal === true,
       categoryIds: Array.isArray(source.categoryIds) ? [...new Set(source.categoryIds.filter((categoryId): categoryId is string => typeof categoryId === "string" && categoryId.length > 0))].slice(0, 500) : [],

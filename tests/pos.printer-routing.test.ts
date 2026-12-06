@@ -201,16 +201,16 @@ describe("銷售單據補印", () => {
 describe("交接班報表印表機選擇", () => {
   it("優先使用啟用的80mm收據機，且不因訂單全單列印旗標限制報表", () => {
     const disabled = profile({ id: "disabled", enabled: false, paperWidth: 80, printFullOrder: true });
-    const kitchen = profile({ id: "kitchen", paperWidth: 80, printFullOrder: false });
-    const receipt = profile({ id: "receipt", paperWidth: 80, printFullOrder: true });
+    const kitchen = profile({ id: "kitchen", paperWidth: 80, printFullOrder: false, printHandoverReport: true });
+    const receipt = profile({ id: "receipt", paperWidth: 80, printFullOrder: true, printHandoverReport: true });
     expect(selectPrinterForShiftReport([disabled, kitchen, receipt])?.id).toBe("receipt");
-    expect(selectPrinterForShiftReport([disabled, kitchen])?.id).toBe("kitchen");
+    expect(selectPrinterForShiftReport([disabled, kitchen])).toBeUndefined();
   });
 
-  it("沒有80mm機時退回其他啟用的ESC/POS設備，忽略TSPL與停用設備", () => {
+  it("沒有收據機勾選交接報表時不會改印至廚房機或標籤機", () => {
     const label = profile({ id: "label", mode: "tspl", paperWidth: 80 });
     const disabled = profile({ id: "disabled", enabled: false, paperWidth: 58 });
-    const receipt58 = profile({ id: "receipt-58", paperWidth: 58, printFullOrder: true });
+    const receipt58 = profile({ id: "receipt-58", paperWidth: 58, printFullOrder: true, printHandoverReport: true });
     expect(selectPrinterForShiftReport([label, disabled, receipt58])?.id).toBe("receipt-58");
     expect(selectPrinterForShiftReport([label, disabled])).toBeUndefined();
   });

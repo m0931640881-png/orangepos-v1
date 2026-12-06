@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, type Category, type PrinterProfile } from "./types";
 
 const FORMAT_ID = "orangepos-printer-profiles";
-const FORMAT_VERSION = 6;
+const FORMAT_VERSION = 7;
 const SHEET = "出單機設定";
 const LEGACY_HEADERS = [
   "ID",
@@ -42,7 +42,8 @@ const V2_HEADERS = [
 const V3_HEADERS = [...V2_HEADERS, "收據標題字型", "收據品項字型"];
 const V4_HEADERS = [...V3_HEADERS, "臨時代印目標 ID"];
 const V5_HEADERS = [...V4_HEADERS, "逐行列印開關（JSON）"];
-const HEADERS = [...V5_HEADERS, "ESC/POS 行距（點）"];
+const V6_HEADERS = [...V5_HEADERS, "ESC/POS 行距（點）"];
+const HEADERS = [...V6_HEADERS, "打印交接班報表"];
 const fontSize = z.enum(["standard", "doubleHeight", "doubleWidthHeight"]);
 const fontWeight = z.enum(["bold", "regular"]);
 const lineFontSizesSchema = z.object({
@@ -73,6 +74,7 @@ const profileSchema = z
     name: z.string().trim().min(1).max(200),
     enabled: z.boolean(),
     printFullOrder: z.boolean(),
+    printHandoverReport: z.boolean().optional(),
     temporaryDelegateToId: z.string().max(200).optional(),
     categoryIds: z.array(z.string().min(1).max(200)).max(500),
     mode: z.enum(["escpos", "tspl"]),
@@ -132,6 +134,7 @@ export function buildPrinterProfilesWorkbook(
       ...item,
       enabled: item.enabled !== false,
       printFullOrder: item.printFullOrder === true,
+      printHandoverReport: item.printHandoverReport === true,
       lineVisibility: item.lineVisibility ?? createDefaultPrinterLineVisibility(),
       lineFontSizes: item.lineFontSizes ?? {
         ...createDefaultPrinterLineFontSizes(item.paperWidth === 58 ? 58 : 80),
@@ -196,11 +199,12 @@ export function buildPrinterProfilesWorkbook(
       p.temporaryDelegateToId ?? "",
       JSON.stringify({ visibility: p.lineVisibility, fontSizes: p.lineFontSizes, fontWeights: p.lineFontWeights }),
       p.mode === "escpos" ? p.lineSpacingDots ?? "" : "",
+      p.printHandoverReport ? "是" : "否",
     ]),
   ]);
   sheet["!cols"] = [
     18, 24, 12, 18, 14, 20, 20, 10, 24, 22, 32, 24, 12, 14, 14, 12, 36, 36, 22,
-    22, 16, 16, 18, 18, 18, 18, 18, 18, 18, 16, 16, 28, 42, 20,
+    22, 16, 16, 18, 18, 18, 18, 18, 18, 18, 16, 16, 28, 42, 20, 22,
   ].map((wch) => ({ wch }));
   sheet["!autofilter"] = { ref: `A5:AH${Math.max(5, normalized.length + 5)}` };
   XLSX.utils.book_append_sheet(workbook, sheet, SHEET);
@@ -258,6 +262,7 @@ export function parsePrinterProfilesWorkbook(
       version !== 3 &&
       version !== 4 &&
       version !== 5 &&
+      version !== 6 &&
       version !== FORMAT_VERSION)
   )
     throw new Error("設定檔格式或版本不支援。");
@@ -272,7 +277,9 @@ export function parsePrinterProfilesWorkbook(
                 ? V4_HEADERS
                 : version === 5
                   ? V5_HEADERS
-                  : HEADERS;
+                  : version === 6
+                    ? V6_HEADERS
+                    : HEADERS;
   if (
     rows[4]?.length !== expectedHeaders.length ||
     expectedHeaders.some((heading, i) => rows[4]?.[i] !== heading)
@@ -322,6 +329,7 @@ export function parsePrinterProfilesWorkbook(
       rawDelegateToId,
       rawLineVisibility,
       rawLineSpacingDots,
+      rawPrintHandoverReport,
     ] = row;
     try {
       if (typeof rawCategories !== "string")
@@ -378,6 +386,7 @@ export function parsePrinterProfilesWorkbook(
         name: parseCellString(rawName),
         enabled: parseYesNo(rawEnabled, "啟用"),
         printFullOrder: parseYesNo(rawFullOrder, "列印完整總單"),
+        printHandoverReport: rawPrintHandoverReport === "是" || rawPrintHandoverReport === true,
         mode: rawMode,
         connection: rawConnection,
         ...(lineVisibility ? { lineVisibility } : {}),

@@ -20,14 +20,9 @@ export function selectPrinterForShiftReport(
   profiles: readonly PrinterProfile[],
 ): PrinterProfile | undefined {
   const enabledEscpos = profiles.filter(
-    (profile) => profile.enabled !== false && profile.mode === "escpos",
+    (profile) => profile.enabled !== false && profile.mode === "escpos" && profile.printFullOrder === true && profile.printHandoverReport === true,
   );
-  return enabledEscpos.find(
-    (profile) => profile.printFullOrder === true && (profile.paperWidth ?? 80) === 80,
-  )
-    ?? enabledEscpos.find((profile) => (profile.paperWidth ?? 80) === 80)
-    ?? enabledEscpos.find((profile) => profile.printFullOrder === true)
-    ?? enabledEscpos[0];
+  return enabledEscpos.find((profile) => (profile.paperWidth ?? 80) === 80) ?? enabledEscpos[0];
 }
 
 export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string): PrinterBatchJob[] {

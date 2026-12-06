@@ -425,3 +425,13 @@
 - [x] 保留 v4.7 樂觀登入、背景 Firebase 驗證／監控及商品數為零才顯示空菜單提示；版本仍標示 v4.7，不改變驗證及離線點餐行為。
 - [x] TypeScript、PeerJS／登入權限聚焦與完整測試通過；Web export 成功；Cloudflare ZIP 根目錄含 `index.html` 且 CRC 驗證有效；`git diff --check` 通過。
 - [ ] Android APK 只在 Dashboard 實際 build 成功後提供；Web bundle 或舊版 APK 不可冒充本輪 APK。
+
+
+## 工作台商品區與交接班收據列印修正（2026-12-06）
+- [x] 工作台側欄僅保留「商品區」入口；「畫面大小」與「商品設置」移入商品區；移除「稽核紀錄」工作台入口與管理視圖（既有備份欄位保留以相容舊資料）。
+- [x] 商品、分類與客製化管理列提供可見勾選框與選中勾號／底色；商品、分類及客製群組旁可逐筆刪除，沿用刪除確認及相關關聯清理。
+- [x] 廚房單設置移除重複的分類選擇提示。商品新增／編輯與刪除完成後顯示成功回饋；商品設置、打印機設定與交接班操作維持成功／錯誤提示。
+- [x] 打印機管理中，ESC/POS 收據機可設定「打印交接班報表」；此欄位包含在 POS 備份正規化／schema 與印表機 Excel v7 匯入匯出，並相容 v1–v6 舊設定。交班只會使用啟用中的 ESC/POS 收據機、已勾選此功能的設備，不會退回至廚房機／標籤機；未設定時顯示具體設定提示。
+- [x] Web 交接班報表以 58／80 mm 版面呼叫瀏覽器系統列印視窗，可選作業系統已安裝的收據機；Android 仍使用原生 ESC/POS bytes bridge。Android 傳輸成功僅表示 bytes 寫入傳輸通道，不代表實際出紙。
+- [x] 驗證：`pnpm check` 通過；完整 `pnpm test` 為 61 個測試檔通過、435 passed、1 skipped；印表機 routing／role／Excel／backup 聚焦測試 60/60 通過；`CI=1 pnpm build:web` 成功，靜態匯出根目錄包含 `index.html`。
+- [ ] 未執行 Android APK release build：Managed Expo 專案的 Android Personal Use APK 需由 Dashboard 使用者建置；不可在 Sandbox 產出 APK。尚未以 Android 平板／實體 58／80 mm 收據機驗證原生 ESC/POS 實際出紙；Web 系統列印亦待目標瀏覽器與收據機實測。

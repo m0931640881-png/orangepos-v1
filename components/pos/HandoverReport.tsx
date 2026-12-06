@@ -269,10 +269,33 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   };
 
   const printSettlementReport = async (settlement: ShiftSettlementReport): Promise<string> => {
-    if (Platform.OS !== "android") throw new Error("Web 不支援實體交接班報表列印，請使用含原生出單模組的 Android 自訂 build。");
     const profile = selectPrinterForShiftReport(printerProfiles);
-    if (!profile) throw new Error("找不到已啟用的 ESC/POS 印表機，請先在出單機設定中啟用並設定收據機與連線方式。");
+    if (!profile) throw new Error("找不到符合條件的收據機：請至打印機管理編輯 ESC/POS 收據機，啟用「打印交接班報表」與設備本身開關，並確認連線設定。");
     const paperWidth = profile.paperWidth ?? 80;
+    if (Platform.OS === "web") {
+      const esc = (value: unknown) => String(value ?? "").replace(/[&<>\"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[char] ?? char));
+      const rows = [
+        [settlement.storeName, "橘點 POS 交接班報表"],
+        [`班別：${settlement.shiftNumber}`, `交班人：${settlement.handoverStaff}`],
+        [`開始：${settlement.shiftStart}`, `結束：${settlement.shiftEnd}`],
+        ["------------------------------", ""],
+        [`交易筆數：${settlement.transactionCount}`, `銷售總額：${money(settlement.salesTotal ?? 0)}`],
+        [`折讓：${settlement.discountTotal == null ? "—" : money(settlement.discountTotal)}`, `反結帳：${settlement.reversalCount} 筆 / ${money(settlement.reversalAmount ?? 0)}`],
+        [`淨營收：${money(settlement.netRevenue ?? 0)}`, "付款方式"],
+        ...settlement.paymentMethods.map((item) => [`${item.name} (${item.count})`, money(item.amount ?? 0)]),
+        ["訂單來源", ""],
+        ...settlement.orderSources.map((item) => [`${item.name} (${item.count})`, money(item.amount ?? 0)]),
+      ];
+      const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${paperWidth}mm auto;margin:2mm}body{width:${paperWidth - 4}mm;margin:0;font:11px/1.5 monospace;color:#111}h2{font-size:15px;text-align:center;margin:0 0 6px}table{width:100%;border-collapse:collapse}td{padding:1px 0;vertical-align:top}td:last-child{text-align:right;white-space:nowrap}.center{text-align:center}</style></head><body><h2>${esc(settlement.storeName)}<br>交接班報表</h2><table>${rows.slice(1).map(([left,right])=>`<tr><td>${esc(left)}</td><td>${esc(right)}</td></tr>`).join("")}</table><script>window.onload=()=>{window.focus();window.print()}</script></body></html>`;
+      const frame = document.createElement("iframe");
+      frame.title = "交接班報表列印";
+      frame.style.position = "fixed"; frame.style.width = "1px"; frame.style.height = "1px"; frame.style.left = "-10000px"; frame.style.border = "0";
+      frame.srcdoc = html;
+      document.body.appendChild(frame);
+      window.setTimeout(() => frame.contentWindow?.addEventListener("afterprint", () => frame.remove(), { once: true }), 500);
+      return "已開啟系統收據列印視窗；請在列印視窗選擇已安裝的收據機並確認出紙。";
+    }
+    if (Platform.OS !== "android") throw new Error("原生 ESC/POS 直接列印僅支援 Android；Web 請使用瀏覽器系統列印視窗。");
     const bytes = buildShiftReport(settlement, { paperWidth, titleSize: "doubleWidthHeight", lineSpacingDots: profile.lineSpacingDots });
     const result = await sendRawBytesToBridge(profile, bytes);
     return `交接班報表已送出 ${result.bytesWritten} bytes（僅代表資料已寫入傳輸通道，請確認實際出紙）。`;

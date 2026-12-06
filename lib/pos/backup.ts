@@ -105,6 +105,7 @@ const printerProfileSchema = z.object({
   enabled: z.boolean().optional(),
   temporaryDelegateToId: id.optional(),
   printFullOrder: z.boolean().optional(),
+  printHandoverReport: z.boolean().optional(),
   printOnHold: z.boolean().optional(),
   printOnReversal: z.boolean().optional(),
   categoryIds: z.array(id).max(500).optional(),
