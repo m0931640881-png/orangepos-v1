@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo";
 import type { PrinterBatchJob } from "@/lib/pos/types";
 import { preparePrinterBatch } from "@/lib/pos/printer-formatter";
 import {

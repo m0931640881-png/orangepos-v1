@@ -78,7 +78,6 @@
     "mysql2": "^3.16.0",
     "nativewind": "^4.2.7",
     "opencc-js": "^1.4.2",
-    "orangepos-printer": "file:./modules/orangepos-printer",
     "peerjs": "^1.5.5",
     "qrcode": "^1.5.4",
     "react": "19.3.0",
