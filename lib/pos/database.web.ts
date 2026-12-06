@@ -14,7 +14,7 @@ function keysFor(branchId: string | null): LocalDatabaseKeys {
 function activeKeys(): LocalDatabaseKeys { return keysFor(activeBranchId); }
 
 /** Select the browser-local POS namespace before any login or database reads. Legacy keys are copied once, never deleted. */
-export function setActiveLocalBranchId(branchId: string): void {
+export function setActiveLocalBranchId(branchId: string, migrateLegacy = false): void {
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(branchId)) throw new Error("分店 ID 格式無效，無法切換本機資料空間。");
   const localStorage = storage();
   if (!localStorage) return;
@@ -24,7 +24,7 @@ export function setActiveLocalBranchId(branchId: string): void {
     || Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).some((key) => key?.startsWith(target.orderPrefix));
   const legacyHasData = [legacy.state, legacy.access, legacy.orderIndex, legacy.operationalOrders].some((key) => localStorage.getItem(key) !== null)
     || Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).some((key) => key?.startsWith(legacy.orderPrefix));
-  if (!activeBranchId && !localStorage.getItem(LEGACY_MIGRATION_KEY)) {
+  if (migrateLegacy && !activeBranchId && !localStorage.getItem(LEGACY_MIGRATION_KEY)) {
     if (!targetHasData && legacyHasData) {
       for (const [source, destination] of [[legacy.state, target.state], [legacy.access, target.access], [legacy.orderIndex, target.orderIndex], [legacy.operationalOrders, target.operationalOrders]] as const) {
         const value = localStorage.getItem(source);
@@ -42,6 +42,16 @@ export function setActiveLocalBranchId(branchId: string): void {
 }
 
 export function getActiveLocalBranchId(): string | null { return activeBranchId; }
+
+/** Deletes only the selected merchant's local staff, attendance, POS state and orders. */
+export async function resetLocalDatabaseForStore(branchId: string): Promise<void> {
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(branchId)) throw new Error("商家 ID 格式無效，無法重置本機資料。");
+  const localStorage = storage();
+  if (!localStorage) throw new Error("本機儲存不可用，無法建立全新的商家資料空間。");
+  const keys = keysFor(branchId);
+  const orderKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter((key): key is string => Boolean(key?.startsWith(keys.orderPrefix)));
+  for (const key of [keys.state, keys.access, keys.orderIndex, keys.operationalOrders, ...orderKeys]) localStorage.removeItem(key);
+}
 
 export type LocalAccessState = {
   employees: NonNullable<PosState["employees"]>;

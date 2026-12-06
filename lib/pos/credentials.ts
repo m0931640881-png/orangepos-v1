@@ -4,20 +4,18 @@ import { getRandomBytesAsync } from "expo-crypto";
 import { pbkdf2Async } from "@noble/hashes/pbkdf2";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils";
+import { getActiveLocalBranchId } from "./database";
 
 const CREDENTIAL_PREFIX = "orangepos.employee-credential.v1.";
 const ITERATIONS = 310_000;
 const KEY_BYTES = 32;
 const SALT_BYTES = 16;
-const ACTIVE_BRANCH_KEY = "orangepos-active-branch-id-v1";
 
 type EmployeeCredential = { version: 1; kind: "pin"; iterations: number; salt: string; verifier: string };
 
 function storageKey(employeeId: string) {
-  if (Platform.OS === "web" && typeof window !== "undefined") {
-    const branchId = window.localStorage.getItem(ACTIVE_BRANCH_KEY);
-    if (branchId) return `${CREDENTIAL_PREFIX}branch:${encodeURIComponent(branchId)}:${employeeId}`;
-  }
+  const storeId = getActiveLocalBranchId();
+  if (storeId) return `${CREDENTIAL_PREFIX}store:${encodeURIComponent(storeId)}:${employeeId}`;
   return `${CREDENTIAL_PREFIX}${employeeId}`;
 }
 

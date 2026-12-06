@@ -13,6 +13,7 @@ export type PendingStoreRegistration = {
   storeId: string;
   username: string;
   account: string;
+  loginAccount: string;
   storeName: string;
   password: string;
   deviceId: string;

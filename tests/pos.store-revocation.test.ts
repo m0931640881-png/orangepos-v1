@@ -24,7 +24,7 @@ describe("商家帳號刪除／停用即時撤銷", () => {
     expect(firebase).toContain("typeof raw.loginAccount === \"string\"");
     expect(firebase).toContain("online: raw.online === true");
     expect(firebase).not.toContain("{ enabled: changes.isActive }");
-    expect(model).toContain("[store.storeId, store.username, store.account, store.loginAccount]");
+    expect(model).toContain("[storeId, store.id, store.storeId, store.username, store.account, store.loginAccount]");
   });
 
   it("商家節點 onValue 的 null 快照會通知登入 Gate，且可即時重新讀取帳號狀態", () => {
@@ -49,6 +49,18 @@ describe("商家帳號刪除／停用即時撤銷", () => {
     expect(firebase).toContain("if (!value || typeof value !== \"object\" || Array.isArray(value)) return;");
   });
 
+  it("商家登入只讀取 stores 驗證，不執行帳號或裝置綁定寫入", () => {
+    const start = firebase.indexOf("export async function verifyStoreAccount");
+    const end = firebase.indexOf("export function listenFirebaseConnectivity", start);
+    const login = firebase.slice(start, end);
+    expect(login).toContain('get(ref(firebaseDatabase, "stores"))');
+    expect(login).toContain("findStoreByLoginIdentifier");
+    expect(login).toContain("raw.password !== password");
+    expect(login).toContain("isStoreAccountActive(raw)");
+    expect(login).not.toContain("runTransaction");
+    expect(login).not.toContain("bindStoreDevice");
+  });
+
   it("原生與 Web Gate 清除 session 摘要並將強制登出訊息呈現給使用者", () => {
     for (const source of [nativeGate, webGate]) {
       expect(source).toContain("if (!next || !next.isActive)");
@@ -64,7 +76,7 @@ describe("商家帳號刪除／停用即時撤銷", () => {
   it("網頁與 Android 共用指定 Firebase 專案，登入比對四欄且使用分店菜單節點", () => {
     expect(firebase).toContain('export const FIREBASE_DATABASE_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com"');
     expect(firebase).toContain('projectId: "orange-pos-1b2e5"');
-    expect(model).toContain("[store.storeId, store.username, store.account, store.loginAccount]");
+    expect(model).toContain("[storeId, store.id, store.storeId, store.username, store.account, store.loginAccount]");
     expect(firebase).toContain("ref(firebaseDatabase, \"stores\")");
     expect(firebase).toContain("store_menus/${key(storeId)}");
     expect(nativeGate).toContain("listenStoreMenu(store.storeId");

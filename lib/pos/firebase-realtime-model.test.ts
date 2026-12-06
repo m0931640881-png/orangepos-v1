@@ -24,8 +24,9 @@ describe("Firebase Realtime Database data model", () => {
     expect(findStoreByLoginIdentifier(stores, " 0931640881 ")?.[0]).toBe("merchant-node");
     expect(findStoreByLoginIdentifier(stores, " POS-LOGIN ")?.[0]).toBe("merchant-node");
     expect(findStoreByLoginIdentifier(stores, "LEGACY-ACCOUNT")?.[0]).toBe("merchant-node");
-    expect(findStoreByLoginIdentifier(stores, "legacy-id")).toBeUndefined();
-    expect(findStoreByLoginIdentifier(stores, "merchant-node")).toBeUndefined();
+    expect(findStoreByLoginIdentifier(stores, " legacy-id ")?.[0]).toBe("merchant-node");
+    expect(findStoreByLoginIdentifier(stores, "merchant-node")?.[0]).toBe("merchant-node");
+    expect(findStoreByLoginIdentifier(stores, " 0931640881 ")?.[1].storeId).toBe("0931640881");
     expect(findStoreByCredentials(stores, " cashier-31 ", "local-pass")?.[0]).toBe("merchant-node");
     expect(findStoreByCredentials(stores, "Cashier-31", "wrong")).toBeUndefined();
   });

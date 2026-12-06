@@ -3,6 +3,8 @@ import { pbkdf2 } from "@noble/hashes/pbkdf2";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils";
 
+const activeStore = vi.hoisted(() => ({ id: null as string | null }));
+vi.mock("../lib/pos/database", () => ({ getActiveLocalBranchId: () => activeStore.id }));
 vi.mock("react-native", () => ({ Platform: { OS: "web" } }));
 vi.mock("expo-crypto", () => ({
   getRandomBytesAsync: vi.fn(async (size: number) => new Uint8Array(size).fill(7)),
@@ -34,6 +36,7 @@ describe("employee PIN credentials", () => {
 
   beforeEach(() => {
     records.clear();
+    activeStore.id = null;
     previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
     Object.defineProperty(globalThis, "window", {
       configurable: true,
@@ -101,6 +104,18 @@ describe("employee PIN credentials", () => {
     );
     expect(await verifyOwnerPin("0000", "1357")).toBe(true);
     expect(await verifyOwnerPin("0000", "0000")).toBe(false);
+  });
+
+  it("stores identical employee numbers under separate merchant namespaces", async () => {
+    activeStore.id = "0931440577";
+    await setEmployeePin("0000", "0000");
+    expect(records.has("orangepos.employee-credential.v1.store:0931440577:0000")).toBe(true);
+
+    activeStore.id = "pos31a01";
+    expect(await getEmployeeCredential("0000")).toBeNull();
+    await setEmployeePin("0000", "1234");
+    expect(records.has("orangepos.employee-credential.v1.store:pos31a01:0000")).toBe(true);
+    expect(records.size).toBe(2);
   });
 
   it("accepts 0000 as a valid four-digit employee or owner PIN", async () => {

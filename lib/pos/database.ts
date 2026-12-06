@@ -5,8 +5,18 @@ import { createAsyncTaskQueue } from "./async-task-queue";
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 let schemaPromise: Promise<void> | null = null;
+let activeStoreId: string | null = null;
 const enqueueDatabaseWrite = createAsyncTaskQueue();
 const DB_NAME = "orangepos-local.db";
+function storeDatabaseName(storeId: string | null = activeStoreId): string {
+  return storeId ? `orangepos-local-store-${encodeURIComponent(storeId.trim().toLowerCase())}.db` : DB_NAME;
+}
+export function setActiveLocalBranchId(storeId: string, _migrateLegacy = false): void {
+  const normalized = storeId.trim().toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalized)) throw new Error("商家 ID 格式無效，無法切換本機資料空間。");
+  if (activeStoreId !== normalized) { activeStoreId = normalized; dbPromise = null; schemaPromise = null; }
+}
+export function getActiveLocalBranchId(): string | null { return activeStoreId; }
 const OPEN_QR_STATUSES = ["待接單", "已接單"] as const;
 const ORDER_STATUS_SQL = "COALESCE(json_extract(value, '$.status'), json_extract(value, '$.statusHistory[#-1].status'), '已結帳')";
 
@@ -59,7 +69,7 @@ function mergeAttendanceRecords(incoming: AttendanceRecord[], latest: Attendance
 }
 
 async function getDb() {
-  if (!dbPromise) dbPromise = SQLite.openDatabaseAsync(DB_NAME);
+  if (!dbPromise) dbPromise = SQLite.openDatabaseAsync(storeDatabaseName());
   return dbPromise;
 }
 
@@ -78,6 +88,18 @@ async function ensureSchema() {
     });
   }
   await schemaPromise;
+}
+
+/** Clears only the specified merchant's isolated POS/access/order database. */
+export async function resetLocalDatabaseForStore(storeId: string): Promise<void> {
+  setActiveLocalBranchId(storeId, false);
+  await ensureSchema();
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("DELETE FROM pos_data");
+    await db.runAsync("DELETE FROM pos_access");
+    await db.runAsync("DELETE FROM pos_orders");
+  });
 }
 
 async function readStoredAccessState(db: SQLite.SQLiteDatabase): Promise<LocalAccessState | null> {

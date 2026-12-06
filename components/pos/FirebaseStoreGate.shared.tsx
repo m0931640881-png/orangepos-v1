@@ -7,6 +7,7 @@ import { withTimeout } from "@/lib/pos/timeout";
 import { clearLocalFirebaseStoreInfo, queueStoreRegistration, readLocalFirebaseStoreInfo, readPendingStoreRegistrations, readStoreMenuCache, removePendingStoreRegistration, removeStoreMenuCache, saveLocalFirebaseStoreInfo, saveStoreMenuCache, type LocalFirebaseStoreInfo, type PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
 import { isDateAuthorizationCodeValid } from "@/lib/pos/license-code";
 import { saveLocalActivation } from "@/lib/pos/license";
+import { resetLocalDatabaseForStore, setActiveLocalBranchId } from "@/lib/pos/database";
 
 const LOGIN_KEY = "orangepos-firebase-store-session";
 const DB_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
@@ -62,6 +63,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   const acceptLogin = useCallback(async (record: FirebaseStoreRecord, message?: string) => {
     const safe = { ...record, password: "" };
     revokedRef.current = false; sessionRevisionRef.current += 1;
+    setActiveLocalBranchId(record.storeId, false);
     await saveLocalFirebaseStoreInfo(safe);
     const cachedMenu = await readStoreMenuCache(record.storeId).catch(() => null);
     setStore(safe); setMenu(cachedMenu);
@@ -75,6 +77,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       try {
         const saved = await readLocalFirebaseStoreInfo();
         if (!live || !saved) return;
+        setActiveLocalBranchId(saved.storeId, false);
         const cached = await readStoreMenuCache(saved.storeId).catch(() => null);
         if (!live) return;
         revokedRef.current = false; sessionRevisionRef.current += 1;
@@ -129,6 +132,8 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     try {
       if (!isDateAuthorizationCodeValid(authorizationCode, new Date())) throw new Error("授權碼錯誤，請確認今日授權碼。");
       const registration = createLocalStoreRegistration({ storeName, account: username, password, deviceId });
+      setActiveLocalBranchId(registration.storeId, false);
+      await resetLocalDatabaseForStore(registration.storeId);
       await saveLocalActivation();
       await queueStoreRegistration(registration);
       const local = { storeId: registration.storeId, username: registration.username, storeName: registration.storeName, password: "", isActive: true, enableScan: false, online: false, isOpen: false, boundDeviceId: deviceId, boundDeviceAt: registration.createdAt, boundDevices: [{ deviceId, deviceName: "未命名裝置", boundAt: registration.createdAt }], maxDevices: 1 } as FirebaseStoreRecord;
@@ -166,7 +171,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       <FeedbackPressable disabled={busy || !deviceId} onPress={() => void login()} style={[s.button,(busy||!deviceId)&&s.disabled]}><Text style={s.buttonText}>{busy ? "處理中…" : "登入商家 POS"}</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => { setError(""); setNotice(""); setRegistrationOpen(true); }} style={s.switchMode}><Text style={s.switchText}>初次使用？點此進行 商家註冊</Text></FeedbackPressable>
       <View style={s.statusRow}><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/></View>
-      <Text style={s.version}>版本：v4.3</Text><Text style={s.version}>{DB_URL}</Text>
+      <Text style={s.version}>版本：v4.4</Text><Text style={s.version}>{DB_URL}</Text>
     </View>
     <Modal visible={registrationOpen} transparent animationType="fade" onRequestClose={() => setRegistrationOpen(false)}>
       <View style={s.modalBackdrop}>
@@ -185,6 +190,6 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       </View>
     </Modal>
   </View>;
-  return <SessionContext.Provider value={value}><View style={{ flex: 1, paddingBottom: Platform.OS === "web" ? 96 : 20 }}><View style={s.toolbar}><Text numberOfLines={1} style={s.toolbarTitle}>{store.storeName} · {store.isOpen ? "營業中" : "已打烊"}</Text><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/><View style={s.control}><Text style={s.controlLabel}>營業</Text><Switch value={store.isOpen} onValueChange={(open) => void value?.setOpen(open).catch((e) => setNotice(e instanceof Error ? e.message : "狀態同步失敗"))}/></View><FeedbackPressable onPress={logout} style={s.logout}><Text style={s.logoutText}>登出</Text></FeedbackPressable></View>{!!notice && <Text style={s.notice}>{notice}</Text>}{children}<Text style={s.footer}>版本：v4.3 · {DB_URL}</Text></View></SessionContext.Provider>;
+  return <SessionContext.Provider value={value}><View key={store.storeId} style={{ flex: 1, paddingBottom: Platform.OS === "web" ? 96 : 20 }}><View style={s.toolbar}><Text numberOfLines={1} style={s.toolbarTitle}>{store.storeName} · {store.isOpen ? "營業中" : "已打烊"}</Text><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/><View style={s.control}><Text style={s.controlLabel}>營業</Text><Switch value={store.isOpen} onValueChange={(open) => void value?.setOpen(open).catch((e) => setNotice(e instanceof Error ? e.message : "狀態同步失敗"))}/></View><FeedbackPressable onPress={logout} style={s.logout}><Text style={s.logoutText}>登出</Text></FeedbackPressable></View>{!!notice && <Text style={s.notice}>{notice}</Text>}{children}<Text style={s.footer}>版本：v4.4 · {DB_URL}</Text></View></SessionContext.Provider>;
 }
 const s=StyleSheet.create({root:{flex:1,backgroundColor:C.cream,alignItems:"center",justifyContent:"center",padding:20,paddingBottom:Platform.OS==="web"?96:20},card:{width:"100%",maxWidth:440,padding:22,borderRadius:18,borderWidth:1,borderColor:C.line,backgroundColor:"white",gap:9},title:{color:C.ink,fontSize:22,fontWeight:"900"},copy:{color:C.muted,fontSize:13,lineHeight:19},label:{color:C.ink,fontSize:12,fontWeight:"800"},input:{height:44,borderWidth:1,borderColor:C.line,borderRadius:9,paddingHorizontal:12,fontSize:15,color:C.ink},button:{height:46,borderRadius:9,backgroundColor:C.orange,alignItems:"center",justifyContent:"center",marginTop:4},disabled:{opacity:.5},buttonText:{color:"white",fontSize:14,fontWeight:"900"},switchMode:{padding:8,alignItems:"center"},switchText:{color:C.orange,fontWeight:"800",fontSize:13},error:{color:C.red,fontSize:13,fontWeight:"800"},notice:{color:C.muted,fontSize:11},status:{color:C.muted,fontSize:10,textAlign:"center"},version:{color:C.muted,fontSize:9,textAlign:"center"},cloudDot:{width:11,height:11,borderRadius:6,marginHorizontal:4,borderWidth:1,borderColor:"#FFFFFF"},statusRow:{alignItems:"center",justifyContent:"center",paddingTop:2},modalBackdrop:{flex:1,backgroundColor:"rgba(0,0,0,0.45)",alignItems:"center",justifyContent:"center",padding:18},modalCard:{width:"100%",maxWidth:460,maxHeight:"90%",backgroundColor:"white",borderRadius:18,padding:20,borderWidth:1,borderColor:C.line},modalHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:10},closeButton:{width:36,height:36,borderRadius:18,alignItems:"center",justifyContent:"center",backgroundColor:C.cream},closeText:{fontSize:19,fontWeight:"900",color:C.ink},modalContent:{gap:9,paddingBottom:4},toolbar:{minHeight:42,paddingHorizontal:8,flexDirection:"row",alignItems:"center",gap:8,backgroundColor:"#FFF8F2",borderBottomWidth:1,borderColor:C.line},toolbarTitle:{flex:1,fontSize:11,fontWeight:"800",color:C.ink},control:{flexDirection:"row",alignItems:"center",gap:3},controlLabel:{fontSize:10,color:C.muted},logout:{padding:7},logoutText:{color:C.red,fontSize:11,fontWeight:"800"},footer:{fontSize:8,color:C.muted,textAlign:"center",marginTop:4,paddingVertical:6}});

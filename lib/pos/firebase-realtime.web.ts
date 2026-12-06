@@ -76,7 +76,7 @@ export function createLocalStoreRegistration(input: { storeName: string; account
   if (!/^[a-z0-9]+$/.test(account)) throw new Error("商家帳號僅可使用英文字母與數字。");
   if (input.password.length < 4) throw new Error("商家密碼至少需要 4 碼。");
   if (!input.deviceId.trim()) throw new Error("本機裝置識別碼尚未準備完成。");
-  return { id: account, storeId: account, username: account, account, storeName, password: input.password,
+  return { id: account, storeId: account, username: account, account, loginAccount: account, storeName, password: input.password,
     deviceId: input.deviceId, isActive: true, isOpen: false, online: true, enableScan: false, max_devices: 1, createdAt: Date.now() };
 }
 
@@ -181,9 +181,8 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
   return toStoreRecord(key(storeId), raw);
 }
 
-export async function verifyStoreAccount(username: string, password: string, deviceId: string): Promise<FirebaseStoreRecord> {
+export async function verifyStoreAccount(username: string, password: string, _deviceId: string): Promise<FirebaseStoreRecord> {
   if (!username.trim() || !password) throw new Error("請輸入商家帳號與密碼。");
-  if (!deviceId.trim()) throw new Error("本機裝置識別碼尚未準備完成，請稍後重試。");
   const snapshot = await get(ref(firebaseDatabase, "stores")).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); });
   const stores: unknown = snapshot.val();
   if (!stores || typeof stores !== "object" || Array.isArray(stores)) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
@@ -192,7 +191,8 @@ export async function verifyStoreAccount(username: string, password: string, dev
   const [storeId, raw] = match;
   if (typeof raw.password !== "string" || raw.password !== password) throw new Error("商家帳號或密碼錯誤");
   if (!isStoreAccountActive(raw)) throw new Error("此商家帳號已停用，請聯絡總部。");
-  return bindStoreDevice(storeId, username, password, deviceId);
+  // Login is read-only: device binding and account registration are not written here.
+  return toStoreRecord(storeId, raw);
 }
 
 export function listenFirebaseConnectivity(callback: (connected: boolean) => void, onError: (error: Error) => void) {
@@ -257,18 +257,6 @@ export async function removeStoreDevice(storeId: string, deviceId: string): Prom
       bound_device_at: legacyBindingStillPresent ? current.bound_device_at ?? null : fallback?.boundAt ?? null,
       updatedAt: Date.now(),
     };
-  });
-}
-
-/** Stores only the owner's non-sensitive directory fields; never write PIN, pay, attendance, orders or revenue. */
-export async function writeStoreOwnerSummary(storeId: string, input: { employeeNumber: "0000"; name: string; role: "owner" }): Promise<void> {
-  const name = input.name.trim();
-  if (!name) throw new Error("店主姓名不得空白。");
-  await set(ref(firebaseDatabase, `stores/${key(storeId)}/employees/0000`), {
-    employeeNumber: input.employeeNumber,
-    name,
-    role: input.role,
-    updatedAt: serverTimestamp(),
   });
 }
 

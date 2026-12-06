@@ -41,7 +41,7 @@ import { applyCashKeypadInput } from "@/lib/pos/payment-input";
 import { findOpenAttendanceRecord, generateEmployeeCardNumber } from "@/lib/pos/attendance";
 import { CASH_DRAWER_OPEN_PULSE, countSuccessfulCashDrawerCommands, filterPrinterJobsByReceiptPreference, findSuccessfullyDispatchedReceipt, selectCashDrawerPrinter } from "@/lib/pos/cash-drawer";
 import { getPosLayoutMetrics } from "@/lib/pos/screen-layout";
-import { getLocalOrderById, initLocalDatabase, loadLocalAccessState, recordLocalAttendanceClockIn, saveLocalAccessState, saveLocalState, type LocalAccessState } from "@/lib/pos/database";
+import { getLocalOrderById, initLocalDatabase, loadLocalAccessState, recordLocalAttendanceClockIn, saveLocalAccessState, saveLocalState, setActiveLocalBranchId, type LocalAccessState } from "@/lib/pos/database";
 import { exportPosBackupJson, restorePosBackup, savePosBackupToLocalFolder, selectPosBackup } from "@/lib/pos/backup-files";
 import { emailPosBackup } from "@/lib/pos/backup-email";
 import { SalesDocuments } from "@/components/pos/SalesDocuments";
@@ -61,7 +61,6 @@ import { POS_QA_MODE_ENABLED } from "@/lib/pos/qa-mode";
 import { EmployeeAttendancePanel } from "@/components/pos/EmployeeAttendancePanel";
 import { useFirebaseStoreSession } from "@/components/pos/FirebaseStoreGate";
 import { mergeRemoteMenuPreservingLocalImages } from "@/lib/pos/firebase-realtime-model";
-import { writeStoreOwnerSummary } from "@/lib/pos/firebase-realtime.web";
 import { withTimeout } from "@/lib/pos/timeout";
 import { getFeatureAuthorizationForPanel, type FeatureAuthorizationId } from "@/lib/pos/feature-authorization";
 import { hasLocalFeatureActivation } from "@/lib/pos/feature-license";
@@ -259,11 +258,14 @@ export default function HomeScreen() {
 
   useEffect(() => {
     let active = true;
+    const storeId = firebaseSession?.store.storeId;
+    setLoginAccessState(null);
+    if (storeId) setActiveLocalBranchId(storeId, false);
     loadLocalAccessState()
       .then((accessState) => { if (active) setLoginAccessState(accessState); })
       .catch((error) => { if (active) setLoadError(error instanceof Error ? error.message : String(error)); });
     return () => { active = false; };
-  }, []);
+  }, [firebaseSession?.store.storeId]);
   useEffect(() => {
     const remoteMenu = firebaseSession?.menu;
     if (!remoteMenu || !dataRef.current) return;
@@ -370,7 +372,7 @@ export default function HomeScreen() {
   const patchData = useCallback((fn: (s: PosState) => PosState) => { const current = dataRef.current; if (current) commitData(fn(current)); }, [commitData]);
   const createFirstOwnerLocally = async (name: string, pin: string): Promise<{ id: string; employeeNumber: string }> => {
     if (!name.trim() || !/^\d{4}$/.test(pin)) throw new Error("請輸入店主姓名與四位數 PIN。");
-    const existingAccess = loginAccessState ?? await loadLocalAccessState();
+    const existingAccess = await loadLocalAccessState();
     if (existingAccess.employees.length) throw new Error("本機已有員工資料，請以店主工號登入或聯絡管理者。");
     const employee = { id: uid(), name: name.trim(), employeeNumber: "0000", active: true, role: "owner" as const };
     await setEmployeePin(employee.id, pin);
@@ -381,20 +383,6 @@ export default function HomeScreen() {
     } catch (cause) {
       await removeEmployeeCredential(employee.id).catch(() => undefined);
       throw cause;
-    }
-    const store = firebaseSession?.store;
-    if (store) {
-      void withTimeout(writeStoreOwnerSummary(store.storeId, { employeeNumber: "0000", name: employee.name, role: "owner" }), 5000, "同步店主基本資料至 Firebase")
-        .catch((cause: unknown) => {
-          const reason = cause instanceof Error ? cause.message : "未知 Firebase 錯誤";
-          const message = `店主已先保存於本機並進入 POS，但 Firebase 店主基本資料同步失敗：${reason}。員工 PIN 未上傳。`;
-          setAccessNotice(message);
-          if (Platform.OS === "web") {
-            if (typeof window !== "undefined") window.alert(message);
-          } else {
-            Alert.alert("雲端同步失敗", message);
-          }
-        });
     }
     return { id: employee.id, employeeNumber: employee.employeeNumber };
   };

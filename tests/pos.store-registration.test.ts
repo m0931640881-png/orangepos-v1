@@ -5,6 +5,7 @@ const gate = read("../components/pos/FirebaseStoreGate.shared.tsx");
 const session = read("../lib/pos/firebase-store-session.ts");
 const firebase = read("../lib/pos/firebase-realtime.web.ts");
 const hq = read("../components/pos/FirebaseHqManagement.web.tsx");
+const pos = read("../app/(tabs)/index.tsx");
 
 describe("v4.0 offline-first merchant registration", () => {
   it("validates authorization locally and removes cloud master-password flows", () => {
@@ -29,6 +30,11 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(firebase).toContain("bound_devices: [{ device_id: deviceId, device_name: \"未命名裝置\"");
     expect(gate).toContain("boundDevices: [{ deviceId, deviceName: \"未命名裝置\"");
   });
+  it("keeps employee and owner login details local; only merchant registration syncs account data", () => {
+    expect(pos).toContain("saveLocalAccessState({ employees: [employee]");
+    expect(pos).not.toContain("writeStoreOwnerSummary");
+    expect(firebase).not.toContain("writeStoreOwnerSummary");
+  });
   it("removes HQ account-creation controls while keeping merchant management", () => {
     expect(hq).not.toContain("新增 Firebase 分店帳號");
     expect(hq).toContain("商家即時狀態與權限");
@@ -49,7 +55,7 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
     expect(gate).toContain(">建立商家帳號</Text>");
     expect(gate).toContain("關閉商家註冊視窗");
-    expect(gate).toContain("版本：v4.3");
+    expect(gate).toContain("版本：v4.4");
     expect(gate).toContain("https://orange-pos-1b2e5-default-rtdb.firebaseio.com");
   });
 

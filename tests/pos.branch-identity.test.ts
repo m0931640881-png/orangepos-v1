@@ -62,7 +62,7 @@ describe("多分店本機帳號與模式路由", () => {
       const { seedState } = await import("../lib/pos/seed");
       const branchAKey = `${legacyKey}-branch:op-a-001`;
       const branchBKey = `${legacyKey}-branch:op-b-001`;
-      database.setActiveLocalBranchId("op-a-001");
+      database.setActiveLocalBranchId("op-a-001", true);
       expect(storage.getItem(branchAKey)).toBe(JSON.stringify({ legacy: true }));
       expect(storage.getItem(`${legacyKey}-branch-migration-v1`)).toBe("op-a-001");
 

@@ -97,14 +97,14 @@ export function sharedMenuRevisionMatches(value: unknown, expectedUpdatedAt?: nu
 }
 
 function normalizedLoginIdentifier(value: unknown): string {
-  return typeof value === "string" ? value.trim().toLowerCase() : "";
+  return value === null || value === undefined ? "" : String(value).trim().toLowerCase();
 }
 
-export function storeMatchesLoginIdentifier(_storeId: string, store: unknown, identifier: string): boolean {
+export function storeMatchesLoginIdentifier(storeId: string, store: unknown, identifier: string): boolean {
   if (!isRecord(store)) return false;
   const account = normalizedLoginIdentifier(identifier);
   if (!account) return false;
-  return [store.storeId, store.username, store.account, store.loginAccount]
+  return [storeId, store.id, store.storeId, store.username, store.account, store.loginAccount]
     .some((candidate) => normalizedLoginIdentifier(candidate) === account);
 }
 

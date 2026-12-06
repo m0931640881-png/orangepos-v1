@@ -383,3 +383,14 @@
 - [x] 菜單範本包含 15 個示範商品、3 個分類、甜度／冰塊／加料客製群組；範本與匯出使用 `Blob`／`URL.createObjectURL` 觸發下載。
 - [x] 入口／設定頁版本顯示 `v4.3`，Expo app version 為 `1.0.16`、Android `versionCode` 為 `16`；`pnpm check` 通過，61 個測試檔通過、423 passed／1 skipped，`pnpm build:web` 成功；ZIP 根目錄含 `index.html` 且 `unzip -t` 通過。
 - [ ] Android APK 本輪未在工作目錄產生；依 Expo 專案建置流程需由 Dashboard 執行 Android APK build，須以實際成功結果交付。
+
+
+## v4.4 多商家本機資料隔離與員工登入導引（2026-12-06）
+- [x] 只有「商家註冊」在授權碼通過後可將新商家資料寫入 Firebase `stores/{商家帳號}`；節點 Key 與 `storeId`、`id`、`username`、`account`、`loginAccount` 均須保留為輸入帳號純字串（保留前導 `0`）。「商家登入」僅讀取完整 `stores` 清單逐筆比對上述識別欄位、密碼與 `isActive === true`，不得在登入驗證中新增、覆蓋商家帳號或寫入裝置綁定資料；新增回歸測試涵蓋登入唯讀。
+- [x] 員工／店主姓名、工號、PIN 憑證、員工清單、打卡與訂單僅留在該商家本機資料空間；移除店主建立後的 Firebase 摘要寫入，PIN 憑證 key 依目前 `storeId` 命名，新增相同工號跨商家互不讀取測試。
+- [x] 員工清單、打卡紀錄、POS 狀態與訂單依商家 `storeId` 隔離；Web 使用商家專屬 LocalStorage namespace，Android 使用商家專屬 SQLite 資料庫名稱並於切換商家時重開資料庫。本機 namespace 行為以 Web 回歸測試及 TypeScript 檢查驗證；本輪未在 Android 平板實機驗證。
+- [x] 新註冊商家只重置該 `storeId` 的本機資料，使新帳號從空白員工／營業資料開始；不得把未能識別商家歸屬的舊共用資料自動指派給新商家。
+- [x] POS 按商家 session `storeId` 重新載入 access snapshot；建立店主前重新讀取目前商家本機員工狀態，避免舊 snapshot 導致「本機已有員工資料」卡住；該商家有員工時沿既有員工 PIN 登入流程，無員工時才建立第一位員工／店主。
+- [x] 更新顯示版本為 `v4.4`、Expo version 為 `1.0.17`、Android `versionCode` 為 `17`；`pnpm build:web` 成功並產生根目錄含 `index.html`、`unzip -t` 通過的 Web ZIP。
+- [x] `pnpm check` 通過；`pnpm test` 全套 61 個測試檔通過、426 passed／1 skipped；`git diff --check` 通過。
+- [ ] Android APK 本輪未在工作目錄產生；依 Expo 專案規定須由 Dashboard 使用者執行 Android APK build，只能在取得實際成功結果後提供 APK，不能以 Web bundle、TypeScript 檢查或 Kotlin compile 冒稱。
