@@ -29,15 +29,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Generate debug keystore & Build APK
+      - name: Generate keystore & Build Release APK
         working-directory: android
         run: |
           keytool -genkeypair -v -storetype PKCS12 -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: OrangePOS-v1.0.31
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: OrangePOS-v1.0.31-release
+          path: android/app/build/outputs/apk/release/*.apk
