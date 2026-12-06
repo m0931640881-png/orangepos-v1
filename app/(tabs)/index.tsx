@@ -372,7 +372,7 @@ export default function HomeScreen() {
   const pendingQrOrderCount = useMemo(() => openQrOrders.filter((order) => getOrderStatus(order) === "待接單").length, [openQrOrders]);
   const serialText = String(data?.pickupNumberNext?.[mode] ?? ((data?.orders.filter(order => order.mode === mode).length ?? 0) + 1)).padStart(3, "0");
   const orderNumber = `${mode === "內用" ? "D" : mode === "外帶" ? "T" : "P"}${serialText}`;
-  const cloudMenuMissing = Boolean(firebaseSession?.cloudOnline && !firebaseSession.menu);
+  const cloudMenuMissing = Boolean(firebaseSession?.cloudOnline && !firebaseSession.menu && (data?.products.length ?? 0) === 0);
   const visibleProducts = useMemo(() => { const list = (data?.products ?? []).filter(p => p.active && (categoryId === "all" || p.categoryId === categoryId)); if (!productArrangement) return list; const order = new Map(arrangementDraftIds.map((id, index) => [id, index])); return [...list].sort((a, b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER)); }, [data, categoryId, productArrangement, arrangementDraftIds]);
   const modifierCategoryIds = useMemo(() => data?.categories.map(category => category.id) ?? [], [data?.categories]);
   const modifierAssignmentCategories = useMemo(() => {

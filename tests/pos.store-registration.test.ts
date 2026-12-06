@@ -57,7 +57,7 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
     expect(gate).toContain(">建立商家帳號</Text>");
     expect(gate).toContain("關閉商家註冊視窗");
-    expect(gate).toContain("版本：v4.6");
+    expect(gate).toContain("版本：v4.7");
     expect(gate).toContain("https://orange-pos-1b2e5-default-rtdb.firebaseio.com");
   });
 
@@ -66,6 +66,27 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('if (!confirmed) forceLogout(STORE_REVOKED, id, true);');
     expect(gate).toContain('setRegistrationOpen(false); setUsername(revokedStoreId);');
     expect(gate).toContain("請點選「商家註冊」");
+  });
+
+  it("enters POS before Firebase and defers credential checks, presence, and device binding to the background", () => {
+    expect(gate).toContain("const login = () => {");
+    expect(gate).toContain("setStore(optimistic)");
+    expect(gate).toContain("runPendingLoginRef.current()");
+    expect(gate).toContain("verifyStoreAccount(candidate.username, candidate.password, candidate.deviceId)");
+    expect(gate).toContain("bindVerifiedStoreDevice(verified.storeId, candidate.username, candidate.password, candidate.deviceId)");
+    expect(gate).toContain("isConfirmedLoginRejection(message)");
+    expect(gate).toContain("if (!store || external || !sessionVerified) return;");
+    expect(gate).toContain("離線模式（本機作業中）");
+    expect(gate).not.toContain("await withTimeout(verifyStoreAccount(username.trim()");
+    for (const source of [session, sessionWeb]) {
+      expect(source).toContain("savePendingStoreLogin");
+      expect(source).toContain("clearPendingStoreLogin");
+    }
+  });
+
+  it("shows the empty-menu message only when no local products exist", () => {
+    expect(pos).toContain("(data?.products.length ?? 0) === 0");
+    expect(pos).toContain("cloudMenuMissing?\"目前尚無菜單資料，請至總管後台匯入 Excel 菜單\"");
   });
 });
 

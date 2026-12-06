@@ -5,6 +5,7 @@ import { isValidSharedMenu, type FirebaseSharedMenu, type FirebaseStoreRecord } 
 
 const LOCAL_STORE_INFO_KEY = "orangepos.firebase-store-info.v2";
 const PENDING_REGISTRATIONS_KEY = "orangepos.firebase-pending-registrations.v1";
+const PENDING_LOGIN_KEY = "orangepos.firebase-pending-login.v1";
 const WEB_MENU_PREFIX = "orangepos.firebase-store-menu.v1:";
 const PENDING_MENU_PREFIX = "orangepos.firebase-pending-menu-sync.v1:";
 
@@ -26,6 +27,7 @@ export type PendingStoreRegistration = {
   createdAt: number;
 };
 export type PendingStoreMenuSync = { pendingMenuSync: true; revision: string; menu: FirebaseSharedMenu };
+export type PendingStoreLogin = { username: string; password: string; deviceId: string; provisionalStoreId: string };
 
 let cacheDbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 async function getNativeCacheDb() {
@@ -136,6 +138,26 @@ export async function clearLocalFirebaseStoreInfo(): Promise<void> {
   } catch {
     // A stale non-sensitive display snapshot never grants cloud authorization.
   }
+}
+
+/** Keep only an unverified login candidate locally while background authentication is pending. */
+export async function savePendingStoreLogin(login: PendingStoreLogin): Promise<void> {
+  await SecureStore.setItemAsync(PENDING_LOGIN_KEY, JSON.stringify(login));
+}
+
+export async function readPendingStoreLogin(): Promise<PendingStoreLogin | null> {
+  const value = await SecureStore.getItemAsync(PENDING_LOGIN_KEY);
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<PendingStoreLogin>;
+    return typeof parsed.username === "string" && typeof parsed.password === "string"
+      && typeof parsed.deviceId === "string" && typeof parsed.provisionalStoreId === "string"
+      ? parsed as PendingStoreLogin : null;
+  } catch { return null; }
+}
+
+export async function clearPendingStoreLogin(): Promise<void> {
+  try { await SecureStore.deleteItemAsync(PENDING_LOGIN_KEY); } catch { /* best-effort cleanup */ }
 }
 
 export async function saveStoreMenuCache(storeId: string, menu: FirebaseSharedMenu): Promise<void> {

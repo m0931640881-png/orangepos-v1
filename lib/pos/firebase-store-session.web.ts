@@ -1,11 +1,13 @@
 import { isValidSharedMenu, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
 const SESSION_KEY = "orangepos.firebase-store-info.v2";
 const PENDING_KEY = "orangepos.firebase-pending-registrations.v1";
+const PENDING_LOGIN_KEY = "orangepos.firebase-pending-login.v1";
 const MENU_PREFIX = "orangepos.firebase-store-menu.v1:";
 const PENDING_MENU_PREFIX = "orangepos.firebase-pending-menu-sync.v1:";
 export type LocalFirebaseStoreInfo = Omit<FirebaseStoreRecord, "password" | "connections">;
 export type PendingStoreRegistration = { id: string; storeId: string; username: string; account: string; storeName: string; password: string; deviceId: string; isActive: true; isOpen: false; online: true; enableScan: false; max_devices: 1; createdAt: number };
 export type PendingStoreMenuSync = { pendingMenuSync: true; revision: string; menu: FirebaseSharedMenu };
+export type PendingStoreLogin = { username: string; password: string; deviceId: string; provisionalStoreId: string };
 const store = () => { if (typeof localStorage === "undefined") throw new Error("本機瀏覽器儲存不可用。"); return localStorage; };
 export async function saveLocalFirebaseStoreInfo(info: FirebaseStoreRecord): Promise<void> { const { password: _password, connections: _connections, ...safe } = info; store().setItem(SESSION_KEY, JSON.stringify(safe)); }
 export async function readLocalFirebaseStoreInfo(): Promise<LocalFirebaseStoreInfo | null> {
@@ -19,6 +21,13 @@ export async function readLocalFirebaseStoreInfo(): Promise<LocalFirebaseStoreIn
   } catch { return null; }
 }
 export async function clearLocalFirebaseStoreInfo(): Promise<void> { try { store().removeItem(SESSION_KEY); } catch { /* stale summary grants no authorization */ } }
+export async function savePendingStoreLogin(login: PendingStoreLogin): Promise<void> { store().setItem(PENDING_LOGIN_KEY, JSON.stringify(login)); }
+export async function readPendingStoreLogin(): Promise<PendingStoreLogin | null> {
+  try { const value = store().getItem(PENDING_LOGIN_KEY); if (!value) return null; const parsed = JSON.parse(value) as Partial<PendingStoreLogin>;
+    return typeof parsed.username === "string" && typeof parsed.password === "string" && typeof parsed.deviceId === "string" && typeof parsed.provisionalStoreId === "string" ? parsed as PendingStoreLogin : null;
+  } catch { return null; }
+}
+export async function clearPendingStoreLogin(): Promise<void> { try { store().removeItem(PENDING_LOGIN_KEY); } catch { /* best-effort cleanup */ } }
 export async function saveStoreMenuCache(storeId: string, menu: FirebaseSharedMenu): Promise<void> { if (!isValidSharedMenu(menu)) throw new Error("無效的商家菜單。"); store().setItem(`${MENU_PREFIX}${storeId.trim().toLowerCase()}`, JSON.stringify(menu)); }
 export async function readStoreMenuCache(storeId: string): Promise<FirebaseSharedMenu | null> { try { const value = store().getItem(`${MENU_PREFIX}${storeId.trim().toLowerCase()}`); if (!value) return null; const menu: unknown = JSON.parse(value); return isValidSharedMenu(menu) ? menu : null; } catch { return null; } }
 export async function removeStoreMenuCache(storeId: string): Promise<void> { store().removeItem(`${MENU_PREFIX}${storeId.trim().toLowerCase()}`); }

@@ -408,3 +408,12 @@
 - [x] 若 `${storeId}` 已有店主設定，不把登入者卡在建立表單；顯示員工 PIN 登入／店主 PIN 驗證流程，店主記錄與 PIN 依商家資料隔離；既有 employee gate 的員工／owner credential 狀態分流保留。
 - [x] 版本標記升至 `v4.6`、Expo version `1.0.19`、Android `versionCode` `19`；`pnpm check` 通過，全套測試 61 檔 431 passed／1 skipped，Web build 成功，ZIP 根目錄含 `index.html` 且 CRC 驗證通過。
 - [ ] Android APK 需 Dashboard Android build 實際成功後才提供；未實際產生時明確回報未產生，不可冒稱成功。
+
+
+## v4.7 樂觀登入與空菜單提示修正
+- [x] 點擊「登入商家 POS」時不等待 Firebase／fetch：先用輸入帳號建立本機暫時 session、立即顯示 POS，讀取該帳號本機菜單快取；待驗證憑證在 Android SecureStore／Web 本機儲存暫存，成功或確定錯誤後清除。Web 待驗證憑證暫存於本機儲存，需注意該裝置瀏覽器資料的保護。
+- [x] 進入 POS 後背景逐筆驗證 Firebase `stores` 帳密及 `isActive === true`；成功才原子更新設備綁定與 `online: true`，並啟用 `stores/{storeId}` 帳號監控及 `store_menus/{storeId}` 菜單監聽／同步。快速重複點擊登入亦由本機閘門避免重複提交。
+- [x] 僅在雲端讀取已確認帳號不存在、密碼錯誤或商家停用時清除 session 並回到登入頁顯示具體紅字；網路斷線、讀取錯誤或逾時不得登出，保留本機點餐並在連線恢復後重試。
+- [x] 空菜單提示僅於本機 `products.length === 0` 時顯示；有商品時不得顯示「目前尚無菜單資料，請至總管後台匯入 Excel 菜單」。
+- [x] 版本標記升至 `v4.7`、Expo version `1.0.20`、Android `versionCode` `20`；最終 `pnpm check` 通過、全套測試 61 檔 434 passed／1 skipped、`CI=1 pnpm build:web` 成功、Web ZIP 根目錄含 `index.html` 且 CRC 有效、`git diff --check` 通過。
+- [ ] v4.7 APK 尚未由 Dashboard 實際建置或取得；工作區只找到舊 `1.0.4`（`versionCode 10004`）APK，不能作為本輪交付。需 Dashboard Android build 成功後再提供；不可用 Web bundle 代替 APK。

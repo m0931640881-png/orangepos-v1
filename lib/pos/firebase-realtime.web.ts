@@ -155,7 +155,7 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
     const current = value as Record<string, unknown>;
     if (!isStoreAccountActive(current) || !storeMatchesLoginIdentifier(key(storeId), current, username) || current.password !== password) return;
     const devices = normalizeBoundDevices(current);
-    if (devices.some((device) => device.deviceId === deviceId)) return;
+    if (devices.some((device) => device.deviceId === deviceId)) return { ...current, online: true, updatedAt: Date.now() };
     const maxDevices = Number.isSafeInteger(current.max_devices) && Number(current.max_devices) >= 1 ? Number(current.max_devices) : 1;
     let nextDevices = devices;
     if (devices.length >= maxDevices) {
@@ -164,7 +164,7 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
     }
     const boundAt = Date.now();
     const persistedDevices = nextDevices.map((device) => ({ device_id: device.deviceId, device_name: device.deviceName, bound_at: device.boundAt }));
-    return { ...current, bound_devices: [...persistedDevices, { device_id: deviceId, device_name: "未命名裝置", bound_at: boundAt }], bound_device_id: deviceId, bound_device_at: boundAt };
+    return { ...current, bound_devices: [...persistedDevices, { device_id: deviceId, device_name: "未命名裝置", bound_at: boundAt }], bound_device_id: deviceId, bound_device_at: boundAt, online: true, updatedAt: Date.now() };
   }).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); });
   const latest = result.snapshot.val();
   if (!latest || typeof latest !== "object" || Array.isArray(latest)) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
@@ -179,6 +179,11 @@ async function bindStoreDevice(storeId: string, username: string, password: stri
     throw new Error("裝置授權未完成，請確認 Firebase 寫入規則與網路後重試。");
   }
   return toStoreRecord(key(storeId), raw);
+}
+
+/** After read-only credential validation, atomically register this device and mark it online. */
+export async function bindVerifiedStoreDevice(storeId: string, username: string, password: string, deviceId: string): Promise<FirebaseStoreRecord> {
+  return bindStoreDevice(storeId, username, password, deviceId, false);
 }
 
 export async function verifyStoreAccount(username: string, password: string, _deviceId: string): Promise<FirebaseStoreRecord> {
