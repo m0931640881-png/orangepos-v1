@@ -49,7 +49,7 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
     expect(gate).toContain(">建立商家帳號</Text>");
     expect(gate).toContain("關閉商家註冊視窗");
-    expect(gate).toContain("版本：v4.1");
+    expect(gate).toContain("版本：v4.3");
     expect(gate).toContain("https://orange-pos-1b2e5-default-rtdb.firebaseio.com");
   });
 

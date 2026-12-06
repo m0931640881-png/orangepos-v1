@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
-import { buildSharedMenuWorkbook, parseSharedMenuWorkbook } from "./shared-menu-spreadsheet";
+import { buildSharedMenuTemplate, buildSharedMenuWorkbook, parseSharedMenuWorkbook } from "./shared-menu-spreadsheet";
 import type { FirebaseSharedMenu } from "./firebase-realtime-model";
 
 const menu: FirebaseSharedMenu = {
@@ -26,5 +26,19 @@ describe("shared menu XLSX", () => {
     const imported = parseSharedMenuWorkbook(new Uint8Array(bytes));
     expect(imported.products[0]).toMatchObject({ name: "炒飯", price: 90 });
     expect(imported.groups).toEqual([]);
+  });
+
+  it("builds a downloadable example template with 15 products, categories, and customizations", () => {
+    const bytes = buildSharedMenuTemplate();
+    const imported = parseSharedMenuWorkbook(bytes);
+    const workbook = XLSX.read(bytes, { type: "array" });
+    const productRows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets["商品清單"], { header: 1 });
+
+    expect(imported.categories).toHaveLength(3);
+    expect(imported.products).toHaveLength(15);
+    expect(productRows).toHaveLength(16);
+    expect(imported.groups.map((group) => group.name)).toEqual(["甜度", "冰塊", "加料（可複選）"]);
+    expect(imported.groups.find((group) => group.name === "加料（可複選）")).toMatchObject({ required: false, multi: true });
+    expect(imported.products.every((product) => product.groupIds.length === 3)).toBe(true);
   });
 });

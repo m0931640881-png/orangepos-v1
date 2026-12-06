@@ -1,7 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { buildSharedMenuWorkbook, parseSharedMenuWorkbook } from "@/lib/pos/shared-menu-spreadsheet";
+import { buildSharedMenuTemplate, buildSharedMenuWorkbook, parseSharedMenuWorkbook } from "@/lib/pos/shared-menu-spreadsheet";
 import {
   listenStores,
   removeStoreDevice,
@@ -33,6 +33,30 @@ const idFromName = (name: string) =>
 
 function errorMessage(cause: unknown, fallback: string) {
   return cause instanceof Error && cause.message ? cause.message : fallback;
+}
+
+async function readExcelFile(file: File): Promise<Uint8Array> {
+  const fileWithUri = file as File & { uri?: string };
+  if (typeof fileWithUri.arrayBuffer === "function") {
+    return new Uint8Array(await fileWithUri.arrayBuffer());
+  }
+  if (fileWithUri.uri) {
+    const response = await fetch(fileWithUri.uri);
+    if (!response.ok) throw new Error(`讀取 Excel 檔案失敗（HTTP ${response.status}）。`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(reader.error?.message || "瀏覽器無法讀取所選 Excel 檔案。"));
+    reader.onload = () => {
+      if (!(reader.result instanceof ArrayBuffer)) {
+        reject(new Error("瀏覽器未回傳 Excel 檔案資料。"));
+        return;
+      }
+      resolve(new Uint8Array(reader.result));
+    };
+    reader.readAsArrayBuffer(file);
+  });
 }
 
 export function FirebaseHqManagement() {
@@ -179,7 +203,7 @@ export function FirebaseHqManagement() {
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
   const exportStoreMenu = async (store: FirebaseStoreRecord) => {
@@ -203,39 +227,59 @@ export function FirebaseHqManagement() {
     const picker = document.createElement("input");
     picker.type = "file";
     picker.accept = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel";
+    picker.style.position = "fixed";
+    picker.style.left = "0";
+    picker.style.top = "0";
+    picker.style.width = "1px";
+    picker.style.height = "1px";
+    picker.style.opacity = "0";
+    const removePicker = () => picker.remove();
+    picker.addEventListener("cancel", removePicker, { once: true });
     picker.onchange = () => {
       const file = picker.files?.[0];
+      removePicker();
       if (!file) return;
       if (file.size > 32 * 1024 * 1024) {
+        setNotice("");
         setError("Excel 菜單超過 32 MB，請縮小檔案後再匯入。");
         return;
       }
       setMenuActionStoreId(store.storeId);
       setError("");
-      setNotice("");
+      setNotice("正在匯入菜單，請稍候...");
       void (async () => {
         try {
-          const current = await withTimeout(readStoreMenuForExport(store.storeId), 5000, "讀取分店目前菜單");
-          const buffer = await withTimeout(file.arrayBuffer(), 5000, "讀取 Excel 檔案");
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+          const buffer = await withTimeout(readExcelFile(file), 30_000, "讀取 Excel 檔案");
+          const current = await withTimeout(readStoreMenuForExport(store.storeId), 15_000, "讀取分店目前菜單");
           // Keep the established workbook column names and parser rules unchanged.
-          const parsed = parseSharedMenuWorkbook(new Uint8Array(buffer), current ?? undefined);
+          const parsed = parseSharedMenuWorkbook(buffer, current ?? undefined);
           if (!parsed.categories.length || !parsed.products.length) throw new Error("Excel 菜單需至少有一個分類與一項商品。");
-          const saved = await withTimeout(writeStoreMenu(store.storeId, parsed), 5000, "覆蓋 Firebase 分店菜單");
-          setNotice(`已匯入「${store.storeName}」菜單：${saved.categories.length} 個分類、${saved.products.length} 項商品、${saved.groups.length} 組客製規格；僅更新此分店。`);
+          const saved = await withTimeout(writeStoreMenu(store.storeId, parsed), 20_000, "覆蓋 Firebase 分店菜單");
+          setError("");
+          setNotice(`匯入成功！共匯入 ${saved.categories.length} 個分類、${saved.products.length} 項商品`);
         } catch (cause) {
+          setNotice("");
           setError(`匯入「${store.storeName}」菜單失敗：${errorMessage(cause, "請確認工作表格式及必填欄位。")}`);
         } finally {
           setMenuActionStoreId("");
         }
       })();
     };
+    document.body.appendChild(picker);
     picker.click();
   };
 
   const downloadStoreMenuTemplate = (store: FirebaseStoreRecord) => {
-    const bytes = buildSharedMenuWorkbook({ categories: [], products: [], groups: [] });
-    downloadWorkbook(bytes, `orangepos-${store.storeId}-menu-template.xlsx`);
-    setNotice(`已下載「${store.storeName}」專用 Excel 範本；請保留既有工作表名稱與欄位標題。`);
+    try {
+      setError("");
+      const bytes = buildSharedMenuTemplate();
+      downloadWorkbook(bytes, `orangepos-${store.storeId}-menu-template.xlsx`);
+      setNotice(`已下載「${store.storeName}」專用範本，包含 15 個品項、分類與客製選項；請保留既有工作表名稱與欄位標題。`);
+    } catch (cause) {
+      setNotice("");
+      setError(`下載「${store.storeName}」菜單範本失敗：${errorMessage(cause, "請稍後重試。")}`);
+    }
   };
 
   return (

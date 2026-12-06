@@ -43,7 +43,7 @@ export function setActiveLocalBranchId(branchId: string): void {
 
 export function getActiveLocalBranchId(): string | null { return activeBranchId; }
 
-type LocalAccessState = {
+export type LocalAccessState = {
   employees: NonNullable<PosState["employees"]>;
   attendanceRecords: NonNullable<PosState["attendanceRecords"]>;
 };
@@ -315,6 +315,15 @@ export async function loadLocalAccessState(): Promise<LocalAccessState> {
   const accessState = legacy ?? normalizeAccessState(seedState);
   writeAccessState(accessState);
   return accessState;
+}
+
+/** Saves only the compact employee/attendance snapshot, matching the native SQLite API. */
+export async function saveLocalAccessState(state: LocalAccessState): Promise<LocalAccessState> {
+  const localStorage = storage();
+  if (!localStorage) throw new Error("本機儲存不可用，無法保存員工與店主資料。");
+  const normalized = normalizeAccessState(state);
+  localStorage.setItem(activeKeys().access, JSON.stringify(normalized));
+  return normalized;
 }
 
 /** Saves attendance to its own key so login-time clock-in does not rewrite POS or order data. */

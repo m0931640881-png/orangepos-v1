@@ -28,6 +28,63 @@ export function buildSharedMenuWorkbook(menu: Pick<FirebaseSharedMenu, "categori
   return output instanceof ArrayBuffer ? new Uint8Array(output) : new Uint8Array(output as Uint8Array);
 }
 
+export function buildSharedMenuTemplate(): Uint8Array {
+  const categories: Category[] = [
+    { id: "cat-classic-tea", name: "經典茶飲", color: COLORS[0], sort: 0 },
+    { id: "cat-milk-drink", name: "鮮奶飲品", color: COLORS[1], sort: 1 },
+    { id: "cat-fruit-tea", name: "果茶", color: COLORS[2], sort: 2 },
+  ];
+  const groups: ModifierGroup[] = [
+    { id: "group-sweetness", name: "甜度", required: true, multi: false, options: [
+      { id: "sweet-full", name: "全糖", price: 0 },
+      { id: "sweet-less", name: "少糖", price: 0 },
+      { id: "sweet-half", name: "半糖", price: 0 },
+      { id: "sweet-light", name: "微糖", price: 0 },
+      { id: "sweet-none", name: "無糖", price: 0 },
+    ] },
+    { id: "group-ice", name: "冰塊", required: true, multi: false, options: [
+      { id: "ice-regular", name: "正常冰", price: 0 },
+      { id: "ice-less", name: "少冰", price: 0 },
+      { id: "ice-light", name: "微冰", price: 0 },
+      { id: "ice-none", name: "去冰", price: 0 },
+    ] },
+    { id: "group-topping", name: "加料（可複選）", required: false, multi: true, options: [
+      { id: "topping-pearl", name: "珍珠", price: 10 },
+      { id: "topping-coconut", name: "椰果", price: 10 },
+      { id: "topping-pudding", name: "布丁", price: 15 },
+      { id: "topping-herbal-jelly", name: "仙草", price: 10 },
+    ] },
+  ];
+  const groupIds = groups.map((group) => group.id);
+  const entries: Array<[categoryId: string, name: string, price: number]> = [
+    ["cat-classic-tea", "古早味紅茶", 35],
+    ["cat-classic-tea", "茉香綠茶", 35],
+    ["cat-classic-tea", "高山青茶", 40],
+    ["cat-classic-tea", "焙香烏龍茶", 40],
+    ["cat-classic-tea", "冬瓜茶", 40],
+    ["cat-milk-drink", "珍珠奶茶", 60],
+    ["cat-milk-drink", "布丁奶茶", 65],
+    ["cat-milk-drink", "芋頭鮮奶", 70],
+    ["cat-milk-drink", "黑糖鮮奶", 65],
+    ["cat-milk-drink", "可可鮮奶", 65],
+    ["cat-fruit-tea", "檸檬綠茶", 55],
+    ["cat-fruit-tea", "百香果綠茶", 60],
+    ["cat-fruit-tea", "金桔檸檬", 55],
+    ["cat-fruit-tea", "多多綠茶", 60],
+    ["cat-fruit-tea", "葡萄柚綠茶", 65],
+  ];
+  const products: Product[] = entries.map(([categoryId, name, price], sort) => ({
+    id: `template-${sort + 1}`,
+    name,
+    subtitle: "範本示範品項，可直接修改",
+    price,
+    categoryId,
+    groupIds,
+    active: true,
+  }));
+  return buildSharedMenuWorkbook({ categories, products, groups });
+}
+
 export function parseSharedMenuWorkbook(bytes: Uint8Array, current?: Pick<FirebaseSharedMenu, "categories" | "products" | "groups">): FirebaseSharedMenu {
   const workbook = XLSX.read(bytes, { type: "array" });
   const productSheetName = workbook.SheetNames.find((name) => ["商品清單", "商品"].includes(name)) ?? workbook.SheetNames[0];

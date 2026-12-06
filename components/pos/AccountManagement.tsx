@@ -1,6 +1,6 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import type { EmailRecipientGroups, MerchantProfile } from "@/lib/pos/types";
 
 const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" };
@@ -98,7 +98,7 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       <Text style={styles.warning}>Android 首次備份會請你選擇裝置共用儲存位置，並在其中建立可見的「橘點POS」資料夾；之後沿用已授權位置。Web 以下載保存，iOS 存於 App 文件區。Email 僅建立草稿，需你確認寄出。此 Excel 活頁簿供橘點 POS 還原使用，請勿手動編輯；匯入前會驗證檔案並再次確認，還原會取代目前資料。舊版 JSON 備份仍可匯入。</Text>
     </View>
-    <Text style={styles.caption}>版本：v4.1 · Firebase： https://orange-pos-1b2e5-default-rtdb.firebaseio.com</Text>
+    <Text style={styles.caption}>版本：v4.3 · Firebase： https://orange-pos-1b2e5-default-rtdb.firebaseio.com</Text>
   </View>;
 }
 
@@ -107,7 +107,7 @@ function Field({ label, value, onChange, placeholder, keyboardType }: { label: s
 }
 
 const styles = StyleSheet.create({
-  root: { gap: 12, paddingBottom: 16 },
+  root: { gap: 12, paddingBottom: Platform.OS === "web" ? 96 : 24 },
   section: { backgroundColor: "#FFFEFC", borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 10 },
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 2 },
   icon: { width: 34, height: 34, borderRadius: 10, backgroundColor: C.pale, alignItems: "center", justifyContent: "center" },

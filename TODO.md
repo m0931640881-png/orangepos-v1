@@ -368,3 +368,18 @@
 - [x] PeerJS 線上點餐主機與客人 QR URL 改採當前 Firebase `storeId/storeName`；只有舊本機配對 ID 與目前商家 ID 完全相同才沿用其配對金鑰，掃碼點餐權限改依當前 Firebase 商家 `enableScan`，不再使用跨商家舊授權快取。
 - [x] `pnpm check` 通過；完整 Vitest：60 個測試檔通過、420 passed／1 skipped；`pnpm build:web` 成功；`OrangePOS-v4.1-cloudflare.zip` 已建好，根目錄含 `index.html` 且 ZIP CRC 測試通過。
 - [ ] Android APK 未在 Sandbox 建置；需由 Dashboard 執行 Android APK build 並以實際成功結果確認，不能以 Web build 或 TypeScript／Vitest 通過宣稱已產生 APK。
+
+## v4.2 首位店主本機權限保存修復與版本更新（2026-12-06）
+- [x] Web `database.web.ts` 匯出與 Android 對齊的 `LocalAccessState`、`saveLocalAccessState`；店主與員工 access snapshot 寫入商家自己的 LocalStorage namespace，並可重新讀取，不改寫訂單／POS 狀態資料。
+- [x] 店主與員工四位數 PIN 可包含 `0000`；新增測試驗證全零 PIN 可保存及成功核對。
+- [x] 登入／POS footer 與設定頁顯示 `v4.2`，app version 更新為 `1.0.15`、Android `versionCode` 更新為 `15`；Web 版及設定頁增加手機瀏覽器底部留白，避免版本文字與按鈕／瀏覽器底欄重疊。
+- [x] `pnpm check` 通過；Vitest 61 個測試檔通過、422 passed／1 skipped；`pnpm build:web` 成功；`OrangePOS-v4.2-cloudflare.zip` 根目錄含 `index.html`，`unzip -t` CRC 全數通過。
+- [ ] Android APK 本輪尚未建置，工作目錄也沒有 APK 成品；依 Expo 專案流程須由 Dashboard 實際執行 Android APK build 後再交付，不能以 Web build 代替。
+
+## v4.3 修復總管 Excel 菜單匯入與範本（2026-12-06）
+- [x] 保留 Web／Android `saveLocalAccessState` 平台 API 對齊修復；`0000` 店主／員工 PIN 可保存與驗證。
+- [x] 總管 Web 菜單匯入以 `<input type="file">` 取得 `File.arrayBuffer()`，支援 `uri` 時 `fetch(uri).arrayBuffer()` 與瀏覽器 `FileReader` 後備，並在手機可用的 DOM 掛載檔案選擇器。
+- [x] 匯入時在管理彈窗顯示「正在匯入菜單，請稍候...」；成功後顯示分類與商品數，解析／Firebase 失敗時直接顯示具體錯誤；寫入 `store_menus/{storeId}` 並由前台即時 listener 更新本機菜單快取。
+- [x] 菜單範本包含 15 個示範商品、3 個分類、甜度／冰塊／加料客製群組；範本與匯出使用 `Blob`／`URL.createObjectURL` 觸發下載。
+- [x] 入口／設定頁版本顯示 `v4.3`，Expo app version 為 `1.0.16`、Android `versionCode` 為 `16`；`pnpm check` 通過，61 個測試檔通過、423 passed／1 skipped，`pnpm build:web` 成功；ZIP 根目錄含 `index.html` 且 `unzip -t` 通過。
+- [ ] Android APK 本輪未在工作目錄產生；依 Expo 專案建置流程需由 Dashboard 執行 Android APK build，須以實際成功結果交付。

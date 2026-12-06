@@ -16,6 +16,13 @@ describe("分店獨立 Excel 菜單同步", () => {
     expect(hqSource).toContain("下載範本");
     expect(hqSource).not.toContain("共用菜單同步");
     expect(hqSource).toContain("writeStoreMenu(store.storeId, parsed)");
+    expect(hqSource).toContain("fileWithUri.arrayBuffer()");
+    expect(hqSource).toContain("fetch(fileWithUri.uri)");
+    expect(hqSource).toContain("正在匯入菜單，請稍候...");
+    expect(hqSource).toContain("匯入成功！共匯入 ${saved.categories.length} 個分類、${saved.products.length} 項商品");
+    expect(hqSource).toContain("document.body.appendChild(picker)");
+    expect(hqSource).toContain("URL.createObjectURL(new Blob(");
+    expect(hqSource).toContain("buildSharedMenuTemplate()");
   });
 
   it("讀寫與監聽都限定在 store_menus/{storeId}，匯入直接覆蓋該分店節點", () => {
@@ -41,7 +48,7 @@ describe("分店獨立 Excel 菜單同步", () => {
       expect(source).toContain("商家帳號");
       expect(source).toContain("商家密碼");
       expect(source).toContain("登入商家 POS");
-      expect(source).toContain("版本：v4.1");
+      expect(source).toContain("版本：v4.3");
       expect(source).toContain("商家註冊");
       expect(source).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
       expect(source).toContain(">建立商家帳號</Text>");
@@ -56,7 +63,7 @@ describe("分店獨立 Excel 菜單同步", () => {
     expect(webIdentityGateSource).toContain("正在載入商家 POS 系統...");
     expect(nativeGateSource).toContain("cloudOnline");
     expect(nativeGateSource).toContain("if (!next) { if (cloudRef.current) setMenu(null); return; }");
-    expect(nativeGateSource).toContain("版本：v4.1");
+    expect(nativeGateSource).toContain("版本：v4.3");
   });
 
   it("首次本機 POS 以 10 個預設品項、分類與客製群組啟動", () => {

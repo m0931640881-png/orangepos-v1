@@ -103,6 +103,14 @@ describe("employee PIN credentials", () => {
     expect(await verifyOwnerPin("0000", "0000")).toBe(false);
   });
 
+  it("accepts 0000 as a valid four-digit employee or owner PIN", async () => {
+    await setEmployeePin("owner-id", "0000");
+    await setEmployeePin("manager-id", "0000");
+
+    expect(await verifyOwnerPin("owner-id", "0000")).toBe(true);
+    expect(await verifyOwnerPin("manager-id", "0000")).toBe(true);
+  });
+
   it("returns missing only for an absent key and fails closed for corrupt or unreadable credentials", async () => {
     expect(await getEmployeeCredential("0000")).toBeNull();
 
