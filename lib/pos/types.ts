@@ -50,6 +50,7 @@ export type Order = {
   itemReturns?: OrderItemReturnEvent[];
   source?: OrderSource;
   clientRequestId?: string;
+  firebaseOnlineOrderId?: string;
   acceptedAt?: string;
   fulfillmentStatus?: PeerFulfillmentStatus;
   lines: CartLine[];

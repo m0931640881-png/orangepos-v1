@@ -5,7 +5,6 @@ import { getEmployeeCredential, verifyOwnerPin } from "@/lib/pos/credentials";
 import { authorizeEmployeeLogin, findEmployeeByLoginNumber } from "@/lib/pos/employee-access";
 import { EmployeeSelfClockInPanel } from "@/components/pos/EmployeeSelfClockInPanel";
 import type { AttendanceRecord, Employee } from "@/lib/pos/types";
-import { withTimeout } from "@/lib/pos/timeout";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFDF9", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8" };
 type NumericInputTarget = "employeeNumber" | "password" | "passwordConfirm";
@@ -105,7 +104,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     if ((employee.role === "owner" || employee.role === "manager") && !/^\d{4}$/.test(password)) { setError("店主與店長登入需輸入 4 位數 PIN。"); return; }
     setBusy(true);
     try {
-      if (!(await withTimeout(authorizeEmployeeLogin(employee, password, verifyOwnerPin), 5000, "員工 PIN 登入驗證"))) {
+      if (!(await authorizeEmployeeLogin(employee, password, verifyOwnerPin))) {
         setPassword("");
         setActiveNumericInput("password");
         setError("PIN 不正確或尚未設定；PIN 欄位已清空，請重新輸入或聯絡店主。");
@@ -131,10 +130,10 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     setBusy(true);
     try {
       if (initialSetup) {
-        const created = await withTimeout(onCreateFirstEmployee(name.trim(), password), 5000, "本機建立首位店主");
+        const created = await onCreateFirstEmployee(name.trim(), password);
         onLogin(created.id);
       } else if (owner) {
-        await withTimeout(onSetOwnerPassword(owner.id, password), 5000, "儲存店主 PIN");
+        await onSetOwnerPassword(owner.id, password);
         onLogin(owner.id);
       } else {
         throw new Error("找不到可設定為店主的員工。");

@@ -40,8 +40,8 @@ describe("登入後才載入完整 POS 資料", () => {
 
   it("仍執行員工／店主 PIN 驗證，沒有因延後載入而略過身份檢查", () => {
     expect(gateSource).toContain("authorizeEmployeeLogin(employee, password, verifyOwnerPin)");
-    expect(gateSource).toContain('withTimeout(authorizeEmployeeLogin(employee, password, verifyOwnerPin), 5000, "員工 PIN 登入驗證")');
-    expect(gateSource).toContain("if (!(await withTimeout(authorizeEmployeeLogin(employee, password, verifyOwnerPin), 5000");
+    expect(gateSource).toContain("if (!(await authorizeEmployeeLogin(employee, password, verifyOwnerPin)))");
+    expect(gateSource).not.toContain("withTimeout");
   });
 
   it("登入前打卡只更新考勤快照，不載入或覆寫訂單表", () => {

@@ -347,6 +347,7 @@ const stateSchema = z.object({
     itemReturns: z.array(z.object({ lineId: id, quantity: z.number().int().positive(), returnedAt: z.string().datetime() }).strict()).max(1000).optional(),
     source: z.enum(["pos", "qr"]).optional(),
     clientRequestId: z.string().min(8).max(120).optional(),
+    firebaseOnlineOrderId: z.string().min(8).max(120).optional(),
     acceptedAt: z.string().datetime().optional(),
     fulfillmentStatus: z.enum(["待接單", "製作中", "已完成", "已結案"]).optional(),
     lines: z.array(lineSchema).max(1000),

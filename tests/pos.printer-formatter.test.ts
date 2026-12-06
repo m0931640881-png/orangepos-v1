@@ -75,7 +75,7 @@ describe("共用印表機 formatter", () => {
     expect(receipt).not.toContain("冰量");
     expect(receipt).toContain("應收：310");
     expect(receipt).toContain("找零：190");
-    expect(receipt).not.toContain("$");
+    expect(receipt.replace(/\x1b3./g, "")).not.toContain("$");
     expect(receipt).toContain("\x1bE\x01珍珠奶茶");
     const itemRow = receipt.split("\n").find((row) => row.includes("珍珠奶茶"));
     expect(itemRow).toContain("\x1d!\x01");
@@ -109,7 +109,7 @@ describe("共用印表機 formatter", () => {
     expect(receipt.split("\n").filter((line) => line.includes("-".repeat(44))).every((line) => line.endsWith("-".repeat(44)))).toBe(true);
   });
 
-  it("收據時間靠左，逐列小／中／大字級輸出 ESC/POS 命令並避免放大金額欄溢出", () => {
+  it("收據時間靠右，逐列小／中／大字級輸出 ESC/POS 命令並避免放大金額欄溢出", () => {
     const sizes = createDefaultPrinterLineFontSizes(58);
     sizes.receipt.time = "doubleWidthHeight";
     sizes.receipt.items = "doubleWidthHeight";
@@ -117,7 +117,7 @@ describe("共用印表機 formatter", () => {
     sizes.receipt.header = "doubleHeight";
     const profile = { ...baseJob.profile, paperWidth: 58 as const, lineFontSizes: sizes };
     const receipt = formatPrinterJob({ ...baseJob, profile });
-    expect(receipt).toMatch(/\x1ba\x00\x1b!\x30\x1d!\x11\x1bE\x00[^\n]*時間：/);
+    expect(receipt).toMatch(/\x1ba\x02\x1b!\x30\x1d!\x11\x1bE\x00[^\n]*時間：/);
     expect(receipt).toMatch(/\x1b!\x10\x1d!\x01\x1bE\x00[^\n]*少冰/);
     const itemRow = receipt.split("\n").find((row) => row.includes("150"));
     expect(itemRow).toBeTruthy();
@@ -291,16 +291,16 @@ describe("共用印表機 formatter", () => {
 
   it("預設與自訂行距都以 ESC 3 n 輸出，並在工作結束復原行距", () => {
     const unchanged = formatPrinterJob(baseJob);
-    expect(unchanged).toContain("\x1b3\x22");
+    expect(unchanged).toContain("\x1b3\x24");
     expect(unchanged).toContain("\x1b2");
 
     const receipt = formatPrinterJob({
       ...baseJob,
       profile: { ...baseJob.profile, lineSpacingDots: 24 },
     });
-    expect(receipt).toContain("\x1b@\x1c&\x1b3\x3c");
-    expect(receipt).toContain("\x1b3\x18\x1ba\x00");
-    expect(receipt).toContain("\x1b3\x18\x1ba\x00");
+    expect(receipt).toContain("\x1b@\x1c&\x1b3\x48");
+    expect(receipt).toContain("\x1b3\x24\x1ba\x00");
+    expect(receipt).toContain("\x1b3\x24\x1ba\x00");
     expect(receipt).toMatch(/\x1b2\x1bd\x05\x1dVB\x00$/);
 
     const kitchen = formatPrinterJob({
@@ -308,8 +308,8 @@ describe("共用印表機 formatter", () => {
       profile: { ...baseJob.profile, lineSpacingDots: 24 },
       printFullOrder: false,
     });
-    expect(kitchen).toContain("\x1b3\x18");
-    expect(kitchen).not.toContain("\x1b3\x22");
+    expect(kitchen).toContain("\x1b3\x24");
+    expect(kitchen).toContain("\x1b3\x48");
     expect(kitchen).toMatch(/\x1b2\x1bd\x05\x1dVB\x00$/);
   });
 
@@ -319,7 +319,7 @@ describe("共用印表機 formatter", () => {
       profile: { ...baseJob.profile, paperWidth: 80, lineSpacingDots: 24 },
       printFullOrder: false,
     });
-    expect(kitchen).toContain("\x1b3\x3c\x1ba\x01");
+    expect(kitchen).toContain("\x1b3\x48\x1ba\x01");
     expect(kitchen).toMatch(/珍珠奶茶 x 2\n\x1b!\x00\x1d!\x00\x1bE\x00/);
     expect(kitchen.match(/\n/g)?.length).toBeGreaterThan(6);
   });
@@ -352,7 +352,7 @@ describe("共用印表機 formatter", () => {
     expect(kitchen).toContain("牌號 07");
     expect(kitchen).toContain("珍珠奶茶 x 2");
     expect(kitchen).toContain("少冰");
-    expect(kitchen).not.toContain("$");
+    expect(kitchen.replace(/\x1b3./g, "")).not.toContain("$");
     expect(kitchen).not.toContain("$75");
     expect(kitchen).not.toContain("應收");
     expect(kitchen).not.toContain("實收");

@@ -317,3 +317,32 @@ HQ 看板以既有本機分店清單為基礎新增帳號建立表單，按固�
 啟動先 hydrate 本機 session／該商家最後有效菜單。RTDB `.info/connected` 區分已連線與離線；讀取失敗、逾時與未連線不得撤銷 session 或阻擋本機收銀，僅顯示低調「離線模式（本機作業中）」。只有已確認在線時，取得 `stores/{storeId}` 明確不存在或 `isActive === false` 才清 session 並登出；菜單監聽資料無效或為空不得清除舊快取。網路恢復後背景刷新帳號狀態、菜單與待同步註冊。
 
 實作以 `lib/pos/firebase-store-session.ts` 管理非密碼 session、逐店菜單與待註冊佇列，`lib/pos/firebase-realtime.web.ts` 管理在線狀態、不可覆寫註冊、登入、狀態與菜單監聽，兩個 `FirebaseStoreGate` 保持相同產品流程；`app/(tabs)/index.tsx` 結帳僅依 session generation 防止跨登出寫入，本機 SQLite 寫單不再要求網路檢查。移除 `FirebaseHqManagement.web.tsx` 新增帳號 UI，保留管理既有商家；`AccountManagement.tsx` 顯示版本及固定資料庫 URL。
+
+
+## v4.8 Firebase 跨網路顧客點餐與 Web 收據列印（2026-12-06，覆蓋舊 PeerJS／同 Wi‑Fi 顧客點餐方案）
+
+本次以 Firebase Realtime Database `https://orange-pos-1b2e5-default-rtdb.firebaseio.com` 作唯一線上顧客點餐通道；PeerJS/WebRTC 顧客 host、PeerJS HQ 巡店與舊同 Wi‑Fi QR 顧客介面退役。既有 POS 本機 SQLite／LocalStorage、商家 session、離線員工與訂單、`store_menus/{storeId}` 快取／pendingMenuSync、雲端菜單監聽與 Android 原生 ESC/POS／TSPL 模組均保留。舊 LAN TCP 掃碼服務若與 PeerJS 無關且仍有其他用途，不因 PeerJS 移除而刪除；新顧客 QR 固定為 `https://orangepos.m0931640881.workers.dev/?storeId={storeId}`，可附 `&table=1`。
+
+顧客頁由 Web 根路由依 `storeId` query 參數選擇，讀取 `stores/{storeId}`（檢查 `isActive`、`isOpen`、`enableScan` 及 POS 線上點餐開關）與 `store_menus/{storeId}`；送單寫至 `online_orders/{storeId}/{orderId}`，初始為 `pending`，僅含 request ID、用餐方式／桌號／備註、商品與客製 ID／份數和建立時間，不接受客戶端價格或付款／履約狀態。POS 登入後由 Firebase session 背景 `onValue` 訂閱該商家訂單，不依 QR 面板顯示狀態；本機以 `prepareQrOrder` 針對最新菜單重新驗價、驗客製與去重，成功保存才提示並加入共用待接單／原收銀付款流程。接單及結帳後回寫雲端狀態；離線 POS、訂單及既有菜單 pending upload 均保留。
+
+Firebase 規則是上線前必要安全邊界：目前程式直接使用 Firebase 客戶端 SDK，不能憑程式碼宣稱資料庫規則安全；上線前需確認顧客端無法讀取含密碼的 `stores` 節點，不能任意改店家開關／訂單狀態／跨店讀寫，且新單有欄位白名單及大小限制；規則無法保證時應改用可信 Cloud Function/API。本輪只驗程式流程，不宣稱已驗證線上規則或跨網路真實設備連線。
+
+Web 收據採獨立 58／80mm 偏好、結帳自動列印及測試單，透過黑白 HTML 列印頁及 `@media print`／`@page` 實作；不替代 Android 原生 printer dispatch，列印失敗不回滾已保存訂單。POS UI 標記升至 v4.8，原生版本號遞增。Android APK 僅能在 Dashboard Mobile build 成功產生後交付；Web 靜態 ZIP 以根目錄 `index.html` 打包，交使用者自行上傳 Cloudflare，不代表已部署。
+
+## Cloudflare Workers Static Assets + D1 全端點餐架構（2026-12-06；覆寫 v4.8 的 Firebase／PeerJS 點餐方案）
+
+本輪正式架構以 Cloudflare Worker 作 API、Workers Static Assets 提供 Expo Web build、D1 `pos-db` 儲存商家設定／菜單／顧客訂單；前台不得再以 Firebase Realtime Database 或 PeerJS 傳輸商家登入、菜單、線上訂單。D1 綁定名稱固定 `DB`。Wrangler 設定提供 `database_name = "pos-db"`，但 `database_id` 保留醒目的待填佔位符，因目前沒有 Cloudflare account／API credentials 或該資料庫 ID；不宣稱已部署或已連線。Worker 驗證憑證由 Cloudflare Worker secret `SESSION_SECRET` 簽發有期限 Bearer token，商家密碼僅以 PBKDF2 雜湊存 D1；顧客公開讀取僅回傳已開通、營業中且允許線上點餐的菜單，不回傳密碼或私人訂單。
+
+D1 schema 分別建立 `stores`、`store_devices`、`store_menus`、`orders`，使用外鍵／唯一約束、商家範圍查詢、時間戳及訂單狀態索引。Worker `/api/auth/register` 與 `/api/auth/login` 處理註冊與只讀帳密登入；`GET/PUT /api/menu` 做公開顧客菜單讀取與登入商家菜單存取／覆寫；`GET/POST /api/orders` 限商家輪詢訂單，顧客 POST 時伺服器按當前菜單驗證品項、客製與數量並計算金額；`PATCH /api/orders/{id}` 僅允許已登入商家更新自身訂單狀態；`GET/PATCH /api/store` 與設備 presence API 維護營業、掃碼設定及在線狀態。請求長度、欄位、商家／訂單範圍與 CORS 均由 Worker 驗證。
+
+前端在點餐路徑 `/order`、舊 `?host=`、`?store=` 或 `?storeId=` 顧客連結先行選路，根 layout 必須對外部顧客路由跳過 FirebaseStoreGate、分店身份與員工／店主初始化 gate。POS 店家登入仍採本機快進與離線快取，網路驗證／同步於背景向 Worker 進行；商家菜單寫入以 pending outbox 優先同步，並在 1–2 秒輪詢遠端菜單更新；線上訂單每 3 秒向 Worker 輪詢，匯入現有「掃碼訂單」列表並沿用原本接單、收銀、提示音與列印流程。固定 QR 以 Worker origin `/order?storeId={storeId}`（桌號用 `&table=...`）；舊 `host` 參數相容但不再喚起 PeerJS。
+
+移除 PeerJS／WebRTC／原生 Peer bridge、Peer HQ 路由與介面、Peer 專用報表／協定及套件；與 PeerJS 無關的 LAN TCP 服務、Android ESC/POS／TSPL 列印與本機資料庫保留。新增 `src/index.js` Worker、`schema.sql`、`wrangler.toml`、API client 與本機 token/cache adapter；Web build 使用 `web-dist` 靜態資產，Worker `/api/*` 優先執行，其他路徑使用 SPA fallback。部署 ZIP 包含 Worker、schema、Wrangler 設定、部署說明與最新 Web build；未有 D1 database_id／Worker secret／Cloudflare 認證時只交可填設定的 ZIP 與 SQL，不稱已部署。Android APK 按 Expo 專案契約只能由 Dashboard 實際 build 成功後交付；目前本 Sandbox 無法產生 release APK。
+
+設計沿用橘點 POS 現有米白工作台與橘色強調、既有控制元件與流暢行動版排版，不引入新視覺系統。主要結構：`src/index.js` 為 Cloudflare Worker handlers；`schema.sql` 為 D1 表結構；`wrangler.toml` 綁定 `DB` 與 Static Assets；`lib/pos/cloudflare-api.ts` 封裝 Worker auth/menu/orders；商家 gate 沿用本機 SQLite／LocalStorage 離線 session 與 outbox；`app/index.web.tsx`、`app/order.tsx` 與顧客點餐頁負責最優先外部路由；POS 現有 `QrOrders`、`prepareQrOrder`、列印工作流重用；舊 `lib/pos/firebase-online-orders.ts` 轉為 API 相容 facade 或移除，禁止殘留 Firebase／PeerJS 網路點餐寫入。
+
+## 平行 Capacitor Android 建置（2026-12-06；已由使用者確認方案 1）
+
+保留目前 Expo／React Native App、`android/` Expo 原生專案與 `modules/orangepos-printer` 不變；在獨立 `capacitor/` 工作目錄加入 Capacitor `core`、`cli`、`android`，`webDir` 指向根專案 Web export，並新增獨立 Android Gradle app。Capacitor APK 執行 Web export，原 Expo APK仍是不同入口；不可假設 Expo Module 可自動進入 Capacitor 殼。必要時以 Capacitor native plugin 暴露既有支援的 TCP／USB／Bluetooth Classic bytes transport，或明確揭露該能力尚未移植。GitHub Actions workflow 位於 `.github/workflows/build-android.yml`，流程為 pnpm install、Web build、`npx cap sync android`、Gradle debug assemble、上傳 APK Artifact；不得覆蓋原 Expo build workflow。
+
+APK 網路 API 由 `lib/pos/cloudflare-api.ts` 使用固定完整 Worker HTTPS origin；LAN 點餐頁若仍在同 Wi-Fi 平板本機服務上使用相對 `/api/*`，不應誤改為 Worker 端點。發票 Worker endpoint 必須實際存在並經授權／驗證後，才能宣稱 APK 可呼叫開票；只建置 Capacitor APK不代表服務端功能已部署。

@@ -1,6 +1,6 @@
 import "@/global.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Stack } from "expo-router";
+import { Stack, useGlobalSearchParams, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -30,6 +30,9 @@ export const unstable_settings = {
 };
 
 export default function RootLayout() {
+  const pathname = usePathname();
+  const routeParams = useGlobalSearchParams<Record<string, string | string[] | undefined>>();
+  const isGuestOrderRoute = Platform.OS === "web" && (pathname === "/order" || pathname.startsWith("/customer-order") || routeParams.host !== undefined || routeParams.store !== undefined || routeParams.storeId !== undefined);
   const initialInsets = initialWindowMetrics?.insets ?? DEFAULT_WEB_INSETS;
   const initialFrame = initialWindowMetrics?.frame ?? DEFAULT_WEB_FRAME;
 
@@ -88,7 +91,7 @@ export default function RootLayout() {
           {/* Default to hiding native headers so raw route segments don't appear (e.g. "(tabs)", "products/[id]"). */}
           {/* If a screen needs the native header, explicitly enable it and set a human title via Stack.Screen options. */}
           {/* in order for ios apps tab switching to work properly, use presentation: "fullScreenModal" for login page, whenever you decide to use presentation: "modal*/}
-          <FirebaseStoreGate>
+          {isGuestOrderRoute ? <Stack screenOptions={{ headerShown: false }}><Stack.Screen name="index"/><Stack.Screen name="order"/><Stack.Screen name="customer-order"/></Stack> : <FirebaseStoreGate>
             <BranchIdentityGate>
               <LicenseGate>
                 <Stack screenOptions={{ headerShown: false }}>
@@ -100,7 +103,7 @@ export default function RootLayout() {
                 <StatusBar style="auto" />
               </LicenseGate>
             </BranchIdentityGate>
-          </FirebaseStoreGate>
+          </FirebaseStoreGate>}
         </QueryClientProvider>
       </trpc.Provider>
     </GestureHandlerRootView>

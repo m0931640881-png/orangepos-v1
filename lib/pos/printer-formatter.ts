@@ -213,7 +213,7 @@ function formatEscPos(job: PrinterBatchJob): string {
   const configuredLineSpacing = profile.lineSpacingDots;
   const lineSpacingDots = Number.isInteger(configuredLineSpacing) && configuredLineSpacing! >= 24 && configuredLineSpacing! <= 60
     ? configuredLineSpacing!
-    : 34;
+    : 36;
   const titleSize = profile.receiptTitleSize ?? "doubleWidthHeight";
   const itemSize = profile.receiptItemSize ?? "doubleHeight";
   const fontWeights = profile.lineFontWeights ?? createDefaultPrinterLineFontWeights(
@@ -231,25 +231,25 @@ function formatEscPos(job: PrinterBatchJob): string {
   const lines: string[] = [`${ESC}@`, ...(profile.fontMode === "utf8" ? [] : ["\x1c&"]), LF.repeat(feedLines)];
   const horizontalScale = (size: EscPosFontSize) => size === "doubleWidthHeight" ? 2 : 1;
   const lineSpacingCommand = (size: EscPosFontSize) => {
-    const minimumDots = size === "standard" ? 0 : 60;
+    const minimumDots = size === "standard" ? 36 : 72;
     return `${ESC}3${String.fromCharCode(Math.max(lineSpacingDots, minimumDots))}`;
   };
   const line = (
     text: string,
-    alignment: "left" | "center" = "left",
+    alignment: "left" | "center" | "right" = "left",
     size: EscPosFontSize = "standard",
     bold = false,
   ) => {
     const available = Math.max(1, Math.floor(width / horizontalScale(size)));
     const fitted = fitColumns(text, available);
-    lines.push(lineSpacingCommand(size), `${ESC}a${alignment === "center" ? "\x01" : "\x00"}`, alignment === "left" ? " ".repeat(margin) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+    lines.push(lineSpacingCommand(size), `${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}`, alignment === "left" ? " ".repeat(margin) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
   };
   const rowLine = (
     section: "receipt" | "kitchen",
     key: keyof PrinterLineVisibility["receipt"] | keyof PrinterLineVisibility["kitchen"],
     text: string,
     defaultSize: EscPosFontSize = "standard",
-    alignment: "left" | "center" = "left",
+    alignment: "left" | "center" | "right" = "left",
     bold?: boolean,
   ) => {
     const configured = fontSizes[section][key as keyof typeof fontSizes[typeof section]];
@@ -277,7 +277,7 @@ function formatEscPos(job: PrinterBatchJob): string {
     }
     if (visibility.receipt.orderContext) rowLine("receipt", "orderContext", formatReceiptContext(job), "doubleHeight", "center");
     if (visibility.receipt.source) rowLine("receipt", "source", `訂單來源：${sourceLabel}`);
-    if (visibility.receipt.time) rowLine("receipt", "time", `時間：${formatTime(job.order.createdAt)}`, "standard", "left");
+    if (visibility.receipt.time) rowLine("receipt", "time", `時間：${formatTime(job.order.createdAt)}`, "standard", "right");
     if (visibility.receipt.phone && (job.order.mode === "電話" || job.order.p2pOrder) && phone) rowLine("receipt", "phone", `電話：${phone}`);
     if (job.order.p2pOrder && job.order.customerName) line(`取餐人：${cleanText(job.order.customerName)}`);
     if (job.order.p2pOrder && job.order.pickupTime) line(`預計取餐：${cleanText(job.order.pickupTime)}`);
@@ -369,9 +369,10 @@ function formatEscPos(job: PrinterBatchJob): string {
         const choiceWidth = Math.max(1, Math.floor(width / horizontalScale(size)));
         for (const row of formatChoiceRows(item.choices, false, choiceWidth)) rowLine("kitchen", "choices", row, "standard");
       }
+      if (visibility.kitchen.divider) dividerLine("kitchen");
     }
     if (visibility.kitchen.note && note) {
-      if (visibility.kitchen.divider) dividerLine("kitchen");
+      if (visibility.kitchen.divider && job.lines.length === 0) dividerLine("kitchen");
       const size = fontSizes.kitchen.note;
       const noteColumns = Math.max(1, Math.floor(width / horizontalScale(size)));
       for (const row of wrapColumns(`備註：${note}`, noteColumns)) rowLine("kitchen", "note", row, "doubleHeight");

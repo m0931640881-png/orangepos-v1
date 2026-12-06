@@ -435,3 +435,38 @@
 - [x] Web 交接班報表以 58／80 mm 版面呼叫瀏覽器系統列印視窗，可選作業系統已安裝的收據機；Android 仍使用原生 ESC/POS bytes bridge。Android 傳輸成功僅表示 bytes 寫入傳輸通道，不代表實際出紙。
 - [x] 驗證：`pnpm check` 通過；完整 `pnpm test` 為 61 個測試檔通過、435 passed、1 skipped；印表機 routing／role／Excel／backup 聚焦測試 60/60 通過；`CI=1 pnpm build:web` 成功，靜態匯出根目錄包含 `index.html`。
 - [ ] 未執行 Android APK release build：Managed Expo 專案的 Android Personal Use APK 需由 Dashboard 使用者建置；不可在 Sandbox 產出 APK。尚未以 Android 平板／實體 58／80 mm 收據機驗證原生 ESC/POS 實際出紙；Web 系統列印亦待目標瀏覽器與收據機實測。
+
+
+## v4.8 Firebase 跨網路顧客點餐取代 PeerJS＋Web 58／80mm 收據（2026-12-06）
+- [ ] PeerJS 顧客掃碼點餐完整改用固定入口 `https://orangepos.m0931640881.workers.dev/?storeId={storeId}`，可附 `&table=1`；總部 `stores/{storeId}/enableScan === true` 且 POS「啟用顧客菜單與線上送單」開啟時才可送單。Android APK／Web 關閉 QR 視窗後，POS 登入 session 仍於背景監聽線上訂單。
+- [ ] 顧客手機跨 4G／5G 或 Wi‑Fi 開啟網址後，讀取 `stores/{storeId}` 與 `store_menus/{storeId}`，確認店家營業中及線上點餐已啟用；提交寫入 `online_orders/{storeId}/{orderId}` 並設 `pending`。POS 依本機最新菜單重驗商品／客製與價格。
+- [ ] Web／Android POS 登入後即時監聽 `online_orders/{storeId}`；有效新單提示並冪等匯入本機待處理／出單列表。接單、履約、付款後同步更新 Firebase 狀態；離線 POS、訂單與 `store_menus` 快取／pendingMenuSync 保留。
+- [ ] 完整移除 PeerJS、WebRTC host/bridge/plugin/套件、Peer UI、HQ PeerJS 路由／協定／報表及 Peer 專屬死碼／測試；舊同 Wi‑Fi QR 不再生成。先確認 LAN background service 其他用途並保留所需程式。版本標記 v4.8。
+- [ ] 系統列印設定增加 Web 58／80mm、「結帳自動列印」及「列印測試單」；使用專用黑白收據 HTML、`@media print` 與 `@page`；不更動 Android 原生 ESC/POS／TSPL；列印失敗不回滾已保存訂單。
+- [ ] 保留離線優先登入、每商家本機資料隔離、Firebase 菜單同步與 `saveLocalAccessState` 修復；更新計畫中的過時雲端／Peer 假設及 Android app version／versionCode，執行型別檢查、相關／完整測試、Web build、Peer 引用盤點及 ZIP 根目錄／CRC 檢查。
+- [ ] 交付 Web 靜態 ZIP（由使用者自行上傳 Cloudflare，不能稱已部署）。Android APK 只有 Dashboard Android APK build 成功後交付，否則明確回報未產生。RTDB 規則、跨網路真實收單及實體熱感應出紙須分開驗收，不以程式檢查代替。
+
+## Cloudflare Worker + D1 POS 全端架構（2026-12-06；覆寫舊 Firebase／PeerJS 顧客點餐方案）
+- [ ] 新增完整 Cloudflare Worker entry point，D1 `DB` binding 名稱固定，使用 `database_name = "pos-db"`；`wrangler.toml` 中 `database_id` 因目前無法查到使用者資料庫 ID 而保留清楚 placeholder，不宣稱已綁定或已部署。Workers Static Assets 指向最新 `web-dist`，`/api/*` 先交 Worker，其餘路由支援 SPA fallback。
+- [ ] 提供完整 D1 SQL schema，涵蓋商家帳號／設定、設備 presence、每店完整菜單、線上訂單及索引；密碼只儲存 PBKDF2 雜湊；Bearer token 由 `SESSION_SECRET` 簽章，token／訂單查詢限制商家範圍。
+- [ ] Worker 提供登入與商家註冊 API、商家狀態／設備 API、`GET/PUT /api/menu`、`GET/POST /api/orders` 與狀態更新端點。顧客公開菜單不得洩露密碼／訂單；只接受已啟用掃碼及營業狀態的商家菜單；顧客送單在 Worker 端依 D1 最新菜單重新驗證商品、價格、客製群組／選項及數量後寫入 `pending` 訂單，價格由伺服器計算，不信任客戶端價格。
+- [ ] `/order`、`?host=`、`?store=`、`?storeId=` 入口優先於員工、店主、分店身份與登入 gate；顧客頁讀 D1 菜單並送出 Worker 訂單，不碰 POS 私人本機資料。
+- [ ] 商家登入／註冊背景驗證與狀態監控改呼叫 Worker，登入只讀取／驗證；D1 菜單依店家更新、離線 outbox 先行同步；Web／Android 前台菜單輪詢可在 1–2 秒內更新，線上訂單每 3 秒輪詢後匯入既有掃碼訂單區並沿用提示音、通知、接單／結帳／列印流程。
+- [ ] 徹底移除 PeerJS／WebRTC／原生橋接、Peer UI／HQ 路由／協定／專屬報表與套件；保留與 Peer 無關的 LAN、Android 熱感應列印、本機員工／打卡／POS 訂單資料。
+- [ ] 驗證型別、Worker API tests、現有 POS tests、Web export、部署 ZIP 結構及 CRC。ZIP 含 Worker、schema、Wrangler 設定、部署說明與最新 `web-dist`；由使用者填入 D1 `database_id`、設定 `SESSION_SECRET` 並自行 Wrangler deploy，不能在缺少 Cloudflare credentials 時宣稱已部署。
+- [ ] Android APK 由 Dashboard Android APK build 實際成功後才交付；Sandbox Web export／ZIP 不可替代 APK，未有成功 build result 時明確標示未產生。
+
+## 電子發票與平行 Capacitor Android 殼（2026-12-06）
+- [ ] 採使用者確認方案 1：保留 Expo／React Native Android 與現有 Expo printer module；新增獨立 Capacitor Android 殼、移植必要列印 plugin，新增 `.github/workflows/build-android.yml`（Web build → `npx cap sync android` → `./gradlew assembleDebug` → 上傳 `app-debug.apk` Artifact）。不得覆寫 Expo 的 Android 專案或宣稱原生列印模組可直接由 Capacitor 載入。
+- [ ] 完成 ECPay／Amego 設定、Worker 安全憑證管理、發票 API、測試開立按鈕、結帳開票及紙本列印；供應商憑證未提供前只能驗證本地格式／加密與模擬錯誤，不能宣稱實際測試或正式開票。
+- [ ] 正式證明聯 QR／Code39 只接受服務商實際回傳或依官方必要金鑰正確產生的 payload；ECPay HashKey／HashIV 不能冒充財政部 QR AES key。Amego 官方文件確認測試／正式共用 API URL、測試用測試公司統編與 App Key；回應 QR schema 尚未確認。
+- [ ] 保持遠端掃碼點餐暫停，不順帶啟用或部署掃碼服務。
+
+## Android Release v1.0.31 — local login, printer layout and product management (2026-12-06)
+- [x] Restore formatter text `payload` on native raster printer jobs; update the 80 mm layout with 48 half-width columns (CJK = 2), right-aligned amounts/time, larger line spacing, per-item kitchen separators, and sold-product quantities/total in handover reports. Focused formatter/bridge tests pass; real printer output remains unverified.
+- [x] In 商品管理, use an empty rounded square when unchecked and a solid `#F06423` square with a clear white checkmark when checked; provide 全選／取消全選 and 批量刪除（X 項） controls.
+- [x] Hide the duplicate Android Firebase toolbar/notice/footer while preserving Web rendering; remove fixed login/owner-creation waits and retain local PIN verification. No device-measured 0.1-second guarantee is made.
+- [x] Set app version `1.0.31` and Android `versionCode 31`; `pnpm check` and the 54 focused tests passed. Removed the old Android build output and `.expo` cache. Expo embed export now succeeds: the 8.4 MB `android/app/src/main/assets/index.android.bundle` contains `1.0.31` and 31 assets were copied; Metro was restarted and recreated a fresh approximately 20 KB runtime directory.
+- [ ] Complete full-suite contract-test reconciliation: the latest `pnpm test` reports 392 passed, 12 failed, 1 skipped (405 total). The confirmed `tests/pos.store-revocation.test.ts` failures require Firebase Realtime Database and PeerJS source patterns, which conflict with the current Cloudflare D1/Worker and removed-PeerJS implementation. Inspect remaining failed-file details and migrate outdated contracts rather than restoring the retired architecture or deleting assertions.
+- [ ] Build and verify `OrangePOS-v1.0.31-release.apk` through the authorized Dashboard Mobile build action. Do not run `assembleRelease` or `assembleDebug` in Sandbox. The main project contains only `debug.keystore`; an older release key exists outside the project and is not configured for this build. No APK has been produced here.
+- [ ] Install on the target tablet and validate real printer output; these hardware acceptance checks have not been performed.

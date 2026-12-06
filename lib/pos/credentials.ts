@@ -13,10 +13,16 @@ const SALT_BYTES = 16;
 
 type EmployeeCredential = { version: 1; kind: "pin"; iterations: number; salt: string; verifier: string };
 
+export function sanitizeSecureStoreKey(value: string): string {
+  return value.replace(/[^A-Za-z0-9._-]/g, "_") || "default_key";
+}
+
 function storageKey(employeeId: string) {
   const storeId = getActiveLocalBranchId();
-  if (storeId) return `${CREDENTIAL_PREFIX}store:${encodeURIComponent(storeId)}:${employeeId}`;
-  return `${CREDENTIAL_PREFIX}${employeeId}`;
+  const key = storeId
+    ? `${CREDENTIAL_PREFIX}store:${encodeURIComponent(storeId)}:${employeeId}`
+    : `${CREDENTIAL_PREFIX}${employeeId}`;
+  return Platform.OS === "web" ? key : sanitizeSecureStoreKey(key);
 }
 
 async function readValue(key: string): Promise<string | null> {

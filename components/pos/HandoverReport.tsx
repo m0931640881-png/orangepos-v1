@@ -155,6 +155,8 @@ function liveShiftPrintData(
     reversalAmount: Math.round(report.reversalAmount + report.itemReturnAmount),
     netRevenue: Math.round(report.netRevenue),
     paymentMethods: payments,
+    productSales: report.productSales.map((item) => ({ name: item.productName, quantity: item.quantity })),
+    totalProductQuantity: report.productSales.reduce((sum, item) => sum + item.quantity, 0),
     orderSources: [...sourceTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) })),
     openingCash: null,
     cashSales: payments.length ? cashSales : null,

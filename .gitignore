@@ -43,7 +43,17 @@ app-example
 
 # generated native folders
 /ios
-/android
+*.keystore
+*.apk
+*.aab
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/app/.cxx/
+/android/app/.externalNativeBuild/
+/android/local.properties
+/android/**/local.properties
 modules/orangepos-printer/android/build/
 
 # IDE

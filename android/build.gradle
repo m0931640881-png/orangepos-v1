@@ -1,0 +1,38 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+  repositories {
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath('com.android.tools.build:gradle')
+    classpath('com.facebook.react:react-native-gradle-plugin')
+  }
+}
+
+allprojects {
+  repositories {
+    google()
+    mavenCentral()
+    maven { url 'https://www.jitpack.io' }
+  }
+}
+
+apply plugin: "expo-root-project"
+apply plugin: "com.facebook.react.rootproject"
+
+// AGP 9 uses its built-in Kotlin source set. AsyncStorage 2.2.0 includes its
+// optional Room-backed Next Storage sources in src/main/java even when that
+// backend is disabled; those sources otherwise fail without Room dependencies.
+// Preserve the default legacy storage backend and exclude only the inactive code.
+subprojects { module ->
+  if (module.name == 'react-native-async-storage_async-storage') {
+    module.afterEvaluate {
+      def usesNextStorage = module.findProperty('AsyncStorage_useNextStorage')?.toString() == 'true'
+      if (!usesNextStorage) {
+        module.android.sourceSets.getByName('main').kotlin.exclude('**/asyncstorage/next/**')
+      }
+    }
+  }
+}

@@ -62,7 +62,9 @@ export function toNativePrinterBatchJobs(
     if (typeof profile.usbDeviceId === "string")
       nativeProfile.usbDeviceId = profile.usbDeviceId;
 
-    const isRaster = profile.mode === "escpos" && fontMode === "raster";
+    // Kotlin rasterizes every non-TSPL profile with raster font mode. Keep this
+    // predicate identical so its required formatter text payload is always sent.
+    const isRaster = profile.mode !== "tspl" && fontMode === "raster";
     return isRaster
       ? { id, payload, profile: nativeProfile }
       : { id, payloadBase64: bytesToBase64(payloadBytes), profile: nativeProfile };

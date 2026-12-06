@@ -49,7 +49,7 @@ describe("分店獨立 Excel 菜單同步", () => {
       expect(source).toContain("商家帳號");
       expect(source).toContain("商家密碼");
       expect(source).toContain("登入商家 POS");
-      expect(source).toContain("版本：v4.7");
+      expect(source).toContain("版本：v4.8");
       expect(source).toContain("商家註冊");
       expect(source).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
       expect(source).toContain(">建立商家帳號</Text>");
@@ -64,7 +64,7 @@ describe("分店獨立 Excel 菜單同步", () => {
     expect(webIdentityGateSource).toContain("正在載入商家 POS 系統...");
     expect(nativeGateSource).toContain("cloudOnline");
     expect(nativeGateSource).toContain("if (!next) { setMenu(null); return; }");
-    expect(nativeGateSource).toContain("版本：v4.7");
+    expect(nativeGateSource).toContain("版本：v4.8");
   });
 
   it("does not show the no-menu message when local products are present", () => {

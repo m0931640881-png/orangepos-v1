@@ -1,6 +1,6 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Switch, Text, View } from "react-native";
 import { getOrderStatus } from "@/lib/pos/orders";
 import { lineTotal, money } from "@/lib/pos/types";
 import type { Order } from "@/lib/pos/types";
@@ -9,6 +9,10 @@ type Props = {
   orders: Order[];
   onAccept: (orderId: string) => Promise<void>;
   onUpdateFulfillment?: (orderId: string, status: import("@/lib/pos/types").PeerFulfillmentStatus) => Promise<void>;
+  cloudScanPermission: boolean;
+  cloudScanEnabled: boolean;
+  storeOpen: boolean;
+  onToggleCloudScan: (enabled: boolean) => Promise<void>;
 };
 
 function orderTime(value: string) {
@@ -22,14 +26,15 @@ function orderPlace(order: Order) {
     .join(" · ");
 }
 
-export function QrOrders({ orders, onAccept, onUpdateFulfillment }: Props) {
+export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermission, cloudScanEnabled, storeOpen, onToggleCloudScan }: Props) {
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [toggleBusy, setToggleBusy] = useState(false);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState(false);
   const notifiedRef = useRef(new Set<string>());
 
   useEffect(() => {
-    const pending = orders.filter((order) => order.p2pPayment && getOrderStatus(order) === "待接單");
+    const pending = orders.filter((order) => (order.p2pPayment || order.firebaseOnlineOrderId) && getOrderStatus(order) === "待接單");
     const fresh = pending.filter((order) => !notifiedRef.current.has(order.id));
     fresh.forEach((order) => notifiedRef.current.add(order.id));
     if (!pending.length) return;
@@ -56,7 +61,17 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment }: Props) {
   return <View style={styles.container}>
     <View style={styles.intro}>
       <Text style={styles.title}>掃碼訂單作業區</Text>
-      <Text style={styles.copy}>同 Wi‑Fi QR 與 PeerJS 遠端顧客送出的未收款訂單集中在這裡。接單只會把原訂單載入既有收銀車，不會視為已付款；完成人工收款後，原單才會出現在銷售單據。</Text>
+      <Text style={styles.copy}>同 Wi‑Fi QR 與遠端顧客送出的未收款訂單集中在這裡。遠端單保存至本機並觸發廚房單後會立即清除 D1 暫存；員工選取後才載入既有收銀車，結帳與報表留存在店家本機。</Text>
+      <View style={styles.cloudToggle}>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={styles.cloudToggleTitle}>開放掃碼點餐</Text>
+          <Text style={styles.cloudToggleHint}>{!cloudScanPermission ? "總部尚未開通掃碼點餐權限" : !storeOpen ? "已打烊；遠端訂單輪詢暫停" : cloudScanEnabled ? "雲端接單已開啟；每 8 秒檢查一次" : "關閉時停止雲端輪詢與顧客送單"}</Text>
+        </View>
+        <Switch value={cloudScanEnabled} disabled={!cloudScanPermission || toggleBusy} onValueChange={(enabled) => {
+          setToggleBusy(true); setError("");
+          void onToggleCloudScan(enabled).catch((cause) => setError(cause instanceof Error ? cause.message : "掃碼點餐設定更新失敗。")).finally(() => setToggleBusy(false));
+        }}/>
+      </View>
       {!!orders.length && <Text style={styles.count}>{orders.length} 筆未收款掃碼訂單</Text>}
     </View>
 
@@ -64,7 +79,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment }: Props) {
       const status = getOrderStatus(order);
       const accepted = status === "已接單";
       const isBusy = busyOrderId === order.id;
-      return <View key={order.id} style={[styles.card, order.p2pPayment && getOrderStatus(order) === "待接單" && flash && styles.alertCard]}>
+      return <View key={order.id} style={[styles.card, (order.firebaseOnlineOrderId || order.p2pPayment) && getOrderStatus(order) === "待接單" && flash && styles.alertCard]}>
         <View style={styles.cardHeader}>
           <View style={styles.orderIdentity}>
             <Text style={styles.orderNumber}>#{order.number}</Text>
@@ -75,7 +90,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment }: Props) {
           </View>
         </View>
         <Text style={styles.place}>{orderPlace(order)}</Text>
-        <Text style={styles.source}>{order.p2pPayment ? "PeerJS 遠端點餐" : "同 Wi‑Fi 掃碼點餐"}</Text>
+        <Text style={styles.source}>{order.firebaseOnlineOrderId ? "Cloudflare D1 遠端掃碼點餐" : order.p2pPayment ? "舊版遠端點餐" : "同 Wi‑Fi 掃碼點餐"}</Text>
         {order.p2pPayment && <View style={styles.peerDetails}>
           {!!order.customerName && <Text style={styles.peerDetail}>取餐人：{order.customerName}</Text>}
           {!!order.phoneNumber && <Text style={styles.peerDetail}>電話：{order.phoneNumber}</Text>}
@@ -126,6 +141,9 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment }: Props) {
 const styles = StyleSheet.create({
   container: { paddingVertical: 12, gap: 12 },
   intro: { padding: 14, gap: 7, borderRadius: 14, borderWidth: 1, borderColor: "#F5D5C4", backgroundColor: "#FFF5EE" },
+  cloudToggle: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 11, borderRadius: 10, backgroundColor: "white", borderWidth: 1, borderColor: "#E7E1D9" },
+  cloudToggleTitle: { color: "#302A26", fontSize: 12, fontWeight: "900" },
+  cloudToggleHint: { color: "#716A64", fontSize: 10, lineHeight: 14 },
   title: { color: "#302A26", fontSize: 17, fontWeight: "900" },
   copy: { color: "#716A64", fontSize: 12, lineHeight: 19 },
   count: { color: "#963B17", fontSize: 12, fontWeight: "900" },

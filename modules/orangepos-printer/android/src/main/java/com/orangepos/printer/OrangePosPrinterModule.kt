@@ -299,7 +299,7 @@ class OrangePosPrinterModule : Module() {
     var bold = false
     var widthScale = 1
     var heightScale = 1
-    var lineSpacingDots = 30
+    var lineSpacingDots = 36
 
     fun appendBytes(bytes: ByteArray) {
       if (output.size() + bytes.size > maxPayload) throw IllegalArgumentException("光柵列印資料超過 4 MiB 上限。")
@@ -308,7 +308,7 @@ class OrangePosPrinterModule : Module() {
 
     fun renderLine() {
       val lineText = text.toString()
-      val lineHeight = maxOf(lineSpacingDots, 24 * heightScale).coerceAtLeast(1)
+      val lineHeight = maxOf(lineSpacingDots, 36 * heightScale).coerceAtLeast(1)
       val bitmap = Bitmap.createBitmap(widthDots, lineHeight, Bitmap.Config.ARGB_8888)
       try {
         val canvas = Canvas(bitmap)
@@ -370,7 +370,7 @@ class OrangePosPrinterModule : Module() {
               bold = false
               widthScale = 1
               heightScale = 1
-              lineSpacingDots = 30
+              lineSpacingDots = 36
               index += 2
             }
             '!' -> index = minOf(payload.length, index + 3)
@@ -378,7 +378,7 @@ class OrangePosPrinterModule : Module() {
               if (index + 2 < payload.length) lineSpacingDots = payload[index + 2].code
               index = minOf(payload.length, index + 3)
             }
-            '2' -> { lineSpacingDots = 30; index += 2 }
+            '2' -> { lineSpacingDots = 36; index += 2 }
             'a' -> {
               alignment = if (index + 2 < payload.length) payload[index + 2].code.coerceIn(0, 2) else 0
               index = minOf(payload.length, index + 3)

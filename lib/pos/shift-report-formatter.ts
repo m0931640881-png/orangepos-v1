@@ -19,6 +19,8 @@ export interface ShiftSettlementReport {
   reversalAmount?: number | null;
   netRevenue?: number | null;
   paymentMethods: ShiftReportAmountRow[];
+  productSales?: { name: string; quantity: number }[];
+  totalProductQuantity?: number;
   orderSources: ShiftReportAmountRow[];
   openingCash?: number | null;
   cashSales?: number | null;
@@ -265,6 +267,12 @@ export function buildShiftReport(
     );
   }
 
+  section("當日銷售商品數量統計");
+  const productSales = [...(report.productSales ?? [])].sort((a, b) => b.quantity - a.quantity);
+  for (const product of productSales) pair(product.name, `x ${Math.trunc(product.quantity)}`);
+  const totalProductQuantity = report.totalProductQuantity ?? productSales.reduce((sum, product) => sum + product.quantity, 0);
+  pair("商品總銷售數", `${Math.trunc(totalProductQuantity)} 份`);
+
   section("訂單來源統計");
   for (const source of report.orderSources) {
     pair(
@@ -307,6 +315,8 @@ export function createShiftReportSample(): ShiftSettlementReport {
     reversalCount: 1,
     reversalAmount: 180,
     netRevenue: 12320,
+    productSales: [{ name: "珍珠奶茶", quantity: 24 }, { name: "紅茶", quantity: 12 }],
+    totalProductQuantity: 36,
     paymentMethods: [
       { name: "現金收款", count: 30, amount: 7500 },
       { name: "LINE Pay", count: 12, amount: 3120 },

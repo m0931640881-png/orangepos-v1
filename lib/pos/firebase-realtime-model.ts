@@ -7,6 +7,7 @@ export type FirebaseStoreRecord = {
   storeName: string;
   isActive: boolean;
   enableScan: boolean;
+  customerOrderingEnabled?: boolean;
   online: boolean;
   isOpen: boolean;
   boundDeviceId?: string;

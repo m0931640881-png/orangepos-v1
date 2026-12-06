@@ -1,7 +1,8 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { createLocalStoreRegistration, bindVerifiedStoreDevice, connectStorePresence, firebaseConnectionErrorMessage, listenFirebaseConnectivity, listenStoreMenu, readStoreAccountStatus, removeStoreMenu, setStoreOpen, syncStoreRegistration, writeStoreMenu, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime.web";
+import { createLocalStoreRegistration, bindVerifiedStoreDevice, connectStorePresence, firebaseConnectionErrorMessage, listenFirebaseConnectivity, listenStoreMenu, readStoreAccountStatus, removeStoreMenu, setFirebaseCustomerOrdering, setStoreOpen, syncStoreRegistration, writeStoreMenu, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime.web";
+import { clearCloudflareAccessToken } from "@/lib/pos/cloudflare-session";
 import { getOrCreateDeviceId } from "@/lib/pos/device-id";
 import { withTimeout } from "@/lib/pos/timeout";
 import { clearLocalFirebaseStoreInfo, clearPendingMenuSync, clearPendingStoreLogin, queueStoreRegistration, readLocalFirebaseStoreInfo, readPendingMenuSync, readPendingStoreLogin, readPendingStoreRegistrations, readStoreMenuCache, removePendingStoreRegistration, removeStoreMenuCache, saveLocalFirebaseStoreInfo, savePendingMenuSync, savePendingStoreLogin, saveStoreMenuCache, type LocalFirebaseStoreInfo, type PendingStoreLogin, type PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
@@ -13,14 +14,14 @@ import type { PosState } from "@/lib/pos/types";
 const LOGIN_KEY = "orangepos-firebase-store-session";
 const DB_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
 const C = { ink: "#292724", muted: "#716B64", line: "#E2DED7", orange: "#F15A24", cream: "#F6F2EB", red: "#B83D38", green: "#278052" };
-export type FirebaseSession = { store: FirebaseStoreRecord; menu: FirebaseSharedMenu | null; cloudOnline: boolean; syncLocalMenu(menu: FirebaseSharedMenu, state: PosState): Promise<void>; isLocalMenuSyncPending(): boolean; setOpen(value: boolean): Promise<void>; getSessionRevision(): number; isSessionRevisionCurrent(revision: number): boolean; ensureStoreActive(revision?: number): Promise<boolean>; logout(): void };
+export type FirebaseSession = { store: FirebaseStoreRecord; menu: FirebaseSharedMenu | null; cloudOnline: boolean; syncLocalMenu(menu: FirebaseSharedMenu, state: PosState): Promise<void>; isLocalMenuSyncPending(): boolean; setOpen(value: boolean): Promise<void>; setCustomerOrderingEnabled(value: boolean): Promise<void>; getSessionRevision(): number; isSessionRevisionCurrent(revision: number): boolean; ensureStoreActive(revision?: number): Promise<boolean>; logout(): void };
 const SessionContext = createContext<FirebaseSession | null>(null);
 export const useFirebaseStoreSession = () => useContext(SessionContext);
 const STORE_REVOKED = "此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。";
-function isExternalRoute() { if (typeof window === "undefined") return false; const q = new URLSearchParams(window.location.search); return q.has("host") || q.get("mode") === "hq" || window.location.pathname.startsWith("/customer-order"); }
+function isExternalRoute() { if (typeof window === "undefined") return false; const q = new URLSearchParams(window.location.search); return q.has("host") || q.has("store") || q.has("storeId") || q.get("mode") === "hq" || window.location.pathname === "/order" || window.location.pathname.startsWith("/customer-order"); }
 function sessionRecord(info: LocalFirebaseStoreInfo): FirebaseStoreRecord { return { ...info, password: "" }; }
 function isConfirmedLoginRejection(message: string) {
-  return message.includes("商家帳號不存在") || message.includes("商家帳號或密碼錯誤") || message.includes("此商家帳號已停用") || message.includes("登入資訊已變更");
+  return message.includes("商家帳號不存在") || message.includes("商家帳號或密碼錯誤") || message.includes("商家密碼錯誤") || message.includes("此商家帳號已停用") || message.includes("商家帳號已刪除或停用") || message.includes("登入工作階段無效") || message.includes("登入資訊已變更");
 }
 
 export function FirebaseStoreGate({ children }: { children: ReactNode }) {
@@ -49,6 +50,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     pendingLoginRef.current = null; pendingLoginReadyRef.current = false; setSessionVerified(false);
     if (pendingLoginRetryTimerRef.current) clearTimeout(pendingLoginRetryTimerRef.current);
     void clearPendingStoreLogin();
+    void clearCloudflareAccessToken();
     localMenuChangeGenerationRef.current += 1; localMenuSyncPendingRef.current = false;
     setStore(null); setMenu(null); setError(deleted ? "" : message);
     if (deleted && revokedStoreId) {
@@ -143,7 +145,11 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       const safe = { ...latest, password: "" };
       void saveLocalFirebaseStoreInfo(safe).catch(() => undefined);
       setStore(safe); return true;
-    } catch { markOffline(); return true; }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "";
+      if (isConfirmedLoginRejection(message)) { forceLogout(message || STORE_REVOKED, id, message.includes("已刪除")); return false; }
+      markOffline(); return true;
+    }
   }, [store?.storeId, isSessionRevisionCurrent, forceLogout, markOffline, sessionVerified]);
   ensureStoreActiveRef.current = ensureStoreActive;
   const acceptLogin = useCallback(async (record: FirebaseStoreRecord, message?: string) => {
@@ -330,7 +336,24 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     });
   };
   const logout = useCallback(() => { generationRef.current += 1; revokedRef.current = true; sessionRevisionRef.current += 1; loginSubmittedRef.current = false; localMenuChangeGenerationRef.current += 1; localMenuSyncPendingRef.current = false; pendingLoginRef.current = null; pendingLoginReadyRef.current = false; setSessionVerified(false); if (pendingLoginRetryTimerRef.current) clearTimeout(pendingLoginRetryTimerRef.current); void clearPendingStoreLogin(); setStore(null); setMenu(null); setPassword(""); void clearLocalFirebaseStoreInfo(); try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* ignore */ } setNotice("已登出商家 POS。"); }, []);
-  const value = useMemo<FirebaseSession | null>(() => store ? ({ store, menu, cloudOnline, syncLocalMenu, isLocalMenuSyncPending: () => localMenuSyncPendingRef.current, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout, setOpen: async (open) => { if (!sessionVerified) throw new Error("商家帳密驗證／設備同步尚在背景進行，完成後再變更營業狀態。"); if (!(await ensureStoreActive())) return; if (!cloudRef.current) throw new Error("離線模式下無法同步營業狀態，POS 本機作業不受影響。"); await withTimeout(setStoreOpen(store.storeId, open), 5000, "更新營業狀態"); } }) : null, [store, menu, cloudOnline, sessionVerified, syncLocalMenu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout]);
+  const value = useMemo<FirebaseSession | null>(() => store ? ({
+    store, menu, cloudOnline, syncLocalMenu, isLocalMenuSyncPending: () => localMenuSyncPendingRef.current,
+    getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout,
+    setOpen: async (open) => {
+      if (!sessionVerified) throw new Error("商家帳密驗證／設備同步尚在背景進行，完成後再變更營業狀態。");
+      if (!(await ensureStoreActive())) return;
+      if (!cloudRef.current) throw new Error("離線模式下無法同步營業狀態，POS 本機作業不受影響。");
+      await withTimeout(setStoreOpen(store.storeId, open), 5000, "更新營業狀態");
+    },
+    setCustomerOrderingEnabled: async (enabled) => {
+      if (!sessionVerified) throw new Error("商家帳密驗證／設備同步尚在背景進行，完成後再變更掃碼點餐狀態。");
+      if (!store.enableScan) throw new Error("總部尚未開通掃碼點餐權限。");
+      if (!(await ensureStoreActive())) return;
+      if (!cloudRef.current) throw new Error("離線模式下無法同步掃碼點餐狀態。");
+      await withTimeout(setFirebaseCustomerOrdering(store.storeId, enabled), 5000, "更新掃碼點餐狀態");
+      setStore((current) => current?.storeId === store.storeId ? { ...current, customerOrderingEnabled: enabled } : current);
+    },
+  }) : null, [store, menu, cloudOnline, sessionVerified, syncLocalMenu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout]);
   if (external) return <>{children}</>;
   if (!store && hydrating) return <View style={s.root}><Text style={s.status}>正在載入本機商家 session…</Text></View>;
   if (!store) return <View style={s.root}>
@@ -343,7 +366,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       <FeedbackPressable disabled={busy || !deviceId} onPress={() => void login()} style={[s.button,(busy||!deviceId)&&s.disabled]}><Text style={s.buttonText}>{busy ? "處理中…" : "登入商家 POS"}</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => { setError(""); setNotice(""); setRegistrationOpen(true); }} style={s.switchMode}><Text style={s.switchText}>初次使用？點此進行 商家註冊</Text></FeedbackPressable>
       <View style={s.statusRow}><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/></View>
-      <Text style={s.version}>版本：v4.7</Text><Text style={s.version}>{DB_URL}</Text>
+      <Text style={s.version}>版本：v4.8</Text><Text style={s.version}>{DB_URL}</Text>
     </View>
     <Modal visible={registrationOpen} transparent animationType="fade" onRequestClose={() => setRegistrationOpen(false)}>
       <View style={s.modalBackdrop}>
@@ -362,6 +385,22 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       </View>
     </Modal>
   </View>;
-  return <SessionContext.Provider value={value}><View key={store.storeId} style={{ flex: 1, paddingBottom: Platform.OS === "web" ? 96 : 20 }}><View style={s.toolbar}><Text numberOfLines={1} style={s.toolbarTitle}>{store.storeName} · {store.isOpen ? "營業中" : "已打烊"}</Text><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/><View style={s.control}><Text style={s.controlLabel}>營業</Text><Switch value={store.isOpen} onValueChange={(open) => void value?.setOpen(open).catch((e) => setNotice(e instanceof Error ? e.message : "狀態同步失敗"))}/></View><FeedbackPressable onPress={logout} style={s.logout}><Text style={s.logoutText}>登出</Text></FeedbackPressable></View>{!!notice && <Text style={s.notice}>{notice}</Text>}{children}<Text style={s.footer}>版本：v4.7 · {DB_URL}</Text></View></SessionContext.Provider>;
+  return (
+    <SessionContext.Provider value={value}>
+      <View key={store.storeId} style={{ flex: 1, paddingBottom: Platform.OS === "web" ? 96 : 0 }}>
+        {Platform.OS === "web" ? <>
+          <View style={s.toolbar}>
+            <Text numberOfLines={1} style={s.toolbarTitle}>{store.storeName} · {store.isOpen ? "營業中" : "已打烊"}</Text>
+            <View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/>
+            <View style={s.control}><Text style={s.controlLabel}>營業</Text><Switch value={store.isOpen} onValueChange={(open) => void value?.setOpen(open).catch((e) => setNotice(e instanceof Error ? e.message : "狀態同步失敗"))}/></View>
+            <FeedbackPressable onPress={logout} style={s.logout}><Text style={s.logoutText}>登出</Text></FeedbackPressable>
+          </View>
+          {!!notice && <Text style={s.notice}>{notice}</Text>}
+        </> : null}
+        {children}
+        {Platform.OS === "web" && <Text style={s.footer}>版本：v4.8 · {DB_URL}</Text>}
+      </View>
+    </SessionContext.Provider>
+  );
 }
 const s=StyleSheet.create({root:{flex:1,backgroundColor:C.cream,alignItems:"center",justifyContent:"center",padding:20,paddingBottom:Platform.OS==="web"?96:20},card:{width:"100%",maxWidth:440,padding:22,borderRadius:18,borderWidth:1,borderColor:C.line,backgroundColor:"white",gap:9},title:{color:C.ink,fontSize:22,fontWeight:"900"},copy:{color:C.muted,fontSize:13,lineHeight:19},label:{color:C.ink,fontSize:12,fontWeight:"800"},input:{height:44,borderWidth:1,borderColor:C.line,borderRadius:9,paddingHorizontal:12,fontSize:15,color:C.ink},button:{height:46,borderRadius:9,backgroundColor:C.orange,alignItems:"center",justifyContent:"center",marginTop:4},disabled:{opacity:.5},buttonText:{color:"white",fontSize:14,fontWeight:"900"},switchMode:{padding:8,alignItems:"center"},switchText:{color:C.orange,fontWeight:"800",fontSize:13},error:{color:C.red,fontSize:13,fontWeight:"800"},notice:{color:C.muted,fontSize:11},status:{color:C.muted,fontSize:10,textAlign:"center"},version:{color:C.muted,fontSize:9,textAlign:"center"},cloudDot:{width:11,height:11,borderRadius:6,marginHorizontal:4,borderWidth:1,borderColor:"#FFFFFF"},statusRow:{alignItems:"center",justifyContent:"center",paddingTop:2},modalBackdrop:{flex:1,backgroundColor:"rgba(0,0,0,0.45)",alignItems:"center",justifyContent:"center",padding:18},modalCard:{width:"100%",maxWidth:460,maxHeight:"90%",backgroundColor:"white",borderRadius:18,padding:20,borderWidth:1,borderColor:C.line},modalHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:10},closeButton:{width:36,height:36,borderRadius:18,alignItems:"center",justifyContent:"center",backgroundColor:C.cream},closeText:{fontSize:19,fontWeight:"900",color:C.ink},modalContent:{gap:9,paddingBottom:4},toolbar:{minHeight:42,paddingHorizontal:8,flexDirection:"row",alignItems:"center",gap:8,backgroundColor:"#FFF8F2",borderBottomWidth:1,borderColor:C.line},toolbarTitle:{flex:1,fontSize:11,fontWeight:"800",color:C.ink},control:{flexDirection:"row",alignItems:"center",gap:3},controlLabel:{fontSize:10,color:C.muted},logout:{padding:7},logoutText:{color:C.red,fontSize:11,fontWeight:"800"},footer:{fontSize:8,color:C.muted,textAlign:"center",marginTop:4,paddingVertical:6}});

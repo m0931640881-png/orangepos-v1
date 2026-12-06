@@ -47,6 +47,10 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       "班別單號",
       "總交易筆數",
       "現金收款",
+      "當日銷售商品數量統計",
+      "珍珠奶茶",
+      "商品總銷售數",
+      "36 份",
       "現場點餐",
       "線上點餐",
       "12,850",
@@ -176,6 +180,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(decoded).toContain("_".repeat(12));
     expect(decoded).toContain("[ 營業總覽 ]");
     expect(decoded).toContain("[ 付款方式明細 ]");
+    expect(decoded).toContain("[ 當日銷售商品數量統計 ]");
     expect(decoded).toContain("[ 訂單來源統計 ]");
     expect(decoded).toContain("[ 錢箱現金盤點 ]");
     expect(decoded.endsWith("\x1bd\x03\x1dV\x42\x00")).toBe(true);

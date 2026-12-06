@@ -1,72 +1,82 @@
-import { getApp, getApps, initializeApp } from "firebase/app";
-import { getDatabase, get, onValue, onDisconnect, push, ref, remove, runTransaction, serverTimestamp, set, update } from "firebase/database";
-import { findStoreByLoginIdentifier, hasActiveConnections, isStoreAccountActive, isValidSharedMenu, normalizeBoundDevices, projectMenuOnly, storeMatchesLoginIdentifier, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
+import { cloudflareApi } from "@/lib/pos/cloudflare-api";
+import { readCloudflareAdminToken, saveCloudflareAccessToken } from "@/lib/pos/cloudflare-session";
+import { isValidSharedMenu, projectMenuOnly, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
 import type { PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
 
-export const FIREBASE_DATABASE_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
-const config = {
-  apiKey: "AIzaSyCV3clajbXFqEWNRvug12qyHpyN_qrBiy0",
-  authDomain: "orange-pos-1b2e5.firebaseapp.com",
-  databaseURL: FIREBASE_DATABASE_URL,
-  projectId: "orange-pos-1b2e5",
-  storageBucket: "orange-pos-1b2e5.firebasestorage.app",
-  messagingSenderId: "449824313663",
-  appId: "1:449824313663:web:ef7b1b319a7672b57a038a",
-  measurementId: "G-F149WYWDV4",
-};
-const app = getApps().length ? getApp() : initializeApp(config);
-export const firebaseDatabase = getDatabase(app, FIREBASE_DATABASE_URL);
-export const FIREBASE_CONNECTION_ERROR_MESSAGE = "無法連線至 Firebase 資料庫（請檢查網路或資料庫設定）";
+/** Historical export retained for old account screens; cloud data now lives in Cloudflare D1. */
+export const FIREBASE_DATABASE_URL = "https://orangepos.m0931640881.workers.dev";
+export const FIREBASE_CONNECTION_ERROR_MESSAGE = "無法連線至 Cloudflare Worker／D1（請檢查網路與部署設定）";
 export const STORE_ACCOUNT_NOT_FOUND_MESSAGE = "商家帳號不存在，請重新登入或聯絡總部。";
-export function firebaseConnectionErrorMessage(cause: unknown): string {
-  const code = cause !== null && typeof cause === "object" && "code" in cause && typeof cause.code === "string" ? cause.code : "";
-  const detail = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
-  const diagnostics = [code, detail].filter(Boolean).join(": ");
-  return diagnostics ? `連線錯誤：${diagnostics}` : `連線錯誤：${FIREBASE_CONNECTION_ERROR_MESSAGE}`;
-}
 
+type ApiError = Error & { status?: number };
+type ApiStore = {
+  storeId: string; username: string; storeName: string; isActive: boolean; enableScan: boolean;
+  customerOrderingEnabled?: boolean; online: boolean; isOpen: boolean; maxDevices?: number;
+  updatedAt?: number; lastSeen?: number;
+};
+type ApiMenuResponse = { store: ApiStore; menu: FirebaseSharedMenu | null };
+type ApiStoresResponse = { stores: ApiStore[] };
+
+export function firebaseConnectionErrorMessage(cause: unknown): string {
+  const status = cause !== null && typeof cause === "object" && "status" in cause ? `HTTP ${String((cause as ApiError).status)}` : "";
+  const detail = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  return [status, detail].filter(Boolean).join(": ") || `連線錯誤：${FIREBASE_CONNECTION_ERROR_MESSAGE}`;
+}
 export type { FirebaseSharedMenu, FirebaseStoreRecord } from "@/lib/pos/firebase-realtime-model";
 
 const key = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 80);
-function toStoreRecord(storeId: string, raw: Record<string, unknown>): FirebaseStoreRecord {
-  const connections = raw.connections && typeof raw.connections === "object" && !Array.isArray(raw.connections)
-    ? raw.connections as Record<string, unknown> : {};
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+function toStoreRecord(value: ApiStore): FirebaseStoreRecord {
   return {
-    storeId,
-    username: typeof raw.username === "string" ? raw.username
-      : typeof raw.storeId === "string" ? raw.storeId
-        : typeof raw.account === "string" ? raw.account
-          : typeof raw.loginAccount === "string" ? raw.loginAccount : storeId,
-    password: typeof raw.password === "string" ? raw.password : "",
-    storeName: typeof raw.storeName === "string" ? raw.storeName : storeId,
-    isActive: isStoreAccountActive(raw),
-    enableScan: raw.enableScan === true,
-    online: raw.online === true,
-    isOpen: raw.isOpen === true,
-    boundDeviceId: typeof raw.bound_device_id === "string" && raw.bound_device_id ? raw.bound_device_id : undefined,
-    boundDeviceAt: typeof raw.bound_device_at === "number" && Number.isFinite(raw.bound_device_at) ? raw.bound_device_at : undefined,
-    boundDevices: normalizeBoundDevices(raw),
-    maxDevices: Number.isSafeInteger(raw.max_devices) && Number(raw.max_devices) >= 1 ? Number(raw.max_devices) : 1,
-    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : undefined,
-    lastSeen: typeof raw.lastSeen === "number" ? raw.lastSeen : undefined,
-    connections,
+    storeId: value.storeId,
+    username: value.username,
+    password: "",
+    storeName: value.storeName,
+    isActive: value.isActive === true,
+    enableScan: value.enableScan === true,
+    customerOrderingEnabled: value.customerOrderingEnabled === true,
+    online: value.online === true,
+    isOpen: value.isOpen === true,
+    boundDevices: [],
+    maxDevices: Number.isSafeInteger(value.maxDevices) && Number(value.maxDevices) > 0 ? Number(value.maxDevices) : 1,
+    updatedAt: value.updatedAt,
+    lastSeen: value.lastSeen,
   };
 }
 
-export function listenStores(callback: (stores: FirebaseStoreRecord[]) => void, onError: (error: Error) => void) {
-  return onValue(ref(firebaseDatabase, "stores"), (snapshot) => {
-    const value = snapshot.val() as Record<string, Record<string, unknown>> | null;
-    callback(Object.entries(value ?? {}).map(([storeId, raw]) => toStoreRecord(storeId, raw))
-      .sort((a, b) => a.storeName.localeCompare(b.storeName, "zh-Hant")));
-  }, (error) => onError(error));
+async function adminApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await readCloudflareAdminToken();
+  if (!token) throw new Error("管理端 API 尚未設定授權 token；請先在受信任的管理工具設定 X-Admin-Token。");
+  return cloudflareApi<T>(path, { ...init, auth: false, headers: { ...Object.fromEntries(new Headers(init.headers).entries()), "X-Admin-Token": token } });
 }
 
-/** Re-read a single account immediately before a POS operation; null means deleted. */
+export function listenStores(callback: (stores: FirebaseStoreRecord[]) => void, onError: (error: Error) => void) {
+  let disposed = false;
+  let previous = "";
+  const load = async () => {
+    try {
+      const result = await adminApi<ApiStoresResponse>("/admin/stores");
+      if (disposed) return;
+      const stores = result.stores.map(toStoreRecord).sort((a, b) => a.storeName.localeCompare(b.storeName, "zh-Hant"));
+      const signature = JSON.stringify(stores);
+      if (signature !== previous) { previous = signature; callback(stores); }
+    } catch (cause) { if (!disposed) onError(cause instanceof Error ? cause : new Error(firebaseConnectionErrorMessage(cause))); }
+  };
+  void load();
+  const timer = setInterval(() => { void load(); }, 5000);
+  return () => { disposed = true; clearInterval(timer); };
+}
+
 export async function readStoreAccountStatus(storeId: string): Promise<FirebaseStoreRecord | null> {
-  const snapshot = await get(ref(firebaseDatabase, `stores/${key(storeId)}`));
-  const raw: unknown = snapshot.val();
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
-  return toStoreRecord(key(storeId), raw as Record<string, unknown>);
+  try {
+    const result = await cloudflareApi<{ store: ApiStore }>("/store");
+    if (key(result.store.storeId) !== key(storeId)) throw new Error("登入工作階段與商家 ID 不符。");
+    return toStoreRecord(result.store);
+  } catch (cause) {
+    const status = (cause as ApiError)?.status;
+    if (status === 403 || status === 404) return null;
+    throw cause;
+  }
 }
 
 export function createLocalStoreRegistration(input: { storeName: string; account: string; password: string; deviceId: string }): PendingStoreRegistration {
@@ -80,273 +90,149 @@ export function createLocalStoreRegistration(input: { storeName: string; account
     deviceId: input.deviceId, isActive: true, isOpen: false, online: true, enableScan: false, max_devices: 1, createdAt: Date.now() };
 }
 
-/** Idempotently uploads a locally queued signup, and never overwrites an existing merchant. */
+/** Signup is the only operation that creates a D1 merchant row; retries are collision-safe. */
 export async function syncStoreRegistration(registration: PendingStoreRegistration): Promise<void> {
-  const all = await get(ref(firebaseDatabase, "stores"));
-  const stores = all.val() as Record<string, Record<string, unknown>> | null;
-  const collision = Object.entries(stores ?? {}).find(([id, value]) => storeMatchesLoginIdentifier(id, value, registration.storeId));
-  if (collision) {
-    const [id, value] = collision;
-    if (key(id) === key(registration.storeId) && value.password === registration.password && value.storeName === registration.storeName) return;
-    throw new Error("此商家帳號已存在，待同步註冊未覆蓋原有資料。");
-  }
-  const target = ref(firebaseDatabase, `stores/${key(registration.storeId)}`);
-  const { deviceId, ...storeData } = registration;
-  const result = await runTransaction(target, (current: unknown) => current == null ? {
-    ...storeData,
-    bound_devices: [{ device_id: deviceId, device_name: "未命名裝置", bound_at: registration.createdAt }],
-    bound_device_id: deviceId,
-    bound_device_at: registration.createdAt,
-    updatedAt: Date.now(),
-  } : undefined);
-  if (result.committed) return;
-  const saved = result.snapshot.val() as Record<string, unknown> | null;
-  if (saved?.password === registration.password && saved.storeName === registration.storeName) return;
-  throw new Error("Firebase 已有同帳號資料，為避免覆蓋而停止補傳。");
+  const result = await cloudflareApi<{ token: string }>("/auth/register", {
+    method: "POST", auth: false,
+    body: JSON.stringify({ storeId: registration.storeId, username: registration.username, storeName: registration.storeName, password: registration.password, deviceId: registration.deviceId }),
+  });
+  await saveCloudflareAccessToken(result.token);
 }
+
+export class StoreDeviceAlreadyBoundError extends Error { constructor(readonly storeId: string) { super("此帳號已綁定其他裝置，請聯絡總管解除裝置綁定。"); this.name = "StoreDeviceAlreadyBoundError"; } }
+export class StoreDeviceLimitError extends Error { constructor(readonly storeId: string, readonly current: number, readonly max: number) { super(`此商家已達授權台數上限（目前 ${current} / ${max} 台），請聯絡總管解除裝置綁定。`); this.name = "StoreDeviceLimitError"; } }
 
 export async function updateStoreAuthorization(storeId: string, maxDevices: number): Promise<void> {
   if (!Number.isSafeInteger(maxDevices) || maxDevices < 1 || maxDevices > 100) throw new Error("允許台數上限須為 1 到 100 的整數。");
-  const result = await runTransaction(ref(firebaseDatabase, `stores/${key(storeId)}`), (value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    const current = value as Record<string, unknown>;
-    const devices = normalizeBoundDevices(current).sort((left, right) => right.boundAt - left.boundAt).slice(0, maxDevices);
-    const remaining = toFirebaseBoundDevices(devices);
-    const legacyStillBound = typeof current.bound_device_id === "string" && devices.some((device) => device.deviceId === current.bound_device_id);
-    const newest = devices[0];
-    return {
-      ...current,
-      max_devices: maxDevices,
-      bound_devices: remaining,
-      bound_device_id: legacyStillBound ? current.bound_device_id : newest?.deviceId ?? null,
-      bound_device_at: legacyStillBound ? current.bound_device_at ?? null : newest?.boundAt ?? null,
-      updatedAt: Date.now(),
-    };
-  });
-  if (!result.committed) throw new Error("Firebase 分店授權更新未提交；請確認分店仍存在且資料庫規則允許寫入。");
+  await adminApi(`/admin/stores/${encodeURIComponent(key(storeId))}`, { method: "PATCH", body: JSON.stringify({ maxDevices }) });
 }
-
-export async function updateStoreFlags(storeId: string, changes: Partial<Pick<FirebaseStoreRecord, "isActive" | "enableScan">>) {
-  const safeId = key(storeId);
-  await update(ref(firebaseDatabase, `stores/${safeId}`), {
-    ...changes,
-    updatedAt: serverTimestamp(),
-  });
+export async function updateStoreFlags(storeId: string, changes: Partial<Pick<FirebaseStoreRecord, "isActive" | "enableScan">>): Promise<void> {
+  await adminApi(`/admin/stores/${encodeURIComponent(key(storeId))}`, { method: "PATCH", body: JSON.stringify(changes) });
 }
-
-export class StoreDeviceAlreadyBoundError extends Error {
-  constructor(readonly storeId: string) {
-    super("此帳號已綁定其他裝置，請聯絡總管解除裝置綁定。");
-    this.name = "StoreDeviceAlreadyBoundError";
+export async function bindVerifiedStoreDevice(storeId: string, _username: string, _password: string, deviceId: string): Promise<FirebaseStoreRecord> {
+  try {
+    await cloudflareApi("/store/device", { method: "POST", body: JSON.stringify({ deviceId }) });
+    const result = await cloudflareApi<{ store: ApiStore }>("/store");
+    if (key(result.store.storeId) !== key(storeId)) throw new Error("商家 session ID 不一致。");
+    return toStoreRecord(result.store);
+  } catch (cause) {
+    if ((cause as ApiError)?.status === 409) throw new StoreDeviceLimitError(storeId, 1, 1);
+    throw cause;
   }
 }
-
-export class StoreDeviceLimitError extends Error {
-  constructor(readonly storeId: string, readonly current: number, readonly max: number) {
-    super(`此商家已達授權台數上限（目前 ${current} / ${max} 台），請聯絡總管解除裝置綁定。`);
-    this.name = "StoreDeviceLimitError";
-  }
-}
-
-async function bindStoreDevice(storeId: string, username: string, password: string, deviceId: string, allowReplace = false): Promise<FirebaseStoreRecord> {
-  const storeRef = ref(firebaseDatabase, `stores/${key(storeId)}`);
-  const result = await runTransaction(storeRef, (value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    const current = value as Record<string, unknown>;
-    if (!isStoreAccountActive(current) || !storeMatchesLoginIdentifier(key(storeId), current, username) || current.password !== password) return;
-    const devices = normalizeBoundDevices(current);
-    if (devices.some((device) => device.deviceId === deviceId)) return { ...current, online: true, updatedAt: Date.now() };
-    const maxDevices = Number.isSafeInteger(current.max_devices) && Number(current.max_devices) >= 1 ? Number(current.max_devices) : 1;
-    let nextDevices = devices;
-    if (devices.length >= maxDevices) {
-      if (!allowReplace) return;
-      nextDevices = devices.slice().sort((left, right) => left.boundAt - right.boundAt).slice(1);
-    }
-    const boundAt = Date.now();
-    const persistedDevices = nextDevices.map((device) => ({ device_id: device.deviceId, device_name: device.deviceName, bound_at: device.boundAt }));
-    return { ...current, bound_devices: [...persistedDevices, { device_id: deviceId, device_name: "未命名裝置", bound_at: boundAt }], bound_device_id: deviceId, bound_device_at: boundAt, online: true, updatedAt: Date.now() };
-  }).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); });
-  const latest = result.snapshot.val();
-  if (!latest || typeof latest !== "object" || Array.isArray(latest)) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
-  const raw = latest as Record<string, unknown>;
-  if (!isStoreAccountActive(raw)) throw new Error("此商家帳號已停用，請聯絡總部。");
-  if (!storeMatchesLoginIdentifier(key(storeId), raw, username) || raw.password !== password) throw new Error("登入資訊已變更，請重新輸入商家帳號密碼。");
-  const boundDevices = normalizeBoundDevices(raw);
-  if (!boundDevices.some((device) => device.deviceId === deviceId)) {
-    const maxDevices = Number.isSafeInteger(raw.max_devices) && Number(raw.max_devices) >= 1 ? Number(raw.max_devices) : 1;
-    if (boundDevices.length >= maxDevices) throw new StoreDeviceLimitError(storeId, boundDevices.length, maxDevices);
-    if (boundDevices.length) throw new StoreDeviceAlreadyBoundError(storeId);
-    throw new Error("裝置授權未完成，請確認 Firebase 寫入規則與網路後重試。");
-  }
-  return toStoreRecord(key(storeId), raw);
-}
-
-/** After read-only credential validation, atomically register this device and mark it online. */
-export async function bindVerifiedStoreDevice(storeId: string, username: string, password: string, deviceId: string): Promise<FirebaseStoreRecord> {
-  return bindStoreDevice(storeId, username, password, deviceId, false);
-}
-
-export async function verifyStoreAccount(username: string, password: string, _deviceId: string): Promise<FirebaseStoreRecord> {
+export async function verifyStoreAccount(username: string, password: string, deviceId: string): Promise<FirebaseStoreRecord> {
   if (!username.trim() || !password) throw new Error("請輸入商家帳號與密碼。");
-  const snapshot = await get(ref(firebaseDatabase, "stores")).catch((cause: unknown) => { throw new Error(firebaseConnectionErrorMessage(cause)); });
-  const stores: unknown = snapshot.val();
-  if (!stores || typeof stores !== "object" || Array.isArray(stores)) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
-  const match = findStoreByLoginIdentifier(stores as Record<string, Record<string, unknown>>, username);
-  if (!match) throw new Error(STORE_ACCOUNT_NOT_FOUND_MESSAGE);
-  const [storeId, raw] = match;
-  if (typeof raw.password !== "string" || raw.password !== password) throw new Error("商家帳號或密碼錯誤");
-  if (!isStoreAccountActive(raw)) throw new Error("此商家帳號已停用，請聯絡總部。");
-  // Login is read-only: device binding and account registration are not written here.
-  return toStoreRecord(storeId, raw);
+  const result = await cloudflareApi<{ token: string; store: ApiStore }>("/auth/login", {
+    method: "POST", auth: false, body: JSON.stringify({ username: username.trim(), password, deviceId }),
+  });
+  await saveCloudflareAccessToken(result.token);
+  return toStoreRecord(result.store);
 }
 
 export function listenFirebaseConnectivity(callback: (connected: boolean) => void, onError: (error: Error) => void) {
-  return onValue(ref(firebaseDatabase, ".info/connected"), (snapshot) => callback(snapshot.val() === true), onError);
-}
-
-/** Atomically deletes this merchant account and its independent Firebase menu. */
-export async function deleteStoreAccount(storeId: string): Promise<void> {
-  const storeKey = key(storeId);
-  if (!storeKey) throw new Error("商家 ID 無效，未執行刪除。");
-  await update(ref(firebaseDatabase), {
-    [`stores/${storeKey}`]: null,
-    [`store_menus/${storeKey}`]: null,
-  });
-  const [storeSnapshot, menuSnapshot] = await Promise.all([
-    get(ref(firebaseDatabase, `stores/${storeKey}`)),
-    get(ref(firebaseDatabase, `store_menus/${storeKey}`)),
-  ]);
-  if (storeSnapshot.exists() || menuSnapshot.exists()) throw new Error("Firebase 尚未確認商家與菜單節點均已刪除，請重試。");
-}
-
-export async function resetStoreDeviceBinding(storeId: string): Promise<void> {
-  await update(ref(firebaseDatabase, `stores/${key(storeId)}`), {
-    bound_device_id: null,
-    bound_device_at: null,
-    bound_devices: [],
-    updatedAt: serverTimestamp(),
-  });
-}
-
-function toFirebaseBoundDevices(devices: ReturnType<typeof normalizeBoundDevices>) {
-  return devices.map((device) => ({ device_id: device.deviceId, device_name: device.deviceName, bound_at: device.boundAt }));
-}
-
-export async function updateStoreDeviceName(storeId: string, deviceId: string, deviceName: string): Promise<void> {
-  const name = deviceName.trim();
-  if (!name || name.length > 40) throw new Error("裝置備註名稱須為 1 到 40 個字元。");
-  const target = ref(firebaseDatabase, `stores/${key(storeId)}`);
-  await runTransaction(target, (value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    const current = value as Record<string, unknown>;
-    const devices = normalizeBoundDevices(current);
-    if (!devices.some((device) => device.deviceId === deviceId)) return;
-    return { ...current, bound_devices: toFirebaseBoundDevices(devices.map((device) => device.deviceId === deviceId ? { ...device, deviceName: name } : device)), updatedAt: Date.now() };
-  });
-}
-
-export async function removeStoreDevice(storeId: string, deviceId: string): Promise<void> {
-  const target = ref(firebaseDatabase, `stores/${key(storeId)}`);
-  await runTransaction(target, (value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    const current = value as Record<string, unknown>;
-    const devices = normalizeBoundDevices(current);
-    if (!devices.some((device) => device.deviceId === deviceId)) return;
-    const remaining = devices.filter((device) => device.deviceId !== deviceId);
-    const legacyBindingStillPresent = typeof current.bound_device_id === "string" && remaining.some((device) => device.deviceId === current.bound_device_id);
-    const fallback = remaining[0];
-    return {
-      ...current,
-      bound_devices: toFirebaseBoundDevices(remaining),
-      bound_device_id: legacyBindingStillPresent ? current.bound_device_id : fallback?.deviceId ?? null,
-      bound_device_at: legacyBindingStillPresent ? current.bound_device_at ?? null : fallback?.boundAt ?? null,
-      updatedAt: Date.now(),
-    };
-  });
-}
-
-export function connectStorePresence(storeId: string, onStoreChanged: (store: FirebaseStoreRecord | null) => void, onError: (error: Error) => void) {
-  const storePath = `stores/${key(storeId)}`;
-  const storeRef = ref(firebaseDatabase, storePath);
-  const connectionsRef = ref(firebaseDatabase, `${storePath}/connections`);
-  const unsubscribeStore = onValue(storeRef, (snapshot) => {
-    const raw = snapshot.val() as Record<string, unknown> | null;
-    onStoreChanged(raw && typeof raw === "object" && !Array.isArray(raw) ? toStoreRecord(key(storeId), raw) : null);
-  }, onError);
-  const unsubscribePresence = onValue(connectionsRef, (snapshot) => {
-    const connections = snapshot.val() as Record<string, unknown> | null;
-    const online = hasActiveConnections(connections);
-    // Transaction on the account parent: if HQ deleted the merchant, never recreate a child node.
-    void runTransaction(storeRef, (value: unknown) => {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return;
-      const current = value as Record<string, unknown>;
-      return current.online === online ? undefined : { ...current, online };
-    }).catch(onError);
-  }, onError);
-  let connectionRef: ReturnType<typeof ref> | null = null;
-  const unsubscribeConnection = onValue(ref(firebaseDatabase, ".info/connected"), (snapshot) => {
-    if (snapshot.val() !== true) return;
-    const ownConnection = push(connectionsRef);
-    connectionRef = ownConnection;
-    void onDisconnect(ownConnection).remove()
-      .then(() => runTransaction(storeRef, (value: unknown) => {
-        if (!value || typeof value !== "object" || Array.isArray(value)) return;
-        const current = value as Record<string, unknown>;
-        const rawConnections = current.connections;
-        const connections = rawConnections && typeof rawConnections === "object" && !Array.isArray(rawConnections)
-          ? rawConnections as Record<string, unknown> : {};
-        return {
-          ...current,
-          connections: { ...connections, [ownConnection.key ?? ""]: { connectedAt: serverTimestamp() } },
-          online: true,
-          lastSeen: serverTimestamp(),
-        };
-      }))
-      .then((result) => {
-        if (!result.committed && !result.snapshot.exists()) connectionRef = null;
-      })
-      .catch((error: unknown) => onError(error instanceof Error ? error : new Error("無法建立分店在線狀態。")));
-  }, onError);
+  let disposed = false;
+  let previous: boolean | null = null;
+  const probe = async () => {
+    try {
+      await cloudflareApi("/health", { auth: false });
+      if (!disposed && previous !== true) { previous = true; callback(true); }
+    } catch (cause) {
+      if (!disposed && previous !== false) { previous = false; callback(false); }
+      if (!disposed && !(cause instanceof Error && cause.message.includes("連線錯誤"))) onError(cause instanceof Error ? cause : new Error(firebaseConnectionErrorMessage(cause)));
+    }
+  };
+  const onOnline = () => { void probe(); };
+  const onOffline = () => { if (!disposed) { previous = false; callback(false); } };
+  if (typeof window !== "undefined") { window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline); }
+  void probe();
+  const timer = setInterval(() => { void probe(); }, 10_000);
   return () => {
-    unsubscribeStore();
-    unsubscribeConnection();
-    unsubscribePresence();
-    if (connectionRef) void remove(connectionRef).catch(onError);
+    disposed = true; clearInterval(timer);
+    if (typeof window !== "undefined") { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); }
   };
 }
 
-export async function setStoreOpen(storeId: string, isOpen: boolean) {
-  await update(ref(firebaseDatabase, `stores/${key(storeId)}`), { isOpen, updatedAt: serverTimestamp() });
+export async function deleteStoreAccount(storeId: string): Promise<void> {
+  await adminApi(`/admin/stores/${encodeURIComponent(key(storeId))}`, { method: "DELETE" });
+}
+export async function resetStoreDeviceBinding(storeId: string): Promise<void> {
+  await adminApi(`/admin/stores/${encodeURIComponent(key(storeId))}/devices`, { method: "DELETE" });
+}
+export async function updateStoreDeviceName(storeId: string, deviceId: string, deviceName: string): Promise<void> {
+  await adminApi(`/admin/stores/${encodeURIComponent(key(storeId))}/devices/${encodeURIComponent(deviceId)}`, { method: "PATCH", body: JSON.stringify({ deviceName }) });
+}
+export async function removeStoreDevice(storeId: string, deviceId: string): Promise<void> {
+  await adminApi(`/admin/stores/${encodeURIComponent(key(storeId))}/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
 }
 
-/** Branch menus are isolated by store and never read from the legacy shared `menu` node. */
+export function connectStorePresence(storeId: string, onStoreChanged: (store: FirebaseStoreRecord | null) => void, onError: (error: Error) => void) {
+  let disposed = false;
+  let lastSignature = "";
+  const check = async () => {
+    try {
+      await cloudflareApi("/store/presence", { method: "POST", body: JSON.stringify({}) });
+      const result = await cloudflareApi<{ store: ApiStore }>("/store");
+      if (disposed || key(result.store.storeId) !== key(storeId)) return;
+      const current = toStoreRecord(result.store);
+      const signature = JSON.stringify(current);
+      if (signature !== lastSignature) { lastSignature = signature; onStoreChanged(current); }
+    } catch (cause) {
+      if (disposed) return;
+      const status = (cause as ApiError)?.status;
+      if (status === 403 || status === 404) { onStoreChanged(null); return; }
+      onError(cause instanceof Error ? cause : new Error(firebaseConnectionErrorMessage(cause)));
+    }
+  };
+  void check();
+  const timer = setInterval(() => { void check(); }, 15_000);
+  return () => { disposed = true; clearInterval(timer); };
+}
+
+export async function setStoreOpen(storeId: string, isOpen: boolean): Promise<void> {
+  const current = await cloudflareApi<{ store: ApiStore }>("/store");
+  if (key(current.store.storeId) !== key(storeId)) throw new Error("無權修改其他商家的營業狀態。");
+  await cloudflareApi("/store", { method: "PATCH", body: JSON.stringify({ isOpen }) });
+}
+
 export function listenStoreMenu(storeId: string, callback: (menu: FirebaseSharedMenu | null) => void, onError: (error: Error) => void) {
-  return onValue(ref(firebaseDatabase, `store_menus/${key(storeId)}`), (snapshot) => {
-    const value: unknown = snapshot.val();
-    callback(isValidSharedMenu(value) ? projectMenuOnly(value) : null);
-  }, onError);
+  let disposed = false;
+  let previous: string | null = null;
+  let errorReported = false;
+  const load = async () => {
+    try {
+      const result = await cloudflareApi<ApiMenuResponse>(`/menu?storeId=${encodeURIComponent(key(storeId))}`);
+      if (disposed) return;
+      const menu = isValidSharedMenu(result.menu) ? projectMenuOnly(result.menu) : null;
+      const signature = menu ? JSON.stringify(menu) : "<empty>";
+      if (signature !== previous) { previous = signature; callback(menu); }
+      errorReported = false;
+    } catch (cause) {
+      if (disposed) return;
+      if (!errorReported) { errorReported = true; onError(cause instanceof Error ? cause : new Error(firebaseConnectionErrorMessage(cause))); }
+    }
+  };
+  void load();
+  const timer = setInterval(() => { void load(); }, 1500);
+  return () => { disposed = true; clearInterval(timer); };
 }
 
 export async function readStoreMenuForExport(storeId: string): Promise<FirebaseSharedMenu | null> {
-  const snapshot = await get(ref(firebaseDatabase, `store_menus/${key(storeId)}`));
-  const value: unknown = snapshot.val();
-  return isValidSharedMenu(value) ? projectMenuOnly(value) : null;
+  const result = await adminApi<ApiMenuResponse>(`/admin/menu/${encodeURIComponent(key(storeId))}`);
+  return isValidSharedMenu(result.menu) ? projectMenuOnly(result.menu) : null;
 }
-
-/** Remove a possibly raced menu write after the account listener has confirmed the store was deleted. */
 export async function removeStoreMenu(storeId: string): Promise<void> {
-  await remove(ref(firebaseDatabase, `store_menus/${key(storeId)}`));
+  await adminApi(`/admin/menu/${encodeURIComponent(key(storeId))}`, { method: "DELETE" });
 }
-
-/** Imports intentionally replace this branch's complete menu node, leaving every other branch untouched. */
 export async function writeStoreMenu(storeId: string, menu: FirebaseSharedMenu): Promise<FirebaseSharedMenu> {
   const projected = projectMenuOnly(menu);
-  if (!isValidSharedMenu(projected)) throw new Error("分店菜單資料結構無效，未寫入 Firebase。");
-  const next = { ...projected, updatedAt: Date.now() };
-  const target = ref(firebaseDatabase, `store_menus/${key(storeId)}`);
-  await set(target, next);
-  const snapshot = await get(target);
-  const saved: unknown = snapshot.val();
-  if (!isValidSharedMenu(saved)) throw new Error("Firebase 寫入後的分店菜單結構無效。");
-  return projectMenuOnly(saved);
+  if (!isValidSharedMenu(projected)) throw new Error("商家菜單資料結構無效，未寫入 D1。");
+  const result = await cloudflareApi<{ menu: FirebaseSharedMenu }>("/menu", { method: "PUT", body: JSON.stringify({ storeId: key(storeId), menu: projected }) });
+  if (!isValidSharedMenu(result.menu)) throw new Error("Worker 回傳的 D1 菜單結構無效。");
+  return projectMenuOnly(result.menu);
+}
+
+export async function setFirebaseCustomerOrdering(storeId: string, enabled: boolean): Promise<void> {
+  const current = await cloudflareApi<{ store: ApiStore }>("/store");
+  if (key(current.store.storeId) !== key(storeId)) throw new Error("無權修改其他商家的線上點餐設定。");
+  await cloudflareApi("/store", { method: "PATCH", body: JSON.stringify({ customerOrderingEnabled: enabled }) });
 }
