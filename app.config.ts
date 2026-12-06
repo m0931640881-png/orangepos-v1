@@ -63,7 +63,7 @@ const config: ExpoConfig & { logoUrl: string } = {
   logoUrl: "https://files.manuscdn.com/user_upload_by_module/session_file/310519664088632352/QKWoMvsnryyhphrH.png",
   name: env.appName,
   slug: env.appSlug,
-  version: "1.0.17",
+  version: "1.0.18",
   extra: { ...publicRuntime, eas: { projectId: "7fd252af-1174-4bee-9b12-11b6bea48cde" } },
   orientation: "default",
   icon: "./assets/images/icon.png",
@@ -77,7 +77,7 @@ const config: ExpoConfig & { logoUrl: string } = {
       }
   },
   android: {
-    versionCode: 17,
+    versionCode: 18,
     allowBackup: false,
     adaptiveIcon: {
       backgroundColor: "#FAF6EE",

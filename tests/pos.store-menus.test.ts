@@ -29,8 +29,8 @@ describe("分店獨立 Excel 菜單同步", () => {
     expect(firebaseSource).toContain("store_menus/${key(storeId)}");
     expect(firebaseSource).toContain("listenStoreMenu(storeId");
     expect(firebaseSource).toContain("await set(target, next)");
-    expect(nativeGateSource).toContain("listenStoreMenu(store.storeId");
-    expect(webGateSource).toContain("listenStoreMenu(store.storeId");
+    expect(nativeGateSource).toContain("listenStoreMenu(id");
+    expect(webGateSource).toContain("listenStoreMenu(id");
     expect(nativeGateSource).not.toContain("listenSharedMenu");
     expect(webGateSource).not.toContain("listenSharedMenu");
   });
@@ -48,7 +48,7 @@ describe("分店獨立 Excel 菜單同步", () => {
       expect(source).toContain("商家帳號");
       expect(source).toContain("商家密碼");
       expect(source).toContain("登入商家 POS");
-      expect(source).toContain("版本：v4.4");
+      expect(source).toContain("版本：v4.5");
       expect(source).toContain("商家註冊");
       expect(source).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
       expect(source).toContain(">建立商家帳號</Text>");
@@ -62,8 +62,8 @@ describe("分店獨立 Excel 菜單同步", () => {
     expect(webIdentityGateSource).toContain("setActiveLocalBranchId(firebaseSession.store.storeId)");
     expect(webIdentityGateSource).toContain("正在載入商家 POS 系統...");
     expect(nativeGateSource).toContain("cloudOnline");
-    expect(nativeGateSource).toContain("if (!next) { if (cloudRef.current) setMenu(null); return; }");
-    expect(nativeGateSource).toContain("版本：v4.4");
+    expect(nativeGateSource).toContain("if (!next) { setMenu(null); return; }");
+    expect(nativeGateSource).toContain("版本：v4.5");
   });
 
   it("首次本機 POS 以 10 個預設品項、分類與客製群組啟動", () => {

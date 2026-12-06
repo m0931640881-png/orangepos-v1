@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const gate = read("../components/pos/FirebaseStoreGate.shared.tsx");
 const session = read("../lib/pos/firebase-store-session.ts");
+const sessionWeb = read("../lib/pos/firebase-store-session.web.ts");
 const firebase = read("../lib/pos/firebase-realtime.web.ts");
 const hq = read("../components/pos/FirebaseHqManagement.web.tsx");
 const pos = read("../app/(tabs)/index.tsx");
@@ -44,7 +45,7 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"}');
     expect(gate).toContain("if (!cloudRef.current) return true");
     expect(gate).toContain("catch { markOffline(); return true; }");
-    expect(gate).toContain("if (!next) { if (cloudRef.current) setMenu(null); return; }");
+    expect(gate).toContain("if (!next) { setMenu(null); return; }");
   });
 
   it("opens on merchant login and presents registration in a closable modal", () => {
@@ -55,7 +56,7 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
     expect(gate).toContain(">建立商家帳號</Text>");
     expect(gate).toContain("關閉商家註冊視窗");
-    expect(gate).toContain("版本：v4.4");
+    expect(gate).toContain("版本：v4.5");
     expect(gate).toContain("https://orange-pos-1b2e5-default-rtdb.firebaseio.com");
   });
 
@@ -64,5 +65,32 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('if (!confirmed) forceLogout(STORE_REVOKED, id, true);');
     expect(gate).toContain('setRegistrationOpen(false); setUsername(revokedStoreId);');
     expect(gate).toContain("請點選「商家註冊」");
+  });
+});
+
+describe("v4.5 bidirectional store menu sync", () => {
+  it("routes local menu edits through the shared commit point into the store menu uploader", () => {
+    expect(pos).toContain("session.syncLocalMenu(nextMenu, next)");
+    expect(pos).toContain("const menuChanged = !!previous");
+    expect(gate).toContain("writeStoreMenu(storeId, pending.menu)");
+    expect(gate).toContain("const localMenu = { ...sharedMenu, updatedAt: Date.now() }");
+    expect(firebase).toContain("store_menus/${key(storeId)}");
+  });
+  it("persists per-store pending revisions in both platform caches and clears only the uploaded revision", () => {
+    for (const source of [session, sessionWeb]) {
+      expect(source).toContain("pendingMenuSync: true");
+      expect(source).toContain("savePendingMenuSync");
+      expect(source).toContain("readPendingMenuSync");
+    }
+    expect(session).toContain("current?.revision === revision");
+    expect(sessionWeb).toContain("parsed.revision === revision");
+    expect(gate).toContain("savePendingMenuSync(storeId, localMenu)");
+    expect(gate).toContain("clearPendingMenuSync(storeId, pending.revision)");
+  });
+  it("gives a local pending menu priority over remote snapshots and suppresses remote write echoes", () => {
+    expect(gate).toContain("if (pending || localMenuSyncPendingRef.current)");
+    expect(gate).toContain("enqueueMenuSync(() => flushPendingMenu(id, revision))");
+    expect(pos).toContain("firebaseSession?.isLocalMenuSyncPending()");
+    expect(pos).toContain("remoteSignature !== menuContentSignature(nextMenu)");
   });
 });

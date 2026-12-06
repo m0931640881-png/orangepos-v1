@@ -98,7 +98,7 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       <Text style={styles.warning}>Android 首次備份會請你選擇裝置共用儲存位置，並在其中建立可見的「橘點POS」資料夾；之後沿用已授權位置。Web 以下載保存，iOS 存於 App 文件區。Email 僅建立草稿，需你確認寄出。此 Excel 活頁簿供橘點 POS 還原使用，請勿手動編輯；匯入前會驗證檔案並再次確認，還原會取代目前資料。舊版 JSON 備份仍可匯入。</Text>
     </View>
-    <Text style={styles.caption}>版本：v4.4 · Firebase： https://orange-pos-1b2e5-default-rtdb.firebaseio.com</Text>
+    <Text style={styles.caption}>版本：v4.5 · Firebase： https://orange-pos-1b2e5-default-rtdb.firebaseio.com</Text>
   </View>;
 }
 

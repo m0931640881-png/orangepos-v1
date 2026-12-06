@@ -394,3 +394,11 @@
 - [x] 更新顯示版本為 `v4.4`、Expo version 為 `1.0.17`、Android `versionCode` 為 `17`；`pnpm build:web` 成功並產生根目錄含 `index.html`、`unzip -t` 通過的 Web ZIP。
 - [x] `pnpm check` 通過；`pnpm test` 全套 61 個測試檔通過、426 passed／1 skipped；`git diff --check` 通過。
 - [ ] Android APK 本輪未在工作目錄產生；依 Expo 專案規定須由 Dashboard 使用者執行 Android APK build，只能在取得實際成功結果後提供 APK，不能以 Web bundle、TypeScript 檢查或 Kotlin compile 冒稱。
+
+
+## v4.5 前台菜單與總管 Excel 雙向 Firebase 同步
+- [x] 前台 Web 與 Android 共用菜單管理同步路徑，分類、商品與客製群組的新增、修改、刪除均更新本機並投影成總管 Excel 相同的完整 `FirebaseSharedMenu` 寫入 `store_menus/{storeId}`，包含 `updatedAt`；遠端 `active` 商品上下架欄位同步。分類與客製群組目前沒有獨立 `active` 欄位或上下架控制，故不宣稱其上下架開關已實作；員工／店主姓名、工號、PIN 與登入憑證不經菜單同步上傳。
+- [x] 離線編輯以商家專屬 `pendingMenuSync` outbox 持久化完整菜單；重連優先 flush 待同步本機 revision，僅相同 revision 成功上傳後才清除；等待網路佇列期間亦先啟動 outbox 寫入，listener 遇 pending 不套用舊雲端菜單；Web revision 比對與刪除在同步 LocalStorage 操作中完成。
+- [x] Web 與 Android 共用前台持續監聽 `store_menus/{storeId}`，套用雲端快照並更新本機快取與 POS、抑制遠端 echo；菜單上傳前後檢查商家狀態，帳號刪除後的在途菜單上傳完成時補做孤兒節點清理。全套自動化測試通過；延遲未以多設備實機量測。
+- [x] 更新標記 `v4.5`、Expo version `1.0.18`、Android `versionCode` `18`；`pnpm check` 通過、全套測試 61 檔 429 passed／1 skipped、`git diff --check` 通過，`CI=1 pnpm build:web` 成功，ZIP 根目錄含 `index.html` 且 `unzip -t` CRC 通過。
+- [ ] Android APK 未在工作目錄產生；Expo 專案規範要求由 Dashboard 實際啟動 Android APK build，只能在取得成功結果後提供 APK，不能以 Web bundle 或 Sandbox 檢查冒稱。

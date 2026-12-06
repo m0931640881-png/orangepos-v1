@@ -79,8 +79,8 @@ describe("商家帳號刪除／停用即時撤銷", () => {
     expect(model).toContain("[storeId, store.id, store.storeId, store.username, store.account, store.loginAccount]");
     expect(firebase).toContain("ref(firebaseDatabase, \"stores\")");
     expect(firebase).toContain("store_menus/${key(storeId)}");
-    expect(nativeGate).toContain("listenStoreMenu(store.storeId");
-    expect(webGate).toContain("listenStoreMenu(store.storeId");
+    expect(nativeGate).toContain("listenStoreMenu(id");
+    expect(webGate).toContain("listenStoreMenu(id");
   });
 
   it("Firebase 讀取錯誤保留 SDK code/detail 並以連線錯誤呈現", () => {

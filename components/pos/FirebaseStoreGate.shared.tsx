@@ -1,18 +1,19 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { createLocalStoreRegistration, connectStorePresence, firebaseConnectionErrorMessage, listenFirebaseConnectivity, listenStoreMenu, readStoreAccountStatus, setStoreOpen, syncStoreRegistration, StoreDeviceAlreadyBoundError, StoreDeviceLimitError, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime.web";
+import { createLocalStoreRegistration, connectStorePresence, firebaseConnectionErrorMessage, listenFirebaseConnectivity, listenStoreMenu, readStoreAccountStatus, removeStoreMenu, setStoreOpen, syncStoreRegistration, writeStoreMenu, StoreDeviceAlreadyBoundError, StoreDeviceLimitError, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime.web";
 import { getOrCreateDeviceId } from "@/lib/pos/device-id";
 import { withTimeout } from "@/lib/pos/timeout";
-import { clearLocalFirebaseStoreInfo, queueStoreRegistration, readLocalFirebaseStoreInfo, readPendingStoreRegistrations, readStoreMenuCache, removePendingStoreRegistration, removeStoreMenuCache, saveLocalFirebaseStoreInfo, saveStoreMenuCache, type LocalFirebaseStoreInfo, type PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
+import { clearLocalFirebaseStoreInfo, clearPendingMenuSync, queueStoreRegistration, readLocalFirebaseStoreInfo, readPendingMenuSync, readPendingStoreRegistrations, readStoreMenuCache, removePendingStoreRegistration, removeStoreMenuCache, saveLocalFirebaseStoreInfo, savePendingMenuSync, saveStoreMenuCache, type LocalFirebaseStoreInfo, type PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
 import { isDateAuthorizationCodeValid } from "@/lib/pos/license-code";
 import { saveLocalActivation } from "@/lib/pos/license";
-import { resetLocalDatabaseForStore, setActiveLocalBranchId } from "@/lib/pos/database";
+import { resetLocalDatabaseForStore, saveLocalState, setActiveLocalBranchId } from "@/lib/pos/database";
+import type { PosState } from "@/lib/pos/types";
 
 const LOGIN_KEY = "orangepos-firebase-store-session";
 const DB_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
 const C = { ink: "#292724", muted: "#716B64", line: "#E2DED7", orange: "#F15A24", cream: "#F6F2EB", red: "#B83D38", green: "#278052" };
-export type FirebaseSession = { store: FirebaseStoreRecord; menu: FirebaseSharedMenu | null; cloudOnline: boolean; setOpen(value: boolean): Promise<void>; getSessionRevision(): number; isSessionRevisionCurrent(revision: number): boolean; ensureStoreActive(revision?: number): Promise<boolean>; logout(): void };
+export type FirebaseSession = { store: FirebaseStoreRecord; menu: FirebaseSharedMenu | null; cloudOnline: boolean; syncLocalMenu(menu: FirebaseSharedMenu, state: PosState): Promise<void>; isLocalMenuSyncPending(): boolean; setOpen(value: boolean): Promise<void>; getSessionRevision(): number; isSessionRevisionCurrent(revision: number): boolean; ensureStoreActive(revision?: number): Promise<boolean>; logout(): void };
 const SessionContext = createContext<FirebaseSession | null>(null);
 export const useFirebaseStoreSession = () => useContext(SessionContext);
 const STORE_REVOKED = "此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。";
@@ -27,12 +28,16 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   const [deviceId, setDeviceId] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [cloudOnline, setCloudOnline] = useState(false), [hydrating, setHydrating] = useState(true);
   const cloudRef = useRef(false), generationRef = useRef(0), sessionRevisionRef = useRef(0), revokedRef = useRef(false);
+  const menuSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const menuSyncInFlightRef = useRef(false), localMenuSyncPendingRef = useRef(false), localMenuChangeGenerationRef = useRef(0);
+  const ensureStoreActiveRef = useRef<(revision?: number) => Promise<boolean>>(async () => true);
   useEffect(() => { if (Platform.OS !== "web") return; const sync = () => setExternal(isExternalRoute()); window.addEventListener("popstate", sync); return () => window.removeEventListener("popstate", sync); }, []);
   useEffect(() => { if (external) return; void getOrCreateDeviceId().then(setDeviceId).catch((e: unknown) => setError(e instanceof Error ? e.message : "無法建立裝置識別碼。")); }, [external]);
   const markOffline = useCallback(() => { cloudRef.current = false; setCloudOnline(false); }, []);
   const forceLogout = useCallback((message: string, revokedStoreId?: string, deleted = false) => {
     if (revokedRef.current) return;
     revokedRef.current = true; generationRef.current += 1; sessionRevisionRef.current += 1;
+    localMenuChangeGenerationRef.current += 1; localMenuSyncPendingRef.current = false;
     setStore(null); setMenu(null); setError(deleted ? "" : message);
     if (deleted && revokedStoreId) {
       setRegistrationOpen(false); setUsername(revokedStoreId); setPassword(""); setAuthorizationCode("");
@@ -40,11 +45,78 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     } else setNotice("");
     try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* in-memory state is cleared */ }
     void clearLocalFirebaseStoreInfo();
-    if (revokedStoreId) void removeStoreMenuCache(revokedStoreId);
+    if (revokedStoreId && deleted) void removeStoreMenu(revokedStoreId).catch(() => undefined);
+    if (revokedStoreId) {
+      void removeStoreMenuCache(revokedStoreId);
+      void readPendingMenuSync(revokedStoreId).then((pending) => pending && clearPendingMenuSync(revokedStoreId, pending.revision));
+    }
     if (Platform.OS === "web" && typeof window !== "undefined") window.alert(message); else Alert.alert("商家帳號狀態變更", message);
   }, []);
   const getSessionRevision = useCallback(() => sessionRevisionRef.current, []);
   const isSessionRevisionCurrent = useCallback((revision: number) => !revokedRef.current && sessionRevisionRef.current === revision, []);
+  const enqueueMenuSync = useCallback((task: () => Promise<void>) => {
+    const work = menuSyncQueueRef.current.catch(() => undefined).then(task);
+    menuSyncQueueRef.current = work.catch(() => undefined);
+    return work;
+  }, []);
+  const flushPendingMenu = useCallback(async (storeId: string, revision: number) => {
+    if (menuSyncInFlightRef.current || !cloudRef.current || !isSessionRevisionCurrent(revision)) return;
+    menuSyncInFlightRef.current = true;
+    const startGeneration = localMenuChangeGenerationRef.current;
+    try {
+      let pending = await readPendingMenuSync(storeId);
+      while (pending && cloudRef.current && isSessionRevisionCurrent(revision)) {
+        if (!(await ensureStoreActiveRef.current(revision)) || !cloudRef.current) return;
+        const uploaded = await withTimeout(writeStoreMenu(storeId, pending.menu), 10000, "同步商家菜單");
+        if (!isSessionRevisionCurrent(revision)) {
+          const status = await readStoreAccountStatus(storeId).catch(() => null);
+          if (!status) await removeStoreMenu(storeId).catch(() => undefined);
+          return;
+        }
+        if (!(await ensureStoreActiveRef.current(revision)) || !cloudRef.current) return;
+        await saveStoreMenuCache(storeId, uploaded);
+        await clearPendingMenuSync(storeId, pending.revision);
+        if (localMenuChangeGenerationRef.current === startGeneration) setMenu(uploaded);
+        pending = await readPendingMenuSync(storeId);
+      }
+      if (!pending && localMenuChangeGenerationRef.current === startGeneration) localMenuSyncPendingRef.current = false;
+    } catch (e) {
+      setNotice(`菜單已保存在本機，雲端同步待重試：${e instanceof Error ? e.message : "連線失敗"}`);
+    } finally {
+      menuSyncInFlightRef.current = false;
+      if (localMenuChangeGenerationRef.current === startGeneration) {
+        const remaining = await readPendingMenuSync(storeId).catch(() => null);
+        if (!remaining) localMenuSyncPendingRef.current = false;
+      }
+    }
+  }, [isSessionRevisionCurrent]);
+  const syncLocalMenu = useCallback((sharedMenu: FirebaseSharedMenu, state: PosState) => {
+    const storeId = store?.storeId;
+    if (!storeId) return Promise.resolve();
+    const revision = sessionRevisionRef.current;
+    localMenuSyncPendingRef.current = true;
+    localMenuChangeGenerationRef.current += 1;
+    const changeGeneration = localMenuChangeGenerationRef.current;
+    const localMenu = { ...sharedMenu, updatedAt: Date.now() };
+    // Persist the outbox immediately, before waiting behind any in-flight network upload.
+    const pendingWrite = savePendingMenuSync(storeId, localMenu);
+    return enqueueMenuSync(async () => {
+      if (!isSessionRevisionCurrent(revision)) return;
+      await pendingWrite;
+      await saveLocalState(state, { shouldCommit: () => isSessionRevisionCurrent(revision) });
+      await saveStoreMenuCache(storeId, localMenu);
+      if (!cloudRef.current) {
+        setNotice("菜單已保存本機；目前離線，恢復連線後會自動同步。");
+        return;
+      }
+      await flushPendingMenu(storeId, revision);
+    }).catch(async (error: unknown) => {
+      if (localMenuChangeGenerationRef.current === changeGeneration && !(await readPendingMenuSync(storeId).catch(() => null))) {
+        localMenuSyncPendingRef.current = false;
+      }
+      throw error;
+    });
+  }, [store?.storeId, enqueueMenuSync, isSessionRevisionCurrent, flushPendingMenu]);
   const ensureStoreActive = useCallback(async (revision = sessionRevisionRef.current) => {
     const id = store?.storeId;
     if (!id || !isSessionRevisionCurrent(revision)) return false;
@@ -60,12 +132,15 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       setStore(safe); return true;
     } catch { markOffline(); return true; }
   }, [store?.storeId, isSessionRevisionCurrent, forceLogout, markOffline]);
+  ensureStoreActiveRef.current = ensureStoreActive;
   const acceptLogin = useCallback(async (record: FirebaseStoreRecord, message?: string) => {
     const safe = { ...record, password: "" };
     revokedRef.current = false; sessionRevisionRef.current += 1;
     setActiveLocalBranchId(record.storeId, false);
     await saveLocalFirebaseStoreInfo(safe);
     const cachedMenu = await readStoreMenuCache(record.storeId).catch(() => null);
+    localMenuSyncPendingRef.current = !!(await readPendingMenuSync(record.storeId).catch(() => null));
+    localMenuChangeGenerationRef.current += 1;
     setStore(safe); setMenu(cachedMenu);
     try { if (typeof localStorage !== "undefined") localStorage.setItem(LOGIN_KEY, record.storeId); } catch { /* secure session store remains authoritative */ }
     setPassword(""); setAuthorizationCode(""); setNotice(message ?? `已連線至 ${record.storeName}。`);
@@ -79,8 +154,10 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
         if (!live || !saved) return;
         setActiveLocalBranchId(saved.storeId, false);
         const cached = await readStoreMenuCache(saved.storeId).catch(() => null);
+        const pending = await readPendingMenuSync(saved.storeId).catch(() => null);
         if (!live) return;
         revokedRef.current = false; sessionRevisionRef.current += 1;
+        localMenuSyncPendingRef.current = !!pending; localMenuChangeGenerationRef.current += 1;
         setStore(sessionRecord(saved)); setMenu(cached);
         try { if (typeof localStorage !== "undefined") localStorage.setItem(LOGIN_KEY, saved.storeId); } catch { /* ignore */ }
       } catch (e) { if (live) setError(e instanceof Error ? `讀取本機商家快取失敗：${e.message}` : "讀取本機商家快取失敗。"); }
@@ -93,6 +170,8 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     return listenFirebaseConnectivity((connected) => {
       cloudRef.current = connected; setCloudOnline(connected);
       if (!connected) return;
+      const activeStoreId = store?.storeId, activeRevision = sessionRevisionRef.current;
+      if (activeStoreId) void enqueueMenuSync(() => flushPendingMenu(activeStoreId, activeRevision));
       void (async () => {
         const pending = await readPendingStoreRegistrations().catch(() => [] as PendingStoreRegistration[]);
         for (const registration of pending) {
@@ -101,7 +180,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
         }
       })();
     }, () => markOffline());
-  }, [external, markOffline]);
+  }, [external, markOffline, store?.storeId, enqueueMenuSync, flushPendingMenu]);
   useEffect(() => {
     if (!store || external) return;
     const id = store.storeId, revision = sessionRevisionRef.current;
@@ -121,11 +200,26 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   }, [store?.storeId, external, isSessionRevisionCurrent, forceLogout, markOffline]);
   useEffect(() => {
     if (!store || external) return;
-    return listenStoreMenu(store.storeId, (next) => {
-      if (!next) { if (cloudRef.current) setMenu(null); return; } // keep the disk cache for offline restart, but report an online empty menu
-      setMenu(next); void saveStoreMenuCache(store.storeId, next).catch(() => markOffline());
+    const id = store.storeId, revision = sessionRevisionRef.current;
+    return listenStoreMenu(id, (next) => {
+      if (!isSessionRevisionCurrent(revision) || !cloudRef.current) return;
+      if (localMenuSyncPendingRef.current) {
+        void enqueueMenuSync(() => flushPendingMenu(id, revision));
+        return;
+      }
+      void (async () => {
+        const pending = await readPendingMenuSync(id).catch(() => null);
+        if (!isSessionRevisionCurrent(revision) || !cloudRef.current) return;
+        if (pending || localMenuSyncPendingRef.current) {
+          localMenuSyncPendingRef.current = true;
+          void enqueueMenuSync(() => flushPendingMenu(id, revision));
+          return;
+        }
+        if (!next) { setMenu(null); return; } // keep the disk cache for offline restart, but report an online empty menu
+        setMenu(next); void saveStoreMenuCache(id, next).catch(() => markOffline());
+      })();
     }, () => markOffline());
-  }, [store?.storeId, external, markOffline]);
+  }, [store?.storeId, external, markOffline, isSessionRevisionCurrent, enqueueMenuSync, flushPendingMenu]);
   const register = async () => {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
@@ -157,8 +251,8 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       setError(e instanceof Error ? e.message : firebaseConnectionErrorMessage(e));
     } finally { if (request === generationRef.current) setBusy(false); }
   };
-  const logout = useCallback(() => { generationRef.current += 1; revokedRef.current = true; sessionRevisionRef.current += 1; setStore(null); setMenu(null); setPassword(""); void clearLocalFirebaseStoreInfo(); try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* ignore */ } setNotice("已登出商家 POS。"); }, []);
-  const value = useMemo<FirebaseSession | null>(() => store ? ({ store, menu, cloudOnline, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout, setOpen: async (open) => { if (!(await ensureStoreActive())) return; if (!cloudRef.current) throw new Error("離線模式下無法同步營業狀態，POS 本機作業不受影響。"); await withTimeout(setStoreOpen(store.storeId, open), 5000, "更新營業狀態"); } }) : null, [store, menu, cloudOnline, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout]);
+  const logout = useCallback(() => { generationRef.current += 1; revokedRef.current = true; sessionRevisionRef.current += 1; localMenuChangeGenerationRef.current += 1; localMenuSyncPendingRef.current = false; setStore(null); setMenu(null); setPassword(""); void clearLocalFirebaseStoreInfo(); try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* ignore */ } setNotice("已登出商家 POS。"); }, []);
+  const value = useMemo<FirebaseSession | null>(() => store ? ({ store, menu, cloudOnline, syncLocalMenu, isLocalMenuSyncPending: () => localMenuSyncPendingRef.current, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout, setOpen: async (open) => { if (!(await ensureStoreActive())) return; if (!cloudRef.current) throw new Error("離線模式下無法同步營業狀態，POS 本機作業不受影響。"); await withTimeout(setStoreOpen(store.storeId, open), 5000, "更新營業狀態"); } }) : null, [store, menu, cloudOnline, syncLocalMenu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout]);
   if (external) return <>{children}</>;
   if (!store && hydrating) return <View style={s.root}><Text style={s.status}>正在載入本機商家 session…</Text></View>;
   if (!store) return <View style={s.root}>
@@ -171,7 +265,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       <FeedbackPressable disabled={busy || !deviceId} onPress={() => void login()} style={[s.button,(busy||!deviceId)&&s.disabled]}><Text style={s.buttonText}>{busy ? "處理中…" : "登入商家 POS"}</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => { setError(""); setNotice(""); setRegistrationOpen(true); }} style={s.switchMode}><Text style={s.switchText}>初次使用？點此進行 商家註冊</Text></FeedbackPressable>
       <View style={s.statusRow}><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/></View>
-      <Text style={s.version}>版本：v4.4</Text><Text style={s.version}>{DB_URL}</Text>
+      <Text style={s.version}>版本：v4.5</Text><Text style={s.version}>{DB_URL}</Text>
     </View>
     <Modal visible={registrationOpen} transparent animationType="fade" onRequestClose={() => setRegistrationOpen(false)}>
       <View style={s.modalBackdrop}>
@@ -190,6 +284,6 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       </View>
     </Modal>
   </View>;
-  return <SessionContext.Provider value={value}><View key={store.storeId} style={{ flex: 1, paddingBottom: Platform.OS === "web" ? 96 : 20 }}><View style={s.toolbar}><Text numberOfLines={1} style={s.toolbarTitle}>{store.storeName} · {store.isOpen ? "營業中" : "已打烊"}</Text><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/><View style={s.control}><Text style={s.controlLabel}>營業</Text><Switch value={store.isOpen} onValueChange={(open) => void value?.setOpen(open).catch((e) => setNotice(e instanceof Error ? e.message : "狀態同步失敗"))}/></View><FeedbackPressable onPress={logout} style={s.logout}><Text style={s.logoutText}>登出</Text></FeedbackPressable></View>{!!notice && <Text style={s.notice}>{notice}</Text>}{children}<Text style={s.footer}>版本：v4.4 · {DB_URL}</Text></View></SessionContext.Provider>;
+  return <SessionContext.Provider value={value}><View key={store.storeId} style={{ flex: 1, paddingBottom: Platform.OS === "web" ? 96 : 20 }}><View style={s.toolbar}><Text numberOfLines={1} style={s.toolbarTitle}>{store.storeName} · {store.isOpen ? "營業中" : "已打烊"}</Text><View accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"} style={[s.cloudDot, { backgroundColor: cloudOnline ? C.green : C.red }]}/><View style={s.control}><Text style={s.controlLabel}>營業</Text><Switch value={store.isOpen} onValueChange={(open) => void value?.setOpen(open).catch((e) => setNotice(e instanceof Error ? e.message : "狀態同步失敗"))}/></View><FeedbackPressable onPress={logout} style={s.logout}><Text style={s.logoutText}>登出</Text></FeedbackPressable></View>{!!notice && <Text style={s.notice}>{notice}</Text>}{children}<Text style={s.footer}>版本：v4.5 · {DB_URL}</Text></View></SessionContext.Provider>;
 }
 const s=StyleSheet.create({root:{flex:1,backgroundColor:C.cream,alignItems:"center",justifyContent:"center",padding:20,paddingBottom:Platform.OS==="web"?96:20},card:{width:"100%",maxWidth:440,padding:22,borderRadius:18,borderWidth:1,borderColor:C.line,backgroundColor:"white",gap:9},title:{color:C.ink,fontSize:22,fontWeight:"900"},copy:{color:C.muted,fontSize:13,lineHeight:19},label:{color:C.ink,fontSize:12,fontWeight:"800"},input:{height:44,borderWidth:1,borderColor:C.line,borderRadius:9,paddingHorizontal:12,fontSize:15,color:C.ink},button:{height:46,borderRadius:9,backgroundColor:C.orange,alignItems:"center",justifyContent:"center",marginTop:4},disabled:{opacity:.5},buttonText:{color:"white",fontSize:14,fontWeight:"900"},switchMode:{padding:8,alignItems:"center"},switchText:{color:C.orange,fontWeight:"800",fontSize:13},error:{color:C.red,fontSize:13,fontWeight:"800"},notice:{color:C.muted,fontSize:11},status:{color:C.muted,fontSize:10,textAlign:"center"},version:{color:C.muted,fontSize:9,textAlign:"center"},cloudDot:{width:11,height:11,borderRadius:6,marginHorizontal:4,borderWidth:1,borderColor:"#FFFFFF"},statusRow:{alignItems:"center",justifyContent:"center",paddingTop:2},modalBackdrop:{flex:1,backgroundColor:"rgba(0,0,0,0.45)",alignItems:"center",justifyContent:"center",padding:18},modalCard:{width:"100%",maxWidth:460,maxHeight:"90%",backgroundColor:"white",borderRadius:18,padding:20,borderWidth:1,borderColor:C.line},modalHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:10},closeButton:{width:36,height:36,borderRadius:18,alignItems:"center",justifyContent:"center",backgroundColor:C.cream},closeText:{fontSize:19,fontWeight:"900",color:C.ink},modalContent:{gap:9,paddingBottom:4},toolbar:{minHeight:42,paddingHorizontal:8,flexDirection:"row",alignItems:"center",gap:8,backgroundColor:"#FFF8F2",borderBottomWidth:1,borderColor:C.line},toolbarTitle:{flex:1,fontSize:11,fontWeight:"800",color:C.ink},control:{flexDirection:"row",alignItems:"center",gap:3},controlLabel:{fontSize:10,color:C.muted},logout:{padding:7},logoutText:{color:C.red,fontSize:11,fontWeight:"800"},footer:{fontSize:8,color:C.muted,textAlign:"center",marginTop:4,paddingVertical:6}});

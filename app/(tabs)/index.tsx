@@ -60,7 +60,7 @@ import { EngineerQaTestCenter } from "@/components/pos/EngineerQaTestCenter";
 import { POS_QA_MODE_ENABLED } from "@/lib/pos/qa-mode";
 import { EmployeeAttendancePanel } from "@/components/pos/EmployeeAttendancePanel";
 import { useFirebaseStoreSession } from "@/components/pos/FirebaseStoreGate";
-import { mergeRemoteMenuPreservingLocalImages } from "@/lib/pos/firebase-realtime-model";
+import { mergeRemoteMenuPreservingLocalImages, projectMenuOnly } from "@/lib/pos/firebase-realtime-model";
 import { withTimeout } from "@/lib/pos/timeout";
 import { getFeatureAuthorizationForPanel, type FeatureAuthorizationId } from "@/lib/pos/feature-authorization";
 import { hasLocalFeatureActivation } from "@/lib/pos/feature-license";
@@ -85,6 +85,8 @@ const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const fmt = (n: number) => money(n);
 const sameChoices = (a: Choice[], b: Choice[]) => JSON.stringify([...a].sort((x,y)=>`${x.groupId}${x.optionId}`.localeCompare(`${y.groupId}${y.optionId}`))) === JSON.stringify([...b].sort((x,y)=>`${x.groupId}${x.optionId}`.localeCompare(`${y.groupId}${y.optionId}`)));
+const posMenuOnly = (state: PosState) => projectMenuOnly({ categories: state.categories, products: state.products, groups: state.groups });
+const menuContentSignature = (menu: { categories: unknown[]; products: unknown[]; groups: unknown[] }) => JSON.stringify([menu.categories, menu.products, menu.groups]);
 
 type ManagementKind = "products" | "categories" | "modifiers" | "tables";
 type PendingOwnerApproval = { label: string; action: () => Promise<void>; resolve: () => void; reject: (error: Error) => void };
@@ -92,6 +94,8 @@ type Panel = "modifier" | "held-orders" | "checkout" | "display" | "catalog" | M
 export default function HomeScreen() {
   const { width, height } = useWindowDimensions();
   const firebaseSession = useFirebaseStoreSession();
+  const firebaseSessionRef = useRef(firebaseSession);
+  firebaseSessionRef.current = firebaseSession;
   const firebaseScanAllowed = !firebaseSession || firebaseSession.store.enableScan;
   const compact = width < 900;
   const narrowPhone = width < 520;
@@ -183,7 +187,21 @@ export default function HomeScreen() {
   cartRef.current = cart;
   loadedQrOrderIdRef.current = loadedQrOrderId;
   loggedInEmployeeIdRef.current = loggedInEmployeeId;
-  const commitData = useCallback((next: PosState) => { dataRef.current = next; setData(next); }, []);
+  const commitData = useCallback((next: PosState) => {
+    const previous = dataRef.current;
+    const session = firebaseSessionRef.current;
+    const nextMenu = posMenuOnly(next);
+    const menuChanged = !!previous && menuContentSignature(posMenuOnly(previous)) !== menuContentSignature(nextMenu);
+    dataRef.current = next;
+    setData(next);
+    // All manual category/product/modifier edits pass through commitData. Remote snapshots and first-load seeds are not re-uploaded.
+    if (menuChanged && session && loggedInEmployeeIdRef.current) {
+      const remoteSignature = session.menu ? menuContentSignature(projectMenuOnly(session.menu)) : null;
+      if (remoteSignature !== menuContentSignature(nextMenu)) {
+        void session.syncLocalMenu(nextMenu, next).catch((error) => setLoadError(`本機菜單保存失敗：${error instanceof Error ? error.message : String(error)}`));
+      }
+    }
+  }, []);
   const ensureFullDataLoaded = async (): Promise<PosState> => {
     if (dataRef.current) return dataRef.current;
     if (fullDataLoadRef.current) return fullDataLoadRef.current;
@@ -268,9 +286,9 @@ export default function HomeScreen() {
   }, [firebaseSession?.store.storeId]);
   useEffect(() => {
     const remoteMenu = firebaseSession?.menu;
-    if (!remoteMenu || !dataRef.current) return;
+    if (!remoteMenu || !dataRef.current || firebaseSession?.isLocalMenuSyncPending()) return;
     const current = dataRef.current;
-    const sameMenu = JSON.stringify([current.categories, current.products, current.groups]) === JSON.stringify([remoteMenu.categories, remoteMenu.products, remoteMenu.groups]);
+    const sameMenu = menuContentSignature(posMenuOnly(current)) === menuContentSignature(projectMenuOnly(remoteMenu));
     if (sameMenu) return;
     let active = true;
     const sessionRevision = firebaseSession?.getSessionRevision();
@@ -278,9 +296,10 @@ export default function HomeScreen() {
       try {
         if (firebaseSession && !(await firebaseSession.ensureStoreActive(sessionRevision))) return;
         if (!active || (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!))) return;
+        if (firebaseSession?.isLocalMenuSyncPending()) return;
         const latest = dataRef.current;
         if (!latest) return;
-        const unchanged = JSON.stringify([latest.categories, latest.products, latest.groups]) === JSON.stringify([remoteMenu.categories, remoteMenu.products, remoteMenu.groups]);
+        const unchanged = menuContentSignature(posMenuOnly(latest)) === menuContentSignature(projectMenuOnly(remoteMenu));
         if (unchanged) return;
         const productsWithLocalImages = mergeRemoteMenuPreservingLocalImages(latest.products, remoteMenu.products, latest.categories, remoteMenu.categories);
         const updated: PosState = { ...latest, categories: remoteMenu.categories, products: productsWithLocalImages, groups: remoteMenu.groups };
@@ -292,7 +311,7 @@ export default function HomeScreen() {
       }
     })();
     return () => { active = false; };
-  }, [firebaseSession?.menu, firebaseSession?.ensureStoreActive, data, commitData]);
+  }, [firebaseSession?.menu, firebaseSession?.ensureStoreActive, firebaseSession?.isLocalMenuSyncPending, data, commitData]);
   useEffect(() => { if (data) saveLocalState(data).catch((e) => setLoadError(String(e))); }, [data]);
   useEffect(() => {
     if (!requestedOrientation || Platform.OS === "web") return;

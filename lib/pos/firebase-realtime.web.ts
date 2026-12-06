@@ -328,6 +328,11 @@ export async function readStoreMenuForExport(storeId: string): Promise<FirebaseS
   return isValidSharedMenu(value) ? projectMenuOnly(value) : null;
 }
 
+/** Remove a possibly raced menu write after the account listener has confirmed the store was deleted. */
+export async function removeStoreMenu(storeId: string): Promise<void> {
+  await remove(ref(firebaseDatabase, `store_menus/${key(storeId)}`));
+}
+
 /** Imports intentionally replace this branch's complete menu node, leaving every other branch untouched. */
 export async function writeStoreMenu(storeId: string, menu: FirebaseSharedMenu): Promise<FirebaseSharedMenu> {
   const projected = projectMenuOnly(menu);

@@ -6,6 +6,7 @@ import { isValidSharedMenu, type FirebaseSharedMenu, type FirebaseStoreRecord } 
 const LOCAL_STORE_INFO_KEY = "orangepos.firebase-store-info.v2";
 const PENDING_REGISTRATIONS_KEY = "orangepos.firebase-pending-registrations.v1";
 const WEB_MENU_PREFIX = "orangepos.firebase-store-menu.v1:";
+const PENDING_MENU_PREFIX = "orangepos.firebase-pending-menu-sync.v1:";
 
 export type LocalFirebaseStoreInfo = Omit<FirebaseStoreRecord, "password" | "connections">;
 export type PendingStoreRegistration = {
@@ -24,6 +25,7 @@ export type PendingStoreRegistration = {
   max_devices: 1;
   createdAt: number;
 };
+export type PendingStoreMenuSync = { pendingMenuSync: true; revision: string; menu: FirebaseSharedMenu };
 
 let cacheDbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 async function getNativeCacheDb() {
@@ -74,6 +76,7 @@ async function removeLocalValue(key: string): Promise<void> {
 function menuKey(storeId: string) {
   return `menu:${storeId.trim().toLowerCase()}`;
 }
+function pendingMenuKey(storeId: string) { return `${PENDING_MENU_PREFIX}${storeId.trim().toLowerCase()}`; }
 
 export async function saveLocalFirebaseStoreInfo(info: FirebaseStoreRecord): Promise<void> {
   const { password: _password, connections: _connections, ...safeInfo } = info;
@@ -153,6 +156,29 @@ export async function readStoreMenuCache(storeId: string): Promise<FirebaseShare
 
 export async function removeStoreMenuCache(storeId: string): Promise<void> {
   await removeLocalValue(menuKey(storeId));
+}
+
+/** Persist the newest local menu before attempting cloud upload, so reconnect never replaces it with an older snapshot. */
+export async function savePendingMenuSync(storeId: string, menu: FirebaseSharedMenu): Promise<PendingStoreMenuSync> {
+  if (!isValidSharedMenu(menu)) throw new Error("無效的待同步商家菜單。");
+  const normalized = { ...menu, updatedAt: Date.now() };
+  const pending: PendingStoreMenuSync = { pendingMenuSync: true, revision: `${Date.now()}-${Math.random().toString(36).slice(2)}`, menu: normalized };
+  await setLocalValue(pendingMenuKey(storeId), JSON.stringify(pending));
+  return pending;
+}
+
+export async function readPendingMenuSync(storeId: string): Promise<PendingStoreMenuSync | null> {
+  const raw = await getLocalValue(pendingMenuKey(storeId));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PendingStoreMenuSync>;
+    return parsed.pendingMenuSync === true && typeof parsed.revision === "string" && isValidSharedMenu(parsed.menu) ? parsed as PendingStoreMenuSync : null;
+  } catch { return null; }
+}
+
+export async function clearPendingMenuSync(storeId: string, revision: string): Promise<void> {
+  const current = await readPendingMenuSync(storeId);
+  if (current?.revision === revision) await removeLocalValue(pendingMenuKey(storeId));
 }
 
 export async function readPendingStoreRegistrations(): Promise<PendingStoreRegistration[]> {
