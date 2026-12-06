@@ -36,7 +36,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     if (!storeId || !isSessionRevisionCurrent(revision)) return false;
     const latest = await withTimeout(readStoreAccountStatus(storeId), 5000, "檢查商家帳號狀態");
     if (!isSessionRevisionCurrent(revision)) return false;
-    if (!latest || !latest.isActive) {
+    if (!latest || latest.isActive !== true) {
       forceLogout("此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。");
       return false;
     }
@@ -56,7 +56,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     if (!isSessionRevisionCurrent(subscribedRevision)) return;
     return connectStorePresence(subscribedStoreId, (next) => {
       if (!isSessionRevisionCurrent(subscribedRevision)) return;
-      if (!next || !next.isActive) { forceLogout("此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。"); return; }
+      if (!next || next.isActive !== true) { forceLogout("此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。"); return; }
       const allowed = next.boundDevices.length ? next.boundDevices.some((item) => item.deviceId === deviceId) : next.boundDeviceId === deviceId;
       if (!allowed) { forceLogout("此裝置的綁定已被總部或新裝置取代，POS 已自動登出。"); return; }
       void saveLocalFirebaseStoreInfo(next).catch((cause) => setError(`商家資料本機保存失敗：${cause instanceof Error ? cause.message : "未知錯誤"}`));

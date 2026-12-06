@@ -13,11 +13,17 @@ const pos = read("../app/(tabs)/index.tsx");
 const revokedMessage = "此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。";
 
 describe("商家帳號刪除／停用即時撤銷", () => {
-  it("isActive=false 或 enabled=false 都由共用狀態模型判為停用", () => {
+  it("只有 isActive === true 才允許登入；不再讀取 enabled", () => {
     expect(model).toContain("export function isStoreAccountActive(value: unknown)");
-    expect(model).toContain("value.isActive === false || value.enabled === false");
+    expect(model).toContain("return isRecord(value) && value.isActive === true");
+    expect(model).not.toContain("value.enabled");
     expect(firebase).toContain("isActive: isStoreAccountActive(raw)");
     expect(firebase).toContain("if (!isStoreAccountActive(raw))");
+    expect(firebase).toContain("username: typeof raw.username === \"string\"");
+    expect(firebase).toContain("online: raw.online === true");
+    expect(firebase).not.toContain("raw.loginAccount");
+    expect(firebase).not.toContain("{ enabled: changes.isActive }");
+    expect(model).toContain("[store.username, store.storeId]");
   });
 
   it("商家節點 onValue 的 null 快照會通知登入 Gate，且可即時重新讀取帳號狀態", () => {
@@ -44,7 +50,7 @@ describe("商家帳號刪除／停用即時撤銷", () => {
 
   it("原生與 Web Gate 清除 session 摘要並將強制登出訊息呈現給使用者", () => {
     for (const source of [nativeGate, webGate]) {
-      expect(source).toContain("if (!next || !next.isActive)");
+      expect(source).toContain("if (!next || next.isActive !== true)");
       expect(source).toContain(revokedMessage);
       expect(source).toContain("localStorage.removeItem(LOGIN_KEY)");
       expect(source).toContain("clearLocalFirebaseStoreInfo()");
@@ -52,6 +58,18 @@ describe("商家帳號刪除／停用即時撤銷", () => {
     }
     expect(nativeGate).toContain("Alert.alert(\"商家帳號狀態變更\", message)");
     expect(webGate).toContain("window.alert(message)");
+  });
+
+  it("網頁與 Android 共用指定 Firebase 專案，登入只比對 username/storeId 且使用分店菜單節點", () => {
+    expect(firebase).toContain('export const FIREBASE_DATABASE_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com"');
+    expect(firebase).toContain('projectId: "orange-pos-1b2e5"');
+    expect(model).toContain("[store.username, store.storeId]");
+    expect(model).not.toContain("store.loginAccount");
+    expect(model).not.toContain("store.account");
+    expect(firebase).toContain("ref(firebaseDatabase, \"stores\")");
+    expect(firebase).toContain("store_menus/${key(storeId)}");
+    expect(nativeGate).toContain("listenStoreMenu(store.storeId");
+    expect(webGate).toContain("listenStoreMenu(storeId");
   });
 
   it("結帳、Firebase 菜單套用和 Peer 菜單同步前都先確認商家帳號", () => {

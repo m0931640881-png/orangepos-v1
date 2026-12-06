@@ -34,10 +34,9 @@ export function hasActiveConnections(connections: unknown): boolean {
   return isRecord(connections) && Object.keys(connections).length > 0;
 }
 
-/** Either legacy `isActive` or the newer `enabled` flag may revoke a store account. */
+/** Firebase merchant records use only the `isActive` flag for authorization. */
 export function isStoreAccountActive(value: unknown): boolean {
-  if (!isRecord(value) || value.isActive === false || value.enabled === false) return false;
-  return value.isActive === true || value.enabled === true;
+  return isRecord(value) && value.isActive === true;
 }
 
 export function classifyDeviceBinding(boundDeviceId: unknown, deviceId: string): "unbound" | "same-device" | "other-device" {
@@ -105,7 +104,7 @@ export function storeMatchesLoginIdentifier(storeId: string, store: unknown, ide
   if (!isRecord(store)) return false;
   const account = normalizedLoginIdentifier(identifier);
   if (!account) return false;
-  return [store.loginAccount, store.account, store.id, store.username, store.storeId, storeId]
+  return [store.username, store.storeId]
     .some((candidate) => normalizedLoginIdentifier(candidate) === account);
 }
 

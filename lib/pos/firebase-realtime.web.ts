@@ -32,12 +32,12 @@ function toStoreRecord(storeId: string, raw: Record<string, unknown>): FirebaseS
     ? raw.connections as Record<string, unknown> : {};
   return {
     storeId,
-    username: typeof raw.loginAccount === "string" ? raw.loginAccount : typeof raw.account === "string" ? raw.account : typeof raw.username === "string" ? raw.username : storeId,
+    username: typeof raw.username === "string" ? raw.username : typeof raw.storeId === "string" ? raw.storeId : storeId,
     password: typeof raw.password === "string" ? raw.password : "",
     storeName: typeof raw.storeName === "string" ? raw.storeName : storeId,
     isActive: isStoreAccountActive(raw),
     enableScan: raw.enableScan === true,
-    online: hasActiveConnections(connections),
+    online: raw.online === true,
     isOpen: raw.isOpen === true,
     boundDeviceId: typeof raw.bound_device_id === "string" && raw.bound_device_id ? raw.bound_device_id : undefined,
     boundDeviceAt: typeof raw.bound_device_at === "number" && Number.isFinite(raw.bound_device_at) ? raw.bound_device_at : undefined,
@@ -81,7 +81,7 @@ export async function createStoreAccount(input: { username: string; password: st
   const target = ref(firebaseDatabase, `stores/${storeId}`);
   const current = await get(target);
   if (current.exists()) throw new Error("無法產生唯一分店代碼，請稍後重試。");
-  await set(target, { storeId, id: storeId, loginAccount: username, account: username, username, password, storeName, max_devices: input.maxDevices, bound_devices: [], isActive: true, enableScan: false, online: false, isOpen: false, updatedAt: serverTimestamp() });
+  await set(target, { storeId, username, password, storeName, max_devices: input.maxDevices, bound_devices: [], isActive: true, enableScan: false, online: false, isOpen: false, updatedAt: serverTimestamp() });
 }
 
 export async function updateStoreAuthorization(storeId: string, maxDevices: number): Promise<void> {
@@ -109,7 +109,6 @@ export async function updateStoreFlags(storeId: string, changes: Partial<Pick<Fi
   const safeId = key(storeId);
   await update(ref(firebaseDatabase, `stores/${safeId}`), {
     ...changes,
-    ...(changes.isActive !== undefined ? { enabled: changes.isActive } : {}),
     updatedAt: serverTimestamp(),
   });
 }

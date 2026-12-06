@@ -16,15 +16,16 @@ describe("Firebase Realtime Database data model", () => {
     expect(findStoreByCredentials(stores, "unknown", "local-pass")).toBeUndefined();
   });
 
-  it("matches loginAccount, merchant id, legacy username, or database key while trimming surrounding spaces", () => {
+  it("matches only the actual username and storeId fields while trimming surrounding spaces", () => {
     const stores = {
-      "merchant-node": { id: "pos-31a-01", loginAccount: "Cashier-31", account: "legacy-account", username: "legacy-name", password: "local-pass", isActive: true },
+      "merchant-node": { storeId: "pos-31a-01", username: "Cashier-31", loginAccount: "legacy-account", account: "legacy-account", id: "legacy-id", password: "local-pass", isActive: true },
     };
     expect(findStoreByLoginIdentifier(stores, " Cashier-31 ")?.[0]).toBe("merchant-node");
-    expect(findStoreByLoginIdentifier(stores, " LEGACY-ACCOUNT ")?.[0]).toBe("merchant-node");
     expect(findStoreByLoginIdentifier(stores, " POS-31A-01 ")?.[0]).toBe("merchant-node");
-    expect(findStoreByCredentials(stores, " legacy-name ", "local-pass")?.[0]).toBe("merchant-node");
-    expect(findStoreByCredentials(stores, "merchant-node", "local-pass")?.[0]).toBe("merchant-node");
+    expect(findStoreByLoginIdentifier(stores, "LEGACY-ACCOUNT")).toBeUndefined();
+    expect(findStoreByLoginIdentifier(stores, "legacy-id")).toBeUndefined();
+    expect(findStoreByLoginIdentifier(stores, "merchant-node")).toBeUndefined();
+    expect(findStoreByCredentials(stores, " cashier-31 ", "local-pass")?.[0]).toBe("merchant-node");
     expect(findStoreByCredentials(stores, "Cashier-31", "wrong")).toBeUndefined();
   });
 
@@ -35,12 +36,13 @@ describe("Firebase Realtime Database data model", () => {
     expect(hasActiveConnections({ "conn-one": { connectedAt: 1 }, "conn-two": { connectedAt: 2 } })).toBe(true);
   });
 
-  it("treats either explicit disabled flag as inactive while accepting either active flag", () => {
+  it("requires isActive=true and ignores the legacy enabled flag", () => {
     expect(isStoreAccountActive({ isActive: true })).toBe(true);
     expect(isStoreAccountActive({ isActive: true, expiry_date: "2000-01-01" })).toBe(true);
-    expect(isStoreAccountActive({ enabled: true })).toBe(true);
-    expect(isStoreAccountActive({ isActive: true, enabled: false })).toBe(false);
+    expect(isStoreAccountActive({ enabled: true })).toBe(false);
+    expect(isStoreAccountActive({ isActive: true, enabled: false })).toBe(true);
     expect(isStoreAccountActive({ isActive: false, enabled: true })).toBe(false);
+    expect(isStoreAccountActive({ isActive: false })).toBe(false);
     expect(isStoreAccountActive(null)).toBe(false);
   });
 
