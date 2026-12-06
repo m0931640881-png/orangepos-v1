@@ -358,3 +358,13 @@
 - [x] Firebase 確認商家仍存在但 `isActive !== true` 時仍阻擋登入並提示聯絡總管，不切換為註冊模式；既有註冊交易只在目標節點不存在時建立，不覆蓋任何仍存在的商家資料（包含停用帳號）。
 - [x] 新增刪除後原帳號重建流程回歸測試；`pnpm check` 通過，完整測試 59 個檔案通過、415 passed／1 個既有 skipped，`pnpm build:web` 成功；Cloudflare ZIP 已重建，根目錄含 `index.html` 且 `unzip -t` 通過。
 - [ ] Android APK 未在此工作階段建置；仍須透過 Manus Dashboard Android APK build action 產生並實際驗收。
+
+
+## v4.1 Firebase 商家登入、POS 直通與線上點餐 QR 對齊（2026-12-06）
+- [x] 未登入預設顯示「商家系統登入」，提供商家帳號／商家密碼與「登入商家 POS」；登入按鈕下方「初次使用？點此進行 商家註冊」開啟可由右上角 `✕` 關閉的註冊 Modal，欄位保留商家名稱、商家帳號、設定密碼、本機授權碼及「建立帳號並進入 POS」。
+- [x] Firebase 商家登入後以同一 session 的 `storeId` 設定本機 POS namespace，繞過舊分店身份快取；將 loading 文案改為「正在載入商家 POS 系統...」，Web gate 最多 2 秒 fallback。
+- [x] 初次使用本機 POS 菜單預設 10 個品項，保留五個分類與客製群組；在線讀到空雲端菜單時顯示「目前尚無菜單資料，請至總管後台匯入 Excel 菜單」，但不清除本機快取。
+- [x] 登入／POS 工具列的 Firebase 在線狀態僅顯示綠／紅狀態燈（具無障礙標籤），Android 與 Web 共用；燈號依 Firebase `.info/connected`，不受營業開關控制。
+- [x] PeerJS 線上點餐主機與客人 QR URL 改採當前 Firebase `storeId/storeName`；只有舊本機配對 ID 與目前商家 ID 完全相同才沿用其配對金鑰，掃碼點餐權限改依當前 Firebase 商家 `enableScan`，不再使用跨商家舊授權快取。
+- [x] `pnpm check` 通過；完整 Vitest：60 個測試檔通過、420 passed／1 skipped；`pnpm build:web` 成功；`OrangePOS-v4.1-cloudflare.zip` 已建好，根目錄含 `index.html` 且 ZIP CRC 測試通過。
+- [ ] Android APK 未在 Sandbox 建置；需由 Dashboard 執行 Android APK build 並以實際成功結果確認，不能以 Web build 或 TypeScript／Vitest 通過宣稱已產生 APK。

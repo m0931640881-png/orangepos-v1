@@ -1,6 +1,8 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
+import { useFirebaseStoreSession } from "@/components/pos/FirebaseStoreGate";
+import { setActiveLocalBranchId } from "@/lib/pos/database.web";
 import { getActiveBranchIdentityAsync, saveBranchIdentityAsync } from "@/lib/pos/branch-identity-store";
 import { verifyBranchActivationCode } from "@/lib/pos/branch-identity";
 import { saveLocalActivation } from "@/lib/pos/license";
@@ -9,9 +11,11 @@ import type { BranchIdentity } from "@/lib/pos/branch-identity";
 const C = { orange: "#F15A24", ink: "#292724", muted: "#716B64", line: "#E2DED7", cream: "#F6F2EB" };
 function isExternalMode(): boolean { if (typeof window === "undefined") return false; const q = new URLSearchParams(window.location.search); return q.has("host") || q.get("mode") === "hq" || window.location.pathname.startsWith("/customer-order"); }
 export function BranchIdentityGate({ children }: { children: ReactNode }) {
+ const firebaseSession=useFirebaseStoreSession();
  const [identity,setIdentity]=useState<BranchIdentity|null>(null); const [legacyAllowed,setLegacyAllowed]=useState(false); const [loaded,setLoaded]=useState(false); const [branchId,setBranchId]=useState(""); const [displayName,setDisplayName]=useState(""); const [code,setCode]=useState(""); const [error,setError]=useState(""); const [saving,setSaving]=useState(false);
- useEffect(()=>{ if(isExternalMode()){setLoaded(true);return;} void(async()=>{const saved=await getActiveBranchIdentityAsync();setIdentity(saved);setBranchId(saved?.branchId??"");setDisplayName(saved?.displayName??"");if(!saved&&await hasLocalActivation())setLegacyAllowed(true);setLoaded(true);})();},[]);
- if(isExternalMode())return <>{children}</>; if(!loaded)return <View style={s.screen}><Text>正在讀取本機分店帳號…</Text></View>; if(identity||legacyAllowed)return <>{children}</>;
+ useLayoutEffect(()=>{if(firebaseSession){setActiveLocalBranchId(firebaseSession.store.storeId);}},[firebaseSession?.store.storeId]);
+ useEffect(()=>{ if(isExternalMode()||firebaseSession)return;let active=true;const timeout=setTimeout(()=>setLoaded(true),2000);void(async()=>{const saved=await getActiveBranchIdentityAsync();if(!active)return;setIdentity(saved);setBranchId(saved?.branchId??"");setDisplayName(saved?.displayName??"");if(!saved&&await hasLocalActivation())setLegacyAllowed(true);setLoaded(true);})().catch(()=>undefined).finally(()=>clearTimeout(timeout));return()=>{active=false;clearTimeout(timeout);};},[firebaseSession]);
+ if(isExternalMode()||firebaseSession)return <>{children}</>; if(!loaded)return <View style={s.screen}><Text>正在載入商家 POS 系統...</Text></View>; if(identity||legacyAllowed)return <>{children}</>;
  const activate=async()=>{if(saving)return;setSaving(true);setError("");try{if(!await verifyBranchActivationCode(branchId,code))throw new Error("帳號或開通驗證碼錯誤，請向總部確認");const next=await saveBranchIdentityAsync({branchId,displayName:displayName||branchId});await saveLocalActivation();localStorage.setItem("orangepos-branch-activated-v1",JSON.stringify({branchId:next.branchId,activated:true}));setIdentity(next);}catch(e){setError(e instanceof Error?e.message:"帳號或開通驗證碼錯誤，請向總部確認");}finally{setSaving(false);}};
  return <View style={s.screen}><View style={s.card}><Text style={s.title}>分店系統開通驗證</Text><Text style={s.description}>請輸入總部提供的分店 ID 與 6 位開通驗證碼；成功後此裝置會保存分店身分。</Text><Text style={s.label}>分店帳號 ID</Text><TextInput value={branchId} onChangeText={v=>setBranchId(v.toLowerCase().replace(/[^a-z0-9-]/g,"").slice(0,63))} autoCapitalize="none" placeholder="例如 op-a-001" style={s.input}/><Text style={s.label}>總店開通驗證碼</Text><TextInput value={code} onChangeText={v=>setCode(v.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,8))} autoCapitalize="characters" placeholder="6 位英數碼" style={s.input}/>{error?<Text accessibilityRole="alert" style={s.error}>{error}</Text>:null}<FeedbackPressable disabled={saving||!branchId||code.length<6} onPress={()=>void activate()} style={s.button}><Text style={s.buttonText}>{saving?"驗證中…":"驗證並開通"}</Text></FeedbackPressable></View></View>;
 }

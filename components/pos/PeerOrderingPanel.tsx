@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, StyleSheet, Switch, Text, View } from "react-
 import * as Clipboard from "expo-clipboard";
 import QRCode from "react-native-qrcode-svg";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { buildPeerCustomerUrl, createBranchBindingCode, type BranchIdentity } from "@/lib/pos/branch-identity";
+import { buildPeerCustomerUrl, createBranchBindingCode, validateBranchId, type BranchIdentity } from "@/lib/pos/branch-identity";
 import {
   createPeerBranchStatus,
   createPeerEditableMenu,
@@ -18,8 +18,6 @@ import {
 import type { Order, PeerFulfillmentStatus, PeerOrderingSettings, PosState } from "@/lib/pos/types";
 import {
   getActiveBranchIdentityAsync,
-  getPeerRemoteAuthorization,
-  savePeerRemoteAuthorization,
 } from "@/lib/pos/branch-identity-store";
 import {
   createNativePeerInjectionScript,
@@ -30,6 +28,8 @@ import { NATIVE_PEER_ENGINE_HTML } from "@/lib/pos/peerjs-native-engine";
 
 export type PeerOrderingPanelProps = {
   state: PosState;
+  merchantIdentity: { storeId: string; storeName: string };
+  scanAuthorized: boolean;
   visible?: boolean;
   onSaveSettings(settings: PeerOrderingSettings): Promise<void>;
   onSubmitOrder(submission: PeerCustomerOrderSubmission): Promise<Order>;
@@ -42,19 +42,31 @@ export type PeerOrderingPanelProps = {
 
 type HostStatus = { state: "loading" | "connecting" | "online" | "disconnected" | "error"; peerId?: string; message?: string };
 
-export function PeerOrderingPanel({ state, visible = true, onSaveSettings, onSubmitOrder, onApplyRemoteMenu }: PeerOrderingPanelProps) {
+export function PeerOrderingPanel({ state, merchantIdentity, scanAuthorized, visible = true, onSaveSettings, onSubmitOrder, onApplyRemoteMenu }: PeerOrderingPanelProps) {
   const webViewRef = useRef<WebView>(null);
   const stateRef = useRef(state);
   const identityRef = useRef<BranchIdentity | null>(null);
   const engineReadyRef = useRef(false);
-  const [identity, setIdentity] = useState<BranchIdentity | null>(null);
-  const [authorized, setAuthorized] = useState(false);
+  const [storedPairingIdentity, setStoredPairingIdentity] = useState<BranchIdentity | null>(null);
+  const authorized = scanAuthorized;
   const [identityLoaded, setIdentityLoaded] = useState(false);
   const [hostStatus, setHostStatus] = useState<HostStatus>({ state: "loading" });
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   stateRef.current = state;
+  const identity = useMemo<BranchIdentity | null>(() => {
+    try {
+      const storeId = validateBranchId(merchantIdentity.storeId);
+      return {
+        branchId: storeId,
+        displayName: merchantIdentity.storeName.trim() || storeId,
+        ...(storedPairingIdentity?.branchId === storeId && storedPairingIdentity.hqKey ? { hqKey: storedPairingIdentity.hqKey } : {}),
+      };
+    } catch {
+      return null;
+    }
+  }, [merchantIdentity.storeId, merchantIdentity.storeName, storedPairingIdentity]);
   identityRef.current = identity;
 
   const settings = useMemo(() => normalizePeerPaymentSettings(state.peerOrderingSettings), [state.peerOrderingSettings]);
@@ -97,16 +109,18 @@ export function PeerOrderingPanel({ state, visible = true, onSaveSettings, onSub
 
   useEffect(() => {
     let active = true;
-    void Promise.all([getActiveBranchIdentityAsync(), getPeerRemoteAuthorization()]).then(([savedIdentity, savedAuthorization]) => {
+    void getActiveBranchIdentityAsync().then((savedIdentity) => {
       if (!active) return;
-      setIdentity(savedIdentity);
-      setAuthorized(savedAuthorization);
-      identityRef.current = savedIdentity;
+      setStoredPairingIdentity(savedIdentity);
       setIdentityLoaded(true);
-      if (!savedIdentity) setHostStatus({ state: "error", message: "本機尚未保存分店開通資料，請重新完成開通或掃描總部 QR Code。" });
+    }).catch((error) => {
+      if (!active) return;
+      setStoredPairingIdentity(null);
+      setHostStatus({ state: "error", message: error instanceof Error ? error.message : "無法讀取目前商家身份。" });
+      setIdentityLoaded(true);
     });
     return () => { active = false; };
-  }, []);
+  }, [merchantIdentity.storeId, merchantIdentity.storeName]);
 
   useEffect(() => {
     if (!engineReadyRef.current || !model) return;
@@ -140,15 +154,7 @@ export function PeerOrderingPanel({ state, visible = true, onSaveSettings, onSub
         inject({ type: "AUTH_RESULT", connectionId, authorized: false });
         return;
       }
-      try {
-        await savePeerRemoteAuthorization(nextAuthorized);
-        setAuthorized(nextAuthorized);
-        Alert.alert("總部授權已更新", nextAuthorized ? "總部已開啟本店線上掃碼點餐授權。" : "總部已關閉本店線上掃碼點餐授權。");
-        inject({ type: "AUTH_RESULT", connectionId, authorized: nextAuthorized });
-      } catch (error) {
-        inject({ type: "AUTH_RESULT", connectionId, authorized: false });
-        setNotice(error instanceof Error ? error.message : "無法保存總部授權狀態。");
-      }
+      inject({ type: "AUTH_RESULT", connectionId, authorized: scanAuthorized });
       return;
     }
     if (message.type === "PING_STATUS") {
@@ -200,7 +206,7 @@ export function PeerOrderingPanel({ state, visible = true, onSaveSettings, onSub
     if (message.type === "CONNECTION_ERROR" || message.type === "UNKNOWN_MESSAGE") {
       setNotice(typeof message.message === "string" ? message.message : `已忽略未支援的訊息：${String(message.messageType ?? "").slice(0, 80)}`);
     }
-  }, [authorized, inject, model, onApplyRemoteMenu, onSubmitOrder]);
+  }, [authorized, inject, model, onApplyRemoteMenu, onSubmitOrder, scanAuthorized]);
 
   const copyText = useCallback(async (value: string, label: string) => {
     try {
@@ -271,10 +277,10 @@ export function PeerOrderingPanel({ state, visible = true, onSaveSettings, onSub
               <FeedbackPressable disabled={!customerUrl} onPress={() => void copyText(customerUrl, "點餐連結")} style={[styles.button, !customerUrl && styles.disabled]}><Text style={styles.buttonText}>複製點餐連結</Text></FeedbackPressable>
               <FeedbackPressable disabled={!bindingCode} onPress={() => void copyText(bindingCode, "總部綁定碼")} style={[styles.button, !bindingCode && styles.disabled]}><Text style={styles.buttonText}>複製總部綁定碼</Text></FeedbackPressable>
             </View>
-            {!bindingCode && <Text style={styles.hint}>請使用總部開通 QR Code 保存配對資料後，才能使用 HQ 配對及遠端菜單功能。</Text>}
+            {!bindingCode && <Text style={styles.hint}>總部配對資料尚未建立；點餐 QR 已使用目前登入的商家 ID。</Text>}
           </View>
           {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-          {!identityLoaded && <Text style={styles.hint}>正在讀取本機分店開通資料…</Text>}
+          {!identityLoaded && <Text style={styles.hint}>正在讀取商家點餐設定…</Text>}
           {!!hostStatus.message && hostStatus.state !== "online" && hostStatus.state !== "error" && <Text style={styles.hint}>{hostStatus.message}</Text>}
         </>
       )}

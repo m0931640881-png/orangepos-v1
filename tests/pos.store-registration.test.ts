@@ -35,16 +35,28 @@ describe("v4.0 offline-first merchant registration", () => {
   });
   it("restores local sessions and treats offline state separately from revocation", () => {
     expect(gate).toContain("readLocalFirebaseStoreInfo()");
-    expect(gate).toContain("離線模式（本機作業中）");
+    expect(gate).toContain('accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"}');
     expect(gate).toContain("if (!cloudRef.current) return true");
     expect(gate).toContain("catch { markOffline(); return true; }");
-    expect(gate).toContain("if (!next) return; // null, empty or invalid remote data never destroys the last valid cache");
+    expect(gate).toContain("if (!next) { if (cloudRef.current) setMenu(null); return; }");
+  });
+
+  it("opens on merchant login and presents registration in a closable modal", () => {
+    expect(gate).toContain('const [registrationOpen, setRegistrationOpen] = useState(false)');
+    expect(gate).toContain(">商家系統登入</Text>");
+    expect(gate).toContain('onPress={() => void login()}');
+    expect(gate).toContain("初次使用？點此進行 商家註冊");
+    expect(gate).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
+    expect(gate).toContain(">建立商家帳號</Text>");
+    expect(gate).toContain("關閉商家註冊視窗");
+    expect(gate).toContain("版本：v4.1");
+    expect(gate).toContain("https://orange-pos-1b2e5-default-rtdb.firebaseio.com");
   });
 
   it("returns a confirmed-deleted merchant to registration with the same account prefilled", () => {
     expect(gate).toContain('if (!latest) { forceLogout(STORE_REVOKED, id, true); return false; }');
     expect(gate).toContain('if (!confirmed) forceLogout(STORE_REVOKED, id, true);');
-    expect(gate).toContain('setMode("register"); setUsername(revokedStoreId);');
-    expect(gate).toContain("可使用相同帳號重新建立");
+    expect(gate).toContain('setRegistrationOpen(false); setUsername(revokedStoreId);');
+    expect(gate).toContain("請點選「商家註冊」");
   });
 });

@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 const hqSource = readFileSync(new URL("../components/pos/FirebaseHqManagement.web.tsx", import.meta.url), "utf8");
 const nativeGateSource = readFileSync(new URL("../components/pos/FirebaseStoreGate.shared.tsx", import.meta.url), "utf8");
 const webGateSource = nativeGateSource;
+const webIdentityGateSource = readFileSync(new URL("../components/pos/BranchIdentityGate.web.tsx", import.meta.url), "utf8");
 const firebaseSource = readFileSync(new URL("../lib/pos/firebase-realtime.web.ts", import.meta.url), "utf8");
 const workbookSource = readFileSync(new URL("../lib/pos/shared-menu-spreadsheet.ts", import.meta.url), "utf8");
+const seedSource = readFileSync(new URL("../lib/pos/seed.ts", import.meta.url), "utf8");
 
 describe("分店獨立 Excel 菜單同步", () => {
   it("HQ 在每張分店卡片提供匯入、匯出與範本下載，不再顯示全域共用菜單區塊", () => {
@@ -39,10 +41,28 @@ describe("分店獨立 Excel 菜單同步", () => {
       expect(source).toContain("商家帳號");
       expect(source).toContain("商家密碼");
       expect(source).toContain("登入商家 POS");
-      expect(source).toContain("版本：v4.0");
-      expect(source).toContain("初次使用：建立商家帳號");
-      expect(source).toContain("已有帳號登入");
+      expect(source).toContain("版本：v4.1");
+      expect(source).toContain("商家註冊");
+      expect(source).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
+      expect(source).toContain(">建立商家帳號</Text>");
       expect(source).not.toContain("萬用密碼");
     }
+  });
+
+  it("商家 session 直接接通 POS，空雲端菜單顯示明確提示", () => {
+    expect(webIdentityGateSource).toContain("useFirebaseStoreSession");
+    expect(webIdentityGateSource).toContain("if(isExternalMode()||firebaseSession)return <>{children}</>");
+    expect(webIdentityGateSource).toContain("setActiveLocalBranchId(firebaseSession.store.storeId)");
+    expect(webIdentityGateSource).toContain("正在載入商家 POS 系統...");
+    expect(nativeGateSource).toContain("cloudOnline");
+    expect(nativeGateSource).toContain("if (!next) { if (cloudRef.current) setMenu(null); return; }");
+    expect(nativeGateSource).toContain("版本：v4.1");
+  });
+
+  it("首次本機 POS 以 10 個預設品項、分類與客製群組啟動", () => {
+    expect((seedSource.match(/id: "p\d+", name:/g) ?? [])).toHaveLength(10);
+    expect(seedSource).toContain('name: "鍋物"');
+    expect(seedSource).toContain('name: "甜度"');
+    expect(seedSource).toContain('name: "加料（可複選）"');
   });
 });
