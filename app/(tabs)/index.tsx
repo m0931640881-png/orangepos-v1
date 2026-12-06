@@ -78,6 +78,7 @@ import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettings
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
 import { appendAuditEvent, createAuditEvent } from "@/lib/pos/audit";
 import { removeEmployeeCredential, setEmployeePin, verifyOwnerPin } from "@/lib/pos/credentials";
+import { upsertOwnerEmployee } from "@/lib/pos/employee-access";
 import { assertPermission, hasPermission } from "@/lib/pos/permissions";
 import { encodePrinterPayload, printPrinterBatch, sendPrinterBytes, type PrinterBatchResult, type PrinterTarget } from "@/modules/orangepos-printer/src";
 
@@ -392,18 +393,17 @@ export default function HomeScreen() {
   const createFirstOwnerLocally = async (name: string, pin: string): Promise<{ id: string; employeeNumber: string }> => {
     if (!name.trim() || !/^\d{4}$/.test(pin)) throw new Error("請輸入店主姓名與四位數 PIN。");
     const existingAccess = await loadLocalAccessState();
-    if (existingAccess.employees.length) throw new Error("本機已有員工資料，請以店主工號登入或聯絡管理者。");
-    const employee = { id: uid(), name: name.trim(), employeeNumber: "0000", active: true, role: "owner" as const };
-    await setEmployeePin(employee.id, pin);
+    const upserted = upsertOwnerEmployee(existingAccess.employees, name, uid);
+    await setEmployeePin(upserted.owner.id, pin);
     let updatedAccess: LocalAccessState;
     try {
-      updatedAccess = await saveLocalAccessState({ employees: [employee], attendanceRecords: existingAccess.attendanceRecords });
+      updatedAccess = await saveLocalAccessState({ employees: upserted.employees, attendanceRecords: existingAccess.attendanceRecords });
       setLoginAccessState(updatedAccess);
     } catch (cause) {
-      await removeEmployeeCredential(employee.id).catch(() => undefined);
+      if (upserted.created) await removeEmployeeCredential(upserted.owner.id).catch(() => undefined);
       throw cause;
     }
-    return { id: employee.id, employeeNumber: employee.employeeNumber };
+    return { id: upserted.owner.id, employeeNumber: upserted.owner.employeeNumber };
   };
   const addEmployee = async (name: string, password: string, role: EmployeeRole = "cashier", pay?: EmployeePaySettings): Promise<{ id: string; employeeNumber: string }> => {
     const currentData = dataRef.current;

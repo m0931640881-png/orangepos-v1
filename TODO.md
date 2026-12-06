@@ -402,3 +402,9 @@
 - [x] Web 與 Android 共用前台持續監聽 `store_menus/{storeId}`，套用雲端快照並更新本機快取與 POS、抑制遠端 echo；菜單上傳前後檢查商家狀態，帳號刪除後的在途菜單上傳完成時補做孤兒節點清理。全套自動化測試通過；延遲未以多設備實機量測。
 - [x] 更新標記 `v4.5`、Expo version `1.0.18`、Android `versionCode` `18`；`pnpm check` 通過、全套測試 61 檔 429 passed／1 skipped、`git diff --check` 通過，`CI=1 pnpm build:web` 成功，ZIP 根目錄含 `index.html` 且 `unzip -t` CRC 通過。
 - [ ] Android APK 未在工作目錄產生；Expo 專案規範要求由 Dashboard 實際啟動 Android APK build，只能在取得成功結果後提供 APK，不能以 Web bundle 或 Sandbox 檢查冒稱。
+
+## v4.6 店主建立／覆寫與 POS 導向修復
+- [x] 「建立第一位員工／店主」輸入姓名與四位 PIN 後，不因目前 `${storeId}` 已有員工資料而拒絕；更新既有 owner 或工號 `0000` 員工，否則新增 owner，儲存該商家本機 PIN 與 access state，成功後立即設為登入員工並載入 POS；既有員工與打卡資料須保留。以 upsert 單元測試、TypeScript 及 POS 登入流程測試驗證。
+- [x] 若 `${storeId}` 已有店主設定，不把登入者卡在建立表單；顯示員工 PIN 登入／店主 PIN 驗證流程，店主記錄與 PIN 依商家資料隔離；既有 employee gate 的員工／owner credential 狀態分流保留。
+- [x] 版本標記升至 `v4.6`、Expo version `1.0.19`、Android `versionCode` `19`；`pnpm check` 通過，全套測試 61 檔 431 passed／1 skipped，Web build 成功，ZIP 根目錄含 `index.html` 且 CRC 驗證通過。
+- [ ] Android APK 需 Dashboard Android build 實際成功後才提供；未實際產生時明確回報未產生，不可冒稱成功。

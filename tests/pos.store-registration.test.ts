@@ -32,7 +32,8 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain("boundDevices: [{ deviceId, deviceName: \"未命名裝置\"");
   });
   it("keeps employee and owner login details local; only merchant registration syncs account data", () => {
-    expect(pos).toContain("saveLocalAccessState({ employees: [employee]");
+    expect(pos).toContain("upsertOwnerEmployee(existingAccess.employees, name, uid)");
+    expect(pos).toContain("saveLocalAccessState({ employees: upserted.employees");
     expect(pos).not.toContain("writeStoreOwnerSummary");
     expect(firebase).not.toContain("writeStoreOwnerSummary");
   });
@@ -56,7 +57,7 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain('<Modal visible={registrationOpen} transparent animationType="fade"');
     expect(gate).toContain(">建立商家帳號</Text>");
     expect(gate).toContain("關閉商家註冊視窗");
-    expect(gate).toContain("版本：v4.5");
+    expect(gate).toContain("版本：v4.6");
     expect(gate).toContain("https://orange-pos-1b2e5-default-rtdb.firebaseio.com");
   });
 

@@ -1,5 +1,30 @@
 import type { Employee } from "./types";
 
+/** Reuse the current owner/reserved 0000 record or create one, without discarding other local staff. */
+export function upsertOwnerEmployee(
+  employees: Employee[],
+  name: string,
+  createId: () => string,
+): { employees: Employee[]; owner: Employee; created: boolean } {
+  const existing = employees.find((employee) => employee.role === "owner")
+    ?? employees.find((employee) => employee.employeeNumber.trim() === "0000");
+  const owner: Employee = {
+    ...(existing ?? {} as Employee),
+    id: existing?.id ?? createId(),
+    name: name.trim(),
+    employeeNumber: "0000",
+    active: true,
+    role: "owner",
+  };
+  return {
+    employees: existing
+      ? employees.map((employee) => employee.id === existing.id ? owner : employee)
+      : [...employees, owner],
+    owner,
+    created: !existing,
+  };
+}
+
 /** Employee login uses the reserved owner number 0000 or the employee's assigned number. */
 export function findEmployeeByLoginNumber(employees: Employee[], input: string): Employee | undefined {
   const number = input.trim().toLocaleLowerCase();
