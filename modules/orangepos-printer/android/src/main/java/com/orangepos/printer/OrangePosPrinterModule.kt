@@ -44,7 +44,7 @@ class OrangePosPrinterModule : Module() {
   private val big5 = Charset.forName("Big5")
   private val endpointLocks = ConcurrentHashMap<String, Mutex>()
   private val endpointNextSendAt = ConcurrentHashMap<String, Long>()
-  private val endpointCooldownMs = 600L
+  private val endpointCooldownMs = 400L
   private val bluetoothPolicy = BluetoothReliabilityPolicy()
   private val bluetoothSockets = ConcurrentHashMap<String, BluetoothSocket>()
   private val bluetoothHeartbeatJobs = ConcurrentHashMap<String, Job>()

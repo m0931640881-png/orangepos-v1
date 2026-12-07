@@ -101,17 +101,25 @@ function rightAlign(left: string, right: string, width: number): string {
   return `${l}${" ".repeat(Math.max(1, width - displayWidth(l) - displayWidth(r)))}${r}`;
 }
 
+function horizontalScale(size: EscPosFontSize): number {
+  if (size === "doubleHeight") return 1.5;
+  if (size === "doubleWidthHeight") return 2;
+  return 1;
+}
+
 function fontCommand(size: EscPosFontSize): string {
-  // Keep all text proportional: reject legacy single-axis scaling values.
-  const proportionalSize = size === "doubleHeight" ? "standard" : size;
-  const gsValue = proportionalSize === "doubleWidthHeight" ? 0x11 : 0x00;
-  const escValue = proportionalSize === "doubleWidthHeight" ? 0x30 : 0x00;
-  return `${ESC}!${String.fromCharCode(escValue)}${GS}!${String.fromCharCode(gsValue)}`;
+  if (size === "doubleHeight") {
+    // Font B is narrower/shorter than Font A; GS ! 0x11 scales both axes.
+    return `${ESC}M\x01${ESC}!\x00${GS}!\x11`;
+  }
+  if (size === "doubleWidthHeight") {
+    return `${ESC}M\x00${ESC}!\x30${GS}!\x11`;
+  }
+  return `${ESC}M\x00${ESC}!\x00${GS}!\x00`;
 }
 
 function scaledLine(text: string, size: EscPosFontSize, bold = false): string {
-  const proportionalSize = size === "doubleHeight" ? "standard" : size;
-  return `${fontCommand(proportionalSize)}${ESC}E${bold ? "\x01" : "\x00"}${text}`;
+  return `${fontCommand(size)}${ESC}E${bold ? "\x01" : "\x00"}${text}`;
 }
 
 function formatTime(value: string): string {
@@ -206,24 +214,27 @@ function formatKitchenContext(job: PrinterBatchJob): string {
 
 export function formatPickupTicketPayload(job: PrinterBatchJob): string {
   const columns = 42;
+  const fontSize = job.profile.pickupTicketFontSize ?? "standard";
   const isTable = job.order.mode === "內用" && Boolean(job.order.tableName);
   const number = isTable
     ? `桌號 ${cleanText(job.order.tableName)}`
     : `牌號 ${cleanText(job.order.pickupNumber || job.order.number)}`;
   const line = (text: string, alignment: "left" | "center" | "right" = "left", size: EscPosFontSize = "standard") => {
-    const width = size === "doubleWidthHeight" ? Math.floor(columns / 2) : columns;
+    const width = Math.max(1, Math.floor(columns / horizontalScale(size)));
     return `${ESC}3\x24${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}${scaledLine(fitColumns(text, width), size, true)}${LF}${ESC}2${fontCommand("standard")}\x1bE\x00`;
   };
+  const wrapped = (text: string, alignment: "left" | "center" | "right", size: EscPosFontSize) =>
+    wrapColumns(text, Math.max(1, Math.floor(columns / horizontalScale(size)))).map((row) => line(row, alignment, size));
   const body = [
     "\x1b@",
     line(cleanText(job.order.storeName || "橘點 POS"), "center", "doubleWidthHeight"),
-    line("-".repeat(columns), "center"),
+    line("-".repeat(columns), "center", fontSize),
     line(cleanText(job.order.mode), "center", "doubleWidthHeight"),
     line(number, "center", "doubleWidthHeight"),
-    line("-".repeat(columns), "center"),
-    line(`時間：${formatTime(job.order.createdAt)}`, "center", "standard"),
-    line("-".repeat(columns), "center"),
-    line("請留意叫號取餐，謝謝光臨！", "center", "standard"),
+    line("-".repeat(columns), "center", fontSize),
+    ...wrapped(`時間：${formatTime(job.order.createdAt)}`, "center", fontSize),
+    line("-".repeat(columns), "center", fontSize),
+    ...wrapped("請留意叫號取餐，謝謝光臨！", "center", fontSize),
     "\x1b2\x1bd\x05\x1dV\x42\x00",
   ];
   return body.join("");
@@ -254,9 +265,8 @@ function formatEscPos(job: PrinterBatchJob): string {
   };
   const feedLines = Math.max(0, Math.min(5, Math.trunc(profile.receiptTopFeedLines ?? 0)));
   const lines: string[] = [`${ESC}@`, ...(profile.fontMode === "utf8" ? [] : ["\x1c&"]), LF.repeat(feedLines)];
-  const horizontalScale = (size: EscPosFontSize) => size === "doubleWidthHeight" ? 2 : 1;
   const lineSpacingCommand = (size: EscPosFontSize) => {
-    const minimumDots = size === "standard" ? 36 : 72;
+    const minimumDots = size === "standard" ? 36 : size === "doubleHeight" ? 54 : 72;
     return `${ESC}3${String.fromCharCode(Math.max(lineSpacingDots, minimumDots))}`;
   };
   const line = (
@@ -267,8 +277,7 @@ function formatEscPos(job: PrinterBatchJob): string {
   ) => {
     const available = Math.max(1, Math.floor(width / horizontalScale(size)));
     const fitted = fitColumns(text, available);
-    const safeSize: EscPosFontSize = size === "doubleHeight" ? "standard" : size;
-    lines.push(lineSpacingCommand(safeSize), `${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}`, alignment === "left" ? " ".repeat(margin) : "", scaledLine(fitted, safeSize, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+    lines.push(lineSpacingCommand(size), `${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}`, alignment === "left" ? " ".repeat(margin) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
   };
   const rowLine = (
     section: "receipt" | "kitchen",
@@ -280,10 +289,7 @@ function formatEscPos(job: PrinterBatchJob): string {
   ) => {
     const configured = fontSizes[section][key as keyof typeof fontSizes[typeof section]];
     const configuredWeight = fontWeights[section][key as keyof typeof fontWeights[typeof section]];
-    const canScale = section === "receipt"
-      ? key === "storeName" || key === "orderContext"
-      : key === "printerName" || key === "source" || key === "orderContext";
-    const size = canScale ? configured ?? defaultSize : "standard";
+    const size = configured ?? defaultSize;
     line(text, alignment, size, bold ?? configuredWeight === "bold");
   };
   const dividerLine = (section: "receipt" | "kitchen") => {
@@ -326,11 +332,22 @@ function formatEscPos(job: PrinterBatchJob): string {
       return align === "right" ? " ".repeat(space) + fitted : align === "center" ? " ".repeat(Math.floor(space / 2)) + fitted + " ".repeat(Math.ceil(space / 2)) : fitted + " ".repeat(space);
     };
     const compact80 = profile.paperWidth !== 58;
+    const compactCellWidths = (size: EscPosFontSize) => {
+      const scale = horizontalScale(size);
+      return [Math.max(1, Math.floor(24 / scale)), Math.max(1, Math.floor(6 / scale)), Math.max(1, Math.floor(8 / scale))] as const;
+    };
+    const compactSummary = (size: EscPosFontSize, left: string, right: string) => {
+      const scale = horizontalScale(size);
+      const leftColumns = Math.max(1, Math.floor(20 / scale));
+      const rightColumns = Math.max(1, Math.floor(17 / scale));
+      return `${padCell(left, leftColumns)} ${fitColumns(right, rightColumns)}`;
+    };
     if (visibility.receipt.header) {
       const size = fontSizes.receipt.header;
       const available = Math.max(1, Math.floor(width / horizontalScale(size)));
+      const [nameColumns, quantityColumns, amountColumns] = compactCellWidths(size);
       const header = compact80
-        ? `${padCell("商品名稱", 24)}${padCell("數量", 6, "center")}${padCell("小計", 8, "right")}`
+        ? `${padCell("商品名稱", nameColumns)}${padCell("數量", quantityColumns, "center")}${padCell("小計", amountColumns, "right")}`
         : `${fitColumns("商品名稱", Math.max(0, available - displayWidth(headerRight) - 1))}${" ".repeat(Math.max(1, available - displayWidth(fitColumns("商品名稱", Math.max(0, available - displayWidth(headerRight) - 1))) - displayWidth(headerRight)))}${headerRight}`;
       rowLine("receipt", "header", header);
     }
@@ -346,8 +363,9 @@ function formatEscPos(job: PrinterBatchJob): string {
       const nameColumns = Math.max(0, Math.floor((width - rightPhysicalWidth - widthScale) / widthScale));
       const name = fitWithEllipsis(item.name, compact80 ? 24 : nameColumns);
       const amountText = String(amount);
+      const [compactNameColumns, compactQuantityColumns, compactAmountColumns] = compactCellWidths(configuredSize);
       const row = compact80
-        ? `${padCell(name, 24)}${padCell(String(item.quantity), 6, "center")}${padCell(amountText, 8, "right")}`
+        ? `${padCell(fitWithEllipsis(item.name, compactNameColumns), compactNameColumns)}${padCell(String(item.quantity), compactQuantityColumns, "center")}${padCell(amountText, compactAmountColumns, "right")}`
         : `${name}${" ".repeat(Math.max(1, Math.floor((width - displayWidth(name) * widthScale - rightPhysicalWidth) / widthScale)))}${right}`;
       rowLine("receipt", "items", row, itemSize);
       if (visibility.receipt.choices) {
@@ -364,7 +382,7 @@ function formatEscPos(job: PrinterBatchJob): string {
       const size = fontSizes.receipt.amountSummary;
       const summaryColumns = compact80 ? 38 : Math.max(1, Math.floor(width / horizontalScale(size)));
       const summary = compact80
-        ? `${padCell(`應收: ${Math.round(job.order.totalAmount)}`, 20)} ${fitColumns(`總數: ${totalCount}`, 17)}`
+        ? compactSummary(size, `應收: ${Math.round(job.order.totalAmount)}`, `總數: ${totalCount}`)
         : rightAlign(`應收：${Math.round(job.order.totalAmount)}`, `總數：${totalCount}`, summaryColumns);
       rowLine("receipt", "amountSummary", summary, compact80 ? "standard" : "doubleWidthHeight");
     }
@@ -376,7 +394,7 @@ function formatEscPos(job: PrinterBatchJob): string {
         : job.order.precheckout
           ? "付款：尚未結帳"
           : compact80
-            ? `${padCell(`實收: ${Math.round(job.order.received)}`, 20)} ${fitColumns(`找零: ${Math.round(job.order.change)}`, 17)}`
+            ? compactSummary(size, `實收: ${Math.round(job.order.received)}`, `找零: ${Math.round(job.order.change)}`)
             : rightAlign(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`, summaryColumns);
       rowLine("receipt", "paymentSummary", paymentSummary, compact80 ? "standard" : "doubleWidthHeight");
     }

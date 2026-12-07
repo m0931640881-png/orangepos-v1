@@ -29,11 +29,12 @@ export interface ShiftSettlementReport {
 }
 
 export type ShiftReport = ShiftSettlementReport;
+import type { EscPosFontSize } from "./types";
 export type ShiftReportFontSize =
+  | EscPosFontSize
   | "normal"
   | "doubleWidth"
-  | "doubleHeight"
-  | "doubleWidthHeight";
+  ;
 
 export interface ShiftReportConfig {
   /** Paper width in millimeters; defaults to 80 mm (48 columns). */
@@ -158,9 +159,22 @@ function normalPair(label: string, value: string, columns: number): string {
   return `${padRight(label, leftWidth)} ${padLeft(value, rightWidth)}`;
 }
 
-function fontSizeByte(size: ShiftReportFontSize): number {
-  // Only normal text or proportional double-width+double-height are allowed.
-  return size === "doubleWidthHeight" ? 0x11 : 0x00;
+function proportionalSize(size: ShiftReportFontSize): EscPosFontSize {
+  if (size === "normal") return "standard";
+  if (size === "doubleWidth") return "doubleWidthHeight";
+  return size;
+}
+
+function fontScale(size: ShiftReportFontSize): number {
+  const normalized = proportionalSize(size);
+  return normalized === "doubleHeight" ? 1.5 : normalized === "doubleWidthHeight" ? 2 : 1;
+}
+
+function fontCommands(size: ShiftReportFontSize): string {
+  const normalized = proportionalSize(size);
+  if (normalized === "doubleHeight") return `${ESC}M\x01${ESC}!\x00${GS}!\x11`;
+  if (normalized === "doubleWidthHeight") return `${ESC}M\x00${ESC}!\x30${GS}!\x11`;
+  return `${ESC}M\x00${ESC}!\x00${GS}!\x00`;
 }
 
 function bodyColumns(paperWidthMm: number, size: ShiftReportFontSize): number {
@@ -168,15 +182,11 @@ function bodyColumns(paperWidthMm: number, size: ShiftReportFontSize): number {
     paperWidthMm === 80
       ? DEFAULT_COLUMNS
       : Math.max(16, Math.floor((DEFAULT_COLUMNS * paperWidthMm) / 80));
-  return size === "doubleWidth" || size === "doubleWidthHeight"
-    ? Math.floor(paperColumns / 2)
-    : paperColumns;
+  return Math.max(1, Math.floor(paperColumns / fontScale(size)));
 }
 
 function storeTitleColumns(size: ShiftReportFontSize): number {
-  return size === "doubleWidth" || size === "doubleWidthHeight"
-    ? EMPHASIS_COLUMNS
-    : DEFAULT_COLUMNS;
+  return Math.max(1, Math.floor(DEFAULT_COLUMNS / fontScale(size)));
 }
 
 /** Build a complete Big5 ESC/POS handover report as printer-ready bytes. */
@@ -195,22 +205,21 @@ export function buildShiftReport(
     ? config.lineSpacingDots
     : undefined;
   const columns = bodyColumns(paperWidthMm, fontSize);
-  const bodySizeByte = fontSizeByte(fontSize);
   const rows: string[] = [];
 
   const append = (
     content: string,
-    options: { align?: 0 | 1; size?: number; bold?: boolean } = {},
+    options: { align?: 0 | 1; size?: ShiftReportFontSize; bold?: boolean } = {},
   ) => {
     const align = options.align ?? 0;
-    const requestedSize = options.size ?? bodySizeByte;
-    const size = requestedSize === 0x11 ? 0x11 : 0x00;
+    const size = options.size ?? fontSize;
+    const scale = fontScale(size);
     const bold = options.bold ?? false;
     const rowSpacing = lineSpacingDots === undefined
       ? ""
-      : `${ESC}3${String.fromCharCode(lineSpacingDots * ((size & 0x10) !== 0 ? 2 : 1))}`;
+      : `${ESC}3${String.fromCharCode(Math.round(lineSpacingDots * scale))}`;
     rows.push(
-      `${rowSpacing}${ESC}a${String.fromCharCode(align)}${GS}!${String.fromCharCode(size)}${ESC}E${bold ? "\x01" : "\x00"}${content}\n${GS}!\x00${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
+      `${rowSpacing}${ESC}a${String.fromCharCode(align)}${fontCommands(size)}${ESC}E${bold ? "\x01" : "\x00"}${content}\n${fontCommands("standard")}${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
     );
   };
   const section = (label: string) => {
@@ -220,14 +229,14 @@ export function buildShiftReport(
   const pair = (label: string, value: string) =>
     append(normalPair(label, value, columns));
   const emphasized = (label: string, value: string) =>
-    append(normalPair(label, value, columns), { size: 0x00, bold: true });
+    append(normalPair(label, value, columns), { bold: true });
 
   // Printer reset followed immediately by the Big5-selection command.
   const output = [
     `${ESC}@\x1c&`,
-    `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(lineSpacingDots * (titleSize === "doubleHeight" || titleSize === "doubleWidthHeight" ? 2 : 1))}`}${ESC}a\x01${GS}!${String.fromCharCode(fontSizeByte(titleSize))}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${GS}!\x00${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
+    `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(Math.round(lineSpacingDots * fontScale(titleSize)))}`}${ESC}a\x01${fontCommands(titleSize)}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${fontCommands("standard")}${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
   ];
-  append("【交接班結算報表】", { align: 1, size: 0x11, bold: true });
+  append("【交接班結算報表】", { align: 1, size: "doubleWidthHeight", bold: true });
   append("=".repeat(columns));
 
   pair("班別單號", formatText(report.shiftNumber));
@@ -283,7 +292,7 @@ export function buildShiftReport(
   signature("交班人簽名：");
   append("");
   signature("接班人簽名：");
-  output.push(...rows, `${lineSpacingDots === undefined ? "" : `${ESC}2`}${ESC}d\x03${GS}V\x42\x00`);
+  output.push(...rows, `${lineSpacingDots === undefined ? "" : `${ESC}2`}${ESC}d\x05${GS}V\x42\x00`);
   return encodeBig5(output.join(""));
 }
 

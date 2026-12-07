@@ -305,7 +305,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       return "已開啟系統收據列印視窗；請在列印視窗選擇已安裝的收據機並確認出紙。";
     }
     if (Platform.OS !== "android") throw new Error("原生 ESC/POS 直接列印僅支援 Android；Web 請使用瀏覽器系統列印視窗。");
-    const bytes = buildShiftReport(settlement, { paperWidth, titleSize: "doubleWidthHeight", lineSpacingDots: profile.lineSpacingDots });
+    const bytes = buildShiftReport(settlement, { paperWidth, fontSize: profile.handoverReportFontSize ?? "standard", titleSize: "doubleWidthHeight", lineSpacingDots: profile.lineSpacingDots });
     const result = await sendRawBytesToBridge(profile, bytes);
     return `交接班報表已送出 ${result.bytesWritten} bytes（僅代表資料已寫入傳輸通道，請確認實際出紙）。`;
   };

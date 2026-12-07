@@ -246,6 +246,8 @@ export type PrinterProfile = {
   paperWidth?: 58 | 80;
   receiptTitleSize?: EscPosFontSize;
   receiptItemSize?: EscPosFontSize;
+  pickupTicketFontSize?: EscPosFontSize;
+  handoverReportFontSize?: EscPosFontSize;
   receiptTitleWeight?: EscPosFontWeight;
   receiptItemWeight?: EscPosFontWeight;
   receiptLeftMarginSpaces?: number;
@@ -520,6 +522,8 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       ...(typeof source.usbProductId === "number" && Number.isInteger(source.usbProductId) ? { usbProductId: source.usbProductId } : {}),
       ...(mode === "escpos" ? {
         paperWidth,
+        pickupTicketFontSize: source.pickupTicketFontSize === "standard" || source.pickupTicketFontSize === "doubleHeight" || source.pickupTicketFontSize === "doubleWidthHeight" ? source.pickupTicketFontSize : "standard",
+        handoverReportFontSize: source.handoverReportFontSize === "standard" || source.handoverReportFontSize === "doubleHeight" || source.handoverReportFontSize === "doubleWidthHeight" ? source.handoverReportFontSize : "standard",
         receiptTitleSize: source.receiptTitleSize === "standard" || source.receiptTitleSize === "doubleHeight" || source.receiptTitleSize === "doubleWidthHeight" ? source.receiptTitleSize : "doubleWidthHeight",
         receiptItemSize: source.receiptItemSize === "standard" || source.receiptItemSize === "doubleHeight" || source.receiptItemSize === "doubleWidthHeight" ? source.receiptItemSize : "doubleHeight",
         receiptTitleWeight: legacyTitleWeight,
