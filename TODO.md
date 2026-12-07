@@ -515,3 +515,12 @@
 - [ ] Android APK build、Android 平板登入流程、USB SAF 與實體 ESC/POS 薪資單／叫號單出紙仍未在本輪實測；JS/TypeScript、自動化測試及 workflow 保持不等同 APK build 或硬體驗收。
 - [x] 僅提交本次必要程式、測試與 TODO 檔案；未納入既有 ZIP／`capacitor/`，保留 `origin` 及既有 build workflow，並推送至私人 GitHub `m0931640881-png/orangepos-v1` 的 `main`。
 - [x] 提交範圍不含 ZIP 與 `capacitor/`；GitHub `main` 起點已與本地一致，build workflow SHA-256 保持原值 `49fb75f89ce5e1f8b2e57209533720bb703f15be242edd72499edc17ea2f4a34`。
+
+## v1.0.38 店長 PIN 薪資隱私與薪資結算（2026-12-07）
+- [x] 員工打卡管理頁提供「輸入店長 PIN 碼解鎖薪資與設定」；設有店主 PIN 時，未通過 PIN 或工程師碼 `88996688` 前遮蔽薪資／工時為 `****`，並鎖定薪資與打卡資料修改；關閉員工打卡視窗後重新上鎖。無店主 PIN 時允許使用。員工 Email 為選填欄位。
+- [x] 員工打卡視窗具「打卡紀錄／薪資計算／薪資制度設定」分頁；薪資計算支援本月、上個月、自訂日期區間及員工選擇，只計完整配對打卡；依每班休息扣除後按日累計，8 小時以上使用 1.34／1.67 倍率，顯示出勤日、總／正常／加班時數及每日明細；時薪制依正常工時×時薪、月薪制帶入月薪並加上加班費，再即時計入獎金、扣款與備註顯示實發薪資。
+- [x] 薪資單使用現有原生 ESC/POS 文字 bytes bridge，80mm／42 格／`GS ! 0x00`，不使用點陣列印且無 `ESC M`；內容含店名、標題、結算區間、員工／工號、計薪方式、工時／加班、底薪、加班費、獎金、扣款、實發薪資、簽收欄，尾端四行走紙並輸出 `GS V 66 0`。
+- [x] 薪資 Email 以員工 Email 預填；未填時可輸入收件者，主旨及內文包含完整薪資和每日打卡明細；使用 `mailto:`，失敗時複製內文並呼叫系統分享。
+- [ ] 主畫面時鐘右側 `paddingRight: 16`。更新 package／Expo／Android 版本為 `1.0.38`、`versionCode 38`，保留 build workflow、授權流程、分類排序與原生傳輸模組。
+- [x] `pnpm check` 與薪資／打卡聚焦測試通過（5 個測試檔、22 項）；原生列印聚焦測試 50 項通過，未修改的 `pos.printer-bridge-payload.test.ts` 有 1 項既有 payload 欄位期待不符。全套 `pnpm test`：60 檔通過、1 檔略過、5 檔失敗，429 項中 17 項失敗（含既有 store-revocation source-contract 與 printer bridge 測試）；`git diff --check` 通過。工作流程 SHA-256 維持 `49fb75f89ce5e1f8b2e57209533720bb703f15be242edd72499edc17ea2f4a34`；受保護 workflow、原生傳輸模組、授權、分類排序均未修改；本次僅 stage 9 個必要追蹤檔案，並保留未追蹤的使用者資料。
+- [ ] 未在實體 Android 平板與藍牙／USB／網路印表機上做端到端打卡、寄信或實際出紙驗證。

@@ -7,31 +7,139 @@ import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
 import type { AttendanceRecord, Employee, PrinterProfile } from "@/lib/pos/types";
 
 const orange = "#F15A24";
-const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-const parse = (value: string) => { const [y,m,d]=value.split("-").map(Number); return new Date(y,(m||1)-1,d||1); };
-const money = (n: number) => `$${Math.round(n).toLocaleString("zh-TW")}`;
-export function PayrollCalculator({ employees, attendanceRecords, printerProfiles, merchantName }: { employees: Employee[]; attendanceRecords: AttendanceRecord[]; printerProfiles: PrinterProfile[]; merchantName: string }) {
-  const today = new Date(); const first = new Date(today.getFullYear(),today.getMonth(),1);
-  const [start,setStart]=useState(iso(first)); const [end,setEnd]=useState(iso(today)); const [employeeId,setEmployeeId]=useState(employees.find(e=>e.active!==false)?.id??"");
-  const [bonus,setBonus]=useState("0"); const [deduction,setDeduction]=useState("0"); const [note,setNote]=useState(""); const [recipient,setRecipient]=useState<string|undefined>(undefined); const [notice,setNotice]=useState(""); const [busy,setBusy]=useState(false); const [printerId,setPrinterId]=useState(printerProfiles.find(p=>p.enabled!==false&&p.mode==="escpos"&&p.paperWidth===80)?.id??"");
-  const employee=employees.find(e=>e.id===employeeId&&e.active!==false);
-  const summary=useMemo(()=>employee?calculatePayroll(employee,attendanceRecords,parse(start),parse(end),{bonus:Number(bonus)||0,deduction:Number(deduction)||0,note}):null,[employee,attendanceRecords,start,end,bonus,deduction,note]);
-  const monthPreset=(offset:number)=>{const now=new Date();const firstDay=new Date(now.getFullYear(),now.getMonth()+offset,1);const lastDay=offset===0?now:new Date(now.getFullYear(),now.getMonth()+offset+1,0);setStart(iso(firstDay));setEnd(iso(lastDay));};
-  const print=async()=>{if(!summary)return;const printer=printerProfiles.find(p=>p.id===printerId&&p.enabled!==false&&p.mode==="escpos"&&p.paperWidth===80);if(!printer){setNotice("請選擇已啟用的 80mm ESC/POS 出單機。");return;}setBusy(true);try{const result=await sendRawBytesToBridge(printer,formatPayrollSlip(summary,merchantName));setNotice(result?.message??"薪資單列印工作已送出。");}catch(e){setNotice(e instanceof Error?e.message:"薪資單列印失敗。");}finally{setBusy(false);}};
-  const email=async()=>{if(!summary)return;const to=(recipient??employee?.email??"").trim();if(!to){setNotice("請輸入收件人 Email。");return;}const {subject,body}=formatPayrollEmail(summary,merchantName);const url=`mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;try{await Linking.openURL(url);setNotice("已開啟郵件草稿，請確認後寄出。");}catch{try{await Clipboard.setStringAsync(body);await Share.share({title:subject,message:body});setNotice("薪資明細已複製並開啟系統分享。");}catch(e){setNotice(e instanceof Error?e.message:"無法開啟郵件或系統分享。");}}};
-  const escposPrinters=printerProfiles.filter(p=>p.enabled!==false&&p.mode==="escpos"&&p.paperWidth===80);
-  return <View style={{gap:9,padding:11,borderWidth:1,borderColor:"#E2DED7",borderRadius:11,backgroundColor:"white"}}>
-    <Text style={{fontWeight:"900",color:"#292724"}}>薪資計算</Text>
-    <View style={{flexDirection:"row",gap:6}}>{[{label:"本月",offset:0},{label:"上個月",offset:-1}].map(x=><FeedbackPressable key={x.label} onPress={()=>monthPreset(x.offset)} style={{padding:9,backgroundColor:"#FFF0E8",borderRadius:8}}><Text style={{color:orange,fontWeight:"800"}}>{x.label}</Text></FeedbackPressable>)}</View>
-    <Text style={{color:"#8A8580",fontSize:11}}>自訂起訖日期（YYYY-MM-DD）</Text><View style={{flexDirection:"row",gap:6}}><TextInput value={start} onChangeText={setStart} style={{flex:1,borderWidth:1,borderColor:"#E2DED7",padding:8,borderRadius:7}}/><TextInput value={end} onChangeText={setEnd} style={{flex:1,borderWidth:1,borderColor:"#E2DED7",padding:8,borderRadius:7}}/></View>
-    <View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>{employees.filter(e=>e.active!==false).map(e=><FeedbackPressable key={e.id} onPress={()=>setEmployeeId(e.id)} style={{padding:8,borderRadius:8,backgroundColor:e.id===employeeId?"#FFF0E8":"#F4F2EF"}}><Text style={{color:e.id===employeeId?orange:"#292724",fontWeight:"700"}}>{e.name}</Text></FeedbackPressable>)}</View>
-    {summary&&<><View style={{padding:10,backgroundColor:"#FFF7F2",borderRadius:9,gap:4}}><Text>{summary.employee.name}（{summary.employee.employeeNumber}）</Text><Text>出勤天數：{summary.attendanceDays} 天　總工時：{summary.totalHours.toFixed(1)} 小時</Text><Text>基本薪資：{money(summary.basePay)}</Text><Text>實發薪資總額：{money(summary.netPay)}</Text></View>
-    {summary.days.map(d=><Text key={d.date} style={{fontSize:11,color:"#555"}}>{d.date}　{d.clockIns.join("、")}–{d.clockOuts.join("、")}　{d.hours.toFixed(1)} 小時</Text>)}
-    <TextInput keyboardType="decimal-pad" value={bonus} onChangeText={setBonus} placeholder="＋加班費／獎金" style={{borderWidth:1,borderColor:"#E2DED7",padding:9,borderRadius:7}}/><TextInput keyboardType="decimal-pad" value={deduction} onChangeText={setDeduction} placeholder="－請假／其他扣款" style={{borderWidth:1,borderColor:"#E2DED7",padding:9,borderRadius:7}}/><TextInput value={note} onChangeText={setNote} placeholder="薪資備註" style={{borderWidth:1,borderColor:"#E2DED7",padding:9,borderRadius:7}}/>
-    {escposPrinters.length>0&&<View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>{escposPrinters.map(p=><FeedbackPressable key={p.id} onPress={()=>setPrinterId(p.id)} style={{padding:8,borderRadius:8,backgroundColor:printerId===p.id?"#FFF0E8":"#F4F2EF"}}><Text>{p.name}{printerId===p.id?" ✓":""}</Text></FeedbackPressable>)}</View>}
-    <FeedbackPressable disabled={busy} onPress={()=>void print()} style={{padding:12,alignItems:"center",backgroundColor:orange,borderRadius:8}}><Text style={{color:"white",fontWeight:"900"}}>{busy?"列印中…":"列印薪資單"}</Text></FeedbackPressable>
-    <TextInput value={recipient??employee?.email??""} onChangeText={setRecipient} keyboardType="email-address" autoCapitalize="none" placeholder="員工 Email／收件人" style={{borderWidth:1,borderColor:"#E2DED7",padding:9,borderRadius:7}}/>
-    <FeedbackPressable onPress={()=>void email()} style={{padding:12,alignItems:"center",backgroundColor:"#EAF5EF",borderRadius:8}}><Text style={{fontWeight:"900",color:"#3B8D65"}}>發送 Email</Text></FeedbackPressable></>}
-    {!!notice&&<Text accessibilityLiveRegion="polite" style={{color:orange,fontSize:12}}>{notice}</Text>}
+const ink = "#292724";
+const muted = "#8A8580";
+const line = "#E2DED7";
+const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const parseDate = (value: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return iso(date) === value ? date : null;
+};
+const money = (amount: number) => `$${Math.round(amount).toLocaleString("zh-TW")}`;
+
+export function PayrollCalculator({ employees, attendanceRecords, printerProfiles, merchantName }: {
+  employees: Employee[];
+  attendanceRecords: AttendanceRecord[];
+  printerProfiles: PrinterProfile[];
+  merchantName: string;
+}) {
+  const today = new Date();
+  const [start, setStart] = useState(iso(new Date(today.getFullYear(), today.getMonth(), 1)));
+  const [end, setEnd] = useState(iso(today));
+  const [employeeId, setEmployeeId] = useState(employees.find((employee) => employee.active !== false)?.id ?? "");
+  const [bonus, setBonus] = useState("0");
+  const [deduction, setDeduction] = useState("0");
+  const [note, setNote] = useState("");
+  const [recipient, setRecipient] = useState<string | undefined>(undefined);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [printerId, setPrinterId] = useState(printerProfiles.find((profile) => profile.enabled !== false && profile.mode === "escpos" && profile.paperWidth === 80)?.id ?? "");
+
+  const employee = employees.find((item) => item.id === employeeId && item.active !== false);
+  const startDate = parseDate(start);
+  const endDate = parseDate(end);
+  const summary = useMemo(() => employee && startDate && endDate && endDate >= startDate
+    ? calculatePayroll(employee, attendanceRecords, startDate, endDate, { bonus: Number(bonus) || 0, deduction: Number(deduction) || 0, note })
+    : null, [employee, attendanceRecords, startDate?.getTime(), endDate?.getTime(), bonus, deduction, note]);
+
+  const monthPreset = (offset: number) => {
+    const current = new Date();
+    const firstDay = new Date(current.getFullYear(), current.getMonth() + offset, 1);
+    const lastDay = offset === 0 ? current : new Date(current.getFullYear(), current.getMonth() + offset + 1, 0);
+    setStart(iso(firstDay));
+    setEnd(iso(lastDay));
+    setNotice("");
+  };
+
+  const print = async () => {
+    if (!summary || busy) return;
+    const printer = printerProfiles.find((profile) => profile.id === printerId && profile.enabled !== false && profile.mode === "escpos" && profile.paperWidth === 80);
+    if (!printer) {
+      setNotice("請選擇已啟用的 80mm ESC/POS 出單機。");
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await sendRawBytesToBridge(printer, formatPayrollSlip(summary, merchantName));
+      setNotice(result.message);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "薪資單列印失敗。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const email = async () => {
+    if (!summary) return;
+    const to = (recipient ?? employee?.email ?? "").trim();
+    if (to && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      setNotice("Email 格式不正確，請修正收件人地址。");
+      return;
+    }
+    const { subject, body } = formatPayrollEmail(summary, merchantName);
+    const url = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    try {
+      await Linking.openURL(url);
+      setNotice("已開啟郵件草稿，請確認後寄出。");
+    } catch {
+      try {
+        await Clipboard.setStringAsync(body);
+        await Share.share({ title: subject, message: body });
+        setNotice("薪資明細已複製並開啟系統分享。");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "無法開啟郵件或系統分享。");
+      }
+    }
+  };
+
+  const escposPrinters = printerProfiles.filter((profile) => profile.enabled !== false && profile.mode === "escpos" && profile.paperWidth === 80);
+  return <View style={{ gap: 10, padding: 12, borderWidth: 1, borderColor: line, borderRadius: 11, backgroundColor: "white" }}>
+    <Text style={{ fontWeight: "900", color: ink, fontSize: 16 }}>薪資結算</Text>
+    <View style={{ flexDirection: "row", gap: 7 }}>
+      {[{ label: "本月", offset: 0 }, { label: "上個月", offset: -1 }].map((preset) => <FeedbackPressable key={preset.label} accessibilityRole="button" onPress={() => monthPreset(preset.offset)} style={{ padding: 9, backgroundColor: "#FFF0E8", borderRadius: 8 }}><Text style={{ color: orange, fontWeight: "800" }}>{preset.label}</Text></FeedbackPressable>)}
+    </View>
+    <Text style={{ color: muted, fontSize: 11 }}>自訂結算起訖日期（YYYY-MM-DD）</Text>
+    <View style={{ flexDirection: "row", gap: 7 }}>
+      <TextInput accessibilityLabel="結算開始日期" value={start} onChangeText={setStart} placeholder="開始日期 YYYY-MM-DD" style={{ flex: 1, borderWidth: 1, borderColor: line, padding: 9, borderRadius: 7, color: ink }} />
+      <TextInput accessibilityLabel="結算結束日期" value={end} onChangeText={setEnd} placeholder="結束日期 YYYY-MM-DD" style={{ flex: 1, borderWidth: 1, borderColor: line, padding: 9, borderRadius: 7, color: ink }} />
+    </View>
+    <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>選擇員工</Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{employees.filter((item) => item.active !== false).map((item) => <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === employeeId }} onPress={() => { setEmployeeId(item.id); setRecipient(undefined); }} style={{ padding: 9, borderRadius: 8, backgroundColor: item.id === employeeId ? "#FFF0E8" : "#F4F2EF" }}><Text style={{ color: item.id === employeeId ? orange : ink, fontWeight: "700" }}>{item.name}</Text></FeedbackPressable>)}</View>
+    {(!startDate || !endDate || endDate < startDate) && <Text style={{ color: orange, fontSize: 12 }}>請輸入有效的結算日期區間。</Text>}
+    {summary && <>
+      <View style={{ padding: 11, backgroundColor: "#FFF7F2", borderRadius: 9, gap: 5 }}>
+        <Text style={{ color: ink, fontWeight: "900" }}>{summary.employee.name}（工號 {summary.employee.employeeNumber}）</Text>
+        <Text style={{ color: ink }}>出勤天數：{summary.attendanceDays} 天　總工時：{summary.totalHours.toFixed(1)} 小時</Text>
+        <Text style={{ color: ink }}>正常工時：{summary.normalHours.toFixed(1)} 小時　加班時數：{summary.overtimeHours.toFixed(1)} 小時</Text>
+        <Text style={{ color: ink }}>底薪：{money(summary.basePay)}　加班費：{money(summary.overtimePay)}</Text>
+      </View>
+      <Text style={{ color: ink, fontWeight: "900", fontSize: 13 }}>每日打卡明細</Text>
+      {summary.days.length === 0 ? <Text style={{ color: muted, fontSize: 11 }}>所選日期區間沒有完整的上下班配對紀錄。</Text> : summary.days.map((day) => <View key={day.date} style={{ borderTopWidth: 1, borderColor: line, paddingTop: 7, gap: 2 }}>
+        <Text style={{ color: ink, fontSize: 11, fontWeight: "800" }}>{day.date}　{day.shifts} 班</Text>
+        <Text style={{ color: muted, fontSize: 10 }}>上班 {day.clockIns.join("、")}　下班 {day.clockOuts.join("、")}</Text>
+        <Text style={{ color: muted, fontSize: 10 }}>有效 {day.hours.toFixed(1)} 小時 · 正常 {day.normalHours.toFixed(1)} 小時 · 加班 {day.overtimeHours.toFixed(1)} 小時 · 加班費 {money(day.overtimePay)}</Text>
+      </View>)}
+      <TextInput accessibilityLabel="其他獎金或津貼" keyboardType="decimal-pad" value={bonus} onChangeText={setBonus} placeholder="＋其他獎金／津貼" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
+      <TextInput accessibilityLabel="其他扣款" keyboardType="decimal-pad" value={deduction} onChangeText={setDeduction} placeholder="－請假／其他扣款" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
+      <TextInput accessibilityLabel="薪資備註" value={note} onChangeText={setNote} placeholder="薪資備註" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
+      <View style={{ padding: 13, borderRadius: 10, backgroundColor: "#FFF0E8", gap: 5 }}>
+        <Text style={{ color: ink }}>基本薪資　{money(summary.basePay)}</Text>
+        <Text style={{ color: ink }}>加班費　{money(summary.overtimePay)}</Text>
+        <Text style={{ color: ink }}>其他獎金／津貼　+{money(summary.bonus)}</Text>
+        <Text style={{ color: ink }}>請假／其他扣款　-{money(summary.deduction)}</Text>
+        <Text style={{ color: orange, fontSize: 24, fontWeight: "900", marginTop: 3 }}>實發薪資總額　{money(summary.netPay)}</Text>
+      </View>
+      {escposPrinters.length > 0 && <>
+        <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>80mm 薪資單出單機</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{escposPrinters.map((profile) => <FeedbackPressable key={profile.id} accessibilityRole="button" accessibilityState={{ selected: profile.id === printerId }} onPress={() => setPrinterId(profile.id)} style={{ padding: 8, borderRadius: 8, backgroundColor: printerId === profile.id ? "#FFF0E8" : "#F4F2EF" }}><Text style={{ color: ink }}>{profile.name}{profile.id === printerId ? " ✓" : ""}</Text></FeedbackPressable>)}</View>
+      </>}
+      <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void print()} style={{ padding: 12, alignItems: "center", backgroundColor: orange, borderRadius: 8, opacity: busy ? 0.6 : 1 }}><Text style={{ color: "white", fontWeight: "900" }}>{busy ? "列印中…" : "列印薪資單"}</Text></FeedbackPressable>
+      <TextInput accessibilityLabel="薪資單收件人 Email" value={recipient ?? employee?.email ?? ""} onChangeText={setRecipient} keyboardType="email-address" autoCapitalize="none" placeholder="員工 Email／收件人" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
+      <FeedbackPressable accessibilityRole="button" onPress={() => void email()} style={{ padding: 12, alignItems: "center", backgroundColor: "#EAF5EF", borderRadius: 8 }}><Text style={{ fontWeight: "900", color: "#3B8D65" }}>發送 Email</Text></FeedbackPressable>
+    </>}
+    {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: orange, fontSize: 12 }}>{notice}</Text>}
   </View>;
 }
