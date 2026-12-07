@@ -4,7 +4,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 const gate = read("../components/pos/FirebaseStoreGate.shared.tsx");
 const session = read("../lib/pos/firebase-store-session.ts");
 const sessionWeb = read("../lib/pos/firebase-store-session.web.ts");
-const firebase = read("../lib/pos/firebase-realtime.web.ts");
+const firebase = read("../lib/pos/firebase-realtime.ts");
 const hq = read("../components/pos/FirebaseHqManagement.web.tsx");
 const pos = read("../app/(tabs)/index.tsx");
 

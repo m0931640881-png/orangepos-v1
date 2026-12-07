@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const model = read("../lib/pos/firebase-realtime-model.ts");
-const firebase = read("../lib/pos/firebase-realtime.web.ts");
+const firebase = read("../lib/pos/firebase-realtime.ts");
 const database = read("../lib/pos/database.ts");
 const nativeGate = read("../components/pos/FirebaseStoreGate.shared.tsx");
 const webGate = nativeGate;

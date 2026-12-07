@@ -13,7 +13,7 @@ import {
   updateStoreDeviceName,
   updateStoreFlags,
   type FirebaseStoreRecord,
-} from "@/lib/pos/firebase-realtime.web";
+} from "@/lib/pos/firebase-realtime";
 import { withTimeout } from "@/lib/pos/timeout";
 
 const C = {

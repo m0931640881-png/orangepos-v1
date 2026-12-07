@@ -143,12 +143,20 @@ export function listenFirebaseConnectivity(callback: (connected: boolean) => voi
   };
   const onOnline = () => { void probe(); };
   const onOffline = () => { if (!disposed) { previous = false; callback(false); } };
-  if (typeof window !== "undefined") { window.addEventListener("online", onOnline); window.addEventListener("offline", onOffline); }
+  const canListenForBrowserNetworkChanges = typeof window !== "undefined"
+    && typeof window.addEventListener === "function";
+  if (canListenForBrowserNetworkChanges) {
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+  }
   void probe();
   const timer = setInterval(() => { void probe(); }, 10_000);
   return () => {
     disposed = true; clearInterval(timer);
-    if (typeof window !== "undefined") { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); }
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    }
   };
 }
 

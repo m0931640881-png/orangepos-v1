@@ -316,7 +316,7 @@ HQ 看板以既有本機分店清單為基礎新增帳號建立表單，按固�
 
 啟動先 hydrate 本機 session／該商家最後有效菜單。RTDB `.info/connected` 區分已連線與離線；讀取失敗、逾時與未連線不得撤銷 session 或阻擋本機收銀，僅顯示低調「離線模式（本機作業中）」。只有已確認在線時，取得 `stores/{storeId}` 明確不存在或 `isActive === false` 才清 session 並登出；菜單監聽資料無效或為空不得清除舊快取。網路恢復後背景刷新帳號狀態、菜單與待同步註冊。
 
-實作以 `lib/pos/firebase-store-session.ts` 管理非密碼 session、逐店菜單與待註冊佇列，`lib/pos/firebase-realtime.web.ts` 管理在線狀態、不可覆寫註冊、登入、狀態與菜單監聽，兩個 `FirebaseStoreGate` 保持相同產品流程；`app/(tabs)/index.tsx` 結帳僅依 session generation 防止跨登出寫入，本機 SQLite 寫單不再要求網路檢查。移除 `FirebaseHqManagement.web.tsx` 新增帳號 UI，保留管理既有商家；`AccountManagement.tsx` 顯示版本及固定資料庫 URL。
+實作以 `lib/pos/firebase-store-session.ts` 管理非密碼 session、逐店菜單與待註冊佇列，`lib/pos/firebase-realtime.ts` 管理在線狀態、不可覆寫註冊、登入、狀態與菜單監聽，兩個 `FirebaseStoreGate` 保持相同產品流程；`app/(tabs)/index.tsx` 結帳僅依 session generation 防止跨登出寫入，本機 SQLite 寫單不再要求網路檢查。移除 `FirebaseHqManagement.web.tsx` 新增帳號 UI，保留管理既有商家；`AccountManagement.tsx` 顯示版本及固定資料庫 URL。
 
 
 ## v4.8 Firebase 跨網路顧客點餐與 Web 收據列印（2026-12-06，覆蓋舊 PeerJS／同 Wi‑Fi 顧客點餐方案）
