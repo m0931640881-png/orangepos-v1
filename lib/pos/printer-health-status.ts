@@ -27,7 +27,7 @@ export function getPrinterHealthPresentation(
     return {
       tone: "unknown",
       label: "尚未檢查",
-      accessibilityLabel: `尚未檢查${connection === "network" ? " TCP" : connection === "usb" ? " USB" : " Bluetooth SPP"} 連線狀態`,
+      accessibilityLabel: `尚未檢查${connection === "network" ? "網路設定" : connection === "usb" ? " USB 裝置" : " Bluetooth 配對"}；不會建立列印連線`,
     };
   }
 
@@ -43,36 +43,34 @@ export function getPrinterHealthPresentation(
     if (connection === "usb") {
       return {
         tone: "healthy",
-        label: "正常",
-        detail: "USB 已授權／輸出端點可用",
-        accessibilityLabel: "USB 設備已連接且已授權，輸出端點可用",
+        label: "已就緒",
+        detail: "USB 列舉／權限資訊",
+        accessibilityLabel: "USB 裝置已列舉且權限可用；未開啟列印連線",
       };
     }
     if (connection === "bluetooth-spp") {
       return {
         tone: "healthy",
-        label: "正常",
-        detail: `SPP ${result.elapsedMs}ms`,
-        accessibilityLabel: `Bluetooth SPP 連線正常，耗時 ${result.elapsedMs} 毫秒`,
+        label: "已配對",
+        detail: "不占用 SPP 連線",
+        accessibilityLabel: "Android 藍牙已開啟且設備已配對；未建立 SPP 連線",
       };
     }
     return {
       tone: "healthy",
-      label: "正常",
-      detail: `TCP ${result.elapsedMs}ms`,
-      accessibilityLabel: `TCP 連線正常，耗時 ${result.elapsedMs} 毫秒`,
+      label: "設定完成",
+      detail: "送印時才連線",
+      accessibilityLabel: "網路印表機 IP 與連接埠已設定；TCP 僅於送印時連線",
     };
   }
 
-  const error = result.error || "連線失敗";
-  const transport = connection === "network" ? "TCP" : connection === "usb" ? "USB" : "Bluetooth SPP";
+  const error = result.error || "設備資訊未就緒";
+  const transport = connection === "network" ? "網路設定" : connection === "usb" ? "USB" : "Bluetooth 配對";
   return {
     tone: "disconnected",
-    label: "斷線",
+    label: "未就緒",
     detail: error,
     accessibilityLabel:
-      connection === "network"
-        ? `TCP 連線斷線：${error}`
-        : `${transport} 連線檢查失敗：${error}`,
+      `${transport} 狀態檢查失敗：${error}`,
   };
 }

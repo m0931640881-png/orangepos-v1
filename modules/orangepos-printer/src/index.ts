@@ -14,14 +14,10 @@ export type PrinterDevice = {
   address?: string;
   vendorId?: number;
   productId?: number;
+  hasPermission?: boolean;
 };
-export type DeviceResult = { devices: PrinterDevice[] };
+export type DeviceResult = { devices: PrinterDevice[]; bluetoothEnabled?: boolean };
 export type SendResult = { bytesWritten: number; message: string };
-export type TcpProbeResult = {
-  success: boolean;
-  elapsedMs: number;
-  error?: string;
-};
 export type PrinterBatchResult = {
   id: string;
   success: boolean;
@@ -35,9 +31,6 @@ export type PrinterTarget =
 type PrinterNative = {
   getPairedBluetoothDevices(): Promise<DeviceResult>;
   scanUsbDevices(): Promise<DeviceResult>;
-  checkTcp(host: string, port: number): Promise<TcpProbeResult>;
-  checkUsb(deviceId: string): Promise<TcpProbeResult>;
-  checkBluetooth(address: string): Promise<TcpProbeResult>;
   requestUsbPermission(deviceId: string): Promise<boolean>;
   send(target: PrinterTarget, payloadBase64: string): Promise<SendResult>;
   printBatch(
@@ -56,15 +49,9 @@ const getNative = () => {
 export const getPairedBluetoothDevices = () =>
   getNative().getPairedBluetoothDevices();
 export const scanUsbDevices = () => getNative().scanUsbDevices();
-export const checkTcpPrinter = (host: string, port = 9100) =>
-  getNative().checkTcp(host, port);
-export const checkUsbPrinter = (deviceId: string) =>
-  getNative().checkUsb(deviceId);
-export const checkBluetoothPrinter = (address: string) =>
-  getNative().checkBluetooth(address);
 export const requestUsbPermission = (deviceId: string) =>
   getNative().requestUsbPermission(deviceId);
-const OPERATION_TIMEOUT_MS = 5_000;
+const OPERATION_TIMEOUT_MS = 10_000;
 const endpointTails = new Map<string, Promise<void>>();
 
 function endpointKey(target: PrinterTarget): string {
@@ -96,12 +83,12 @@ function targetForProfile(profile: PrinterProfile): PrinterTarget {
 
 function untilDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) return Promise.reject(new Error("列印作業或同端點等待逾時（5 秒）。"));
+  if (remaining <= 0) return Promise.reject(new Error("列印作業或同端點等待逾時（10 秒）。"));
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
     new Promise<T>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("列印作業或同端點等待逾時（5 秒）；已釋放 bridge 鎖。")), remaining);
+      timer = setTimeout(() => reject(new Error("列印作業或同端點等待逾時（10 秒）；已釋放 bridge 鎖。")), remaining);
     }),
   ]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);

@@ -27,9 +27,6 @@ import {
   type PrinterHealthTone,
 } from "@/lib/pos/printer-health-status";
 import {
-  checkBluetoothPrinter,
-  checkTcpPrinter,
-  checkUsbPrinter,
   getPairedBluetoothDevices,
   printPrinterBatch,
   requestUsbPermission,
@@ -384,7 +381,7 @@ export function PrinterManagement({
   };
   const runHealthCheck = async () => {
     if (Platform.OS !== "android") {
-      setNotice("一鍵檢查需要包含原生出單模組的 Android 自訂建置；Expo Go／Web 無法檢查實體設備。");
+      setNotice("被動設備檢查需要包含原生出單模組的 Android 自訂建置；Expo Go／Web 無法列舉設備。");
       return;
     }
     const allProfiles = draft
@@ -407,43 +404,55 @@ export function PrinterManagement({
       ),
     );
     try {
-      const results = await Promise.all(
-        targets.map(async (profile) => {
-          try {
-            let result;
-            if (profile.connection === "network") {
-              result = profile.host?.trim()
-                ? await checkTcpPrinter(profile.host.trim(), profile.port ?? 9100)
-                : { success: false, elapsedMs: 0, error: "未設定 IP 位址" };
-            } else if (profile.connection === "usb") {
-              result = profile.usbDeviceId
-                ? await checkUsbPrinter(profile.usbDeviceId)
-                : { success: false, elapsedMs: 0, error: "尚未選擇 USB 設備" };
-            } else {
-              result = profile.bluetoothAddress
-                ? await checkBluetoothPrinter(profile.bluetoothAddress)
-                : { success: false, elapsedMs: 0, error: "尚未選擇已配對藍牙設備" };
-            }
-            return [profile.id, result] as const;
-          } catch (error) {
-            return [
-              profile.id,
-              {
-                success: false,
-                elapsedMs: 0,
-                error: error instanceof Error ? error.message : String(error),
-              },
-            ] as const;
-          }
-        }),
-      );
+      const needsBluetooth = targets.some((profile) => profile.connection === "bluetooth-spp");
+      const needsUsb = targets.some((profile) => profile.connection === "usb");
+      const [bluetooth, usb] = await Promise.all([
+        needsBluetooth ? getPairedBluetoothDevices() : Promise.resolve({ devices: [], bluetoothEnabled: false }),
+        needsUsb ? scanUsbDevices() : Promise.resolve({ devices: [] }),
+      ]);
+      const results = targets.map((profile) => {
+        let result: PrinterHealthResult;
+        if (profile.connection === "network") {
+          const port = profile.port ?? 9100;
+          result = profile.host?.trim() && Number.isInteger(port) && port >= 1 && port <= 65535
+            ? { success: true, elapsedMs: 0 }
+            : { success: false, elapsedMs: 0, error: "IP 位址或 TCP Port 設定無效；不會連線探測" };
+        } else if (profile.connection === "usb") {
+          const device = usb.devices.find((item) => item.id === profile.usbDeviceId);
+          result = !profile.usbDeviceId
+            ? { success: false, elapsedMs: 0, error: "尚未選擇 USB 設備" }
+            : !device
+              ? { success: false, elapsedMs: 0, error: "USB 設備目前未列舉" }
+              : device.hasPermission
+                ? { success: true, elapsedMs: 0 }
+                : { success: false, elapsedMs: 0, error: "USB 權限尚未授予" };
+        } else {
+          const address = profile.bluetoothAddress?.trim().replace(/-/g, ":").toUpperCase();
+          const paired = bluetooth.devices.some(
+            (device) => device.address?.trim().replace(/-/g, ":").toUpperCase() === address,
+          );
+          result = !address
+            ? { success: false, elapsedMs: 0, error: "尚未選擇藍牙設備" }
+            : !bluetooth.bluetoothEnabled
+              ? { success: false, elapsedMs: 0, error: "Android 藍牙已關閉" }
+              : paired
+                ? { success: true, elapsedMs: 0 }
+                : { success: false, elapsedMs: 0, error: "藍牙設備未在 Android 配對清單中" };
+        }
+        return [profile.id, result] as const;
+      });
       setHealth(Object.fromEntries(results));
       const passed = results.filter(([, result]) => result.success).length;
       setNotice(
-        `設備檢查完成：${passed}/${targets.length} 台可連線。網路檢查 TCP 握手、USB 檢查設備／權限／輸出端點、藍牙檢查 SPP 連線；不會送出列印資料或吐紙。`,
+        `被動設備檢查完成：${passed}/${targets.length} 台設定可用。只讀設定、藍牙開啟／配對清單及 USB 列舉／權限；未建立 TCP、USB 或 Bluetooth SPP 列印連線，實際連線僅於送印時進行。`,
       );
     } catch (error) {
-      setNotice(`設備檢查未完成：${error instanceof Error ? error.message : String(error)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      setHealth(Object.fromEntries(targets.map((profile) => [
+        profile.id,
+        { success: false, elapsedMs: 0, error: message },
+      ])));
+      setNotice(`被動設備檢查未完成：${message}`);
     } finally {
       setHealthRunning(false);
     }
@@ -1026,7 +1035,7 @@ export function PrinterManagement({
         </View>
         <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
           {btn(
-            healthRunning ? "正在檢查設備…" : "一鍵檢查全部出單機狀態",
+            healthRunning ? "正在被動檢查…" : "被動檢查設定／配對（不連線）",
             () => void runHealthCheck(),
             true,
             busy || healthRunning,

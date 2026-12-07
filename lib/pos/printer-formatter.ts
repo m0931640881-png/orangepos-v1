@@ -333,8 +333,8 @@ function formatEscPos(job: PrinterBatchJob): string {
     const compactSummary = (size: EscPosFontSize, left: string, right: string) => {
       const scale = horizontalScale(size);
       const leftColumns = Math.max(1, Math.floor(20 / scale));
-      const rightColumns = Math.max(1, Math.floor(17 / scale));
-      return `${padCell(left, leftColumns)} ${fitColumns(right, rightColumns)}`;
+      const rightColumns = Math.max(Math.floor(17 / scale), displayWidth(right));
+      return `${padCell(left, leftColumns)}${fitColumns(right, rightColumns)}`;
     };
     if (visibility.receipt.header) {
       const size = fontSizes.receipt.header;
