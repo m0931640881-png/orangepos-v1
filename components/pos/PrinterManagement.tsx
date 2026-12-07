@@ -12,10 +12,11 @@ import type {
   PrinterLineVisibility,
   PrinterLineFontSizes,
   PrinterLineFontWeights,
+  ReceiptColumnOffsetSet,
   PrinterProfile,
   TsplFontScale,
 } from "@/lib/pos/types";
-import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility } from "@/lib/pos/types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, createDefaultReceiptColumnOffsets } from "@/lib/pos/types";
 import {
   getPrinterRole,
   getPrinterRoleSettings,
@@ -165,6 +166,7 @@ const initial = (): PrinterProfile => ({
   lineVisibility: createDefaultPrinterLineVisibility(),
   lineFontSizes: createDefaultPrinterLineFontSizes(),
   lineFontWeights: createDefaultPrinterLineFontWeights(),
+  receiptColumnOffsets: createDefaultReceiptColumnOffsets(),
   labelWidthMm: 35,
   labelHeightMm: 25,
   labelGapMm: 2,
@@ -262,10 +264,11 @@ export function PrinterManagement({
   const [delegatePickerId, setDelegatePickerId] = useState<string | null>(null);
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
   const [numericText, setNumericText] = useState<Record<string, string>>({});
-  const [pickupTicketEnabled, setPickupTicketEnabled] = useState(pickupTicketAutoPrint === true);
+  const [pickupTicketEnabled, setPickupTicketEnabled] = useState(pickupTicketAutoPrint !== false);
   const [pickupTicketProfileId, setPickupTicketProfileId] = useState(pickupTicketPrinterId ?? "");
+  const [columnPreset, setColumnPreset] = useState<EscPosFontSize>("standard");
   useEffect(() => {
-    setPickupTicketEnabled(pickupTicketAutoPrint === true);
+    setPickupTicketEnabled(pickupTicketAutoPrint !== false);
   }, [pickupTicketAutoPrint]);
   useEffect(() => {
     setPickupTicketProfileId(pickupTicketPrinterId ?? "");
@@ -308,6 +311,15 @@ export function PrinterManagement({
       ...(key === "storeName" || key === "printerName" ? { receiptTitleWeight: weight } : {}),
       ...(key === "items" ? { receiptItemWeight: weight } : {}),
     });
+  };
+  const updateReceiptColumnOffset = (key: keyof ReceiptColumnOffsetSet, value: number) => {
+    const all = draft?.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets();
+    const minimum = key === "itemName" || key === "customization" ? 0 : -12;
+    patch({ receiptColumnOffsets: { ...all, [columnPreset]: { ...all[columnPreset], [key]: Math.max(minimum, Math.min(12, value)) } } });
+  };
+  const resetReceiptColumnOffsets = () => {
+    const all = draft?.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets();
+    patch({ receiptColumnOffsets: { ...all, [columnPreset]: createDefaultReceiptColumnOffsets()[columnPreset] } });
   };
   const fail = (e: unknown) =>
     setNotice(e instanceof Error ? e.message : String(e));
@@ -355,7 +367,7 @@ export function PrinterManagement({
     setBusy(true);
     setNotice("");
     try {
-      if (draft.connection === "usb") await requestUsbPermission(device.id);
+      if (draft.connection === "usb" && !(await requestUsbPermission(device.id))) throw new Error("尚未取得 USB 權限；請在 Android 系統提示中允許存取後再選擇設備。");
       patch(
         draft.connection === "usb"
           ? {
@@ -661,6 +673,7 @@ export function PrinterManagement({
               lineVisibility: draft.lineVisibility ?? createDefaultPrinterLineVisibility(),
               lineFontSizes: draft.lineFontSizes ?? createDefaultPrinterLineFontSizes(),
               lineFontWeights: draft.lineFontWeights ?? createDefaultPrinterLineFontWeights(draft.receiptTitleWeight ?? "bold", draft.receiptItemWeight ?? "bold"),
+              receiptColumnOffsets: draft.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(),
             }
           : {
               labelWidthMm: draft.labelWidthMm ?? 35,
@@ -1601,6 +1614,41 @@ export function PrinterManagement({
                         </>
                       )}
                     </View>
+                    {getPrinterRole(draft) === "receipt" ? (
+                      <View style={{ gap: 8, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
+                        <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>商品、客製、數量與小計左右位置</Text>
+                        <Text style={{ color: C.muted, fontSize: 9 }}>小字／中字／大字分別記憶；預覽與實際 ESC/POS 收據共用相同位置設定。</Text>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                          {([
+                            ["standard", "小字"],
+                            ["doubleHeight", "中字"],
+                            ["doubleWidthHeight", "大字"],
+                          ] as const).map(([size, label]) => (
+                            <FeedbackPressable key={size} accessibilityRole="radio" accessibilityState={{ selected: columnPreset === size }} onPress={() => setColumnPreset(size)} style={{ minWidth: 52, minHeight: 36, alignItems: "center", justifyContent: "center", paddingHorizontal: 10, borderRadius: 7, borderWidth: 1, borderColor: columnPreset === size ? C.orange : C.line, backgroundColor: columnPreset === size ? C.pale : "white" }}>
+                              <Text style={{ color: columnPreset === size ? C.orange : C.ink, fontSize: 9, fontWeight: "800" }}>{label}</Text>
+                            </FeedbackPressable>
+                          ))}
+                        </View>
+                        {([
+                          ["itemName", "商品名稱左右位置（左縮排）"],
+                          ["customization", "客製化／加料左右位置（左縮排）"],
+                          ["quantity", "數量欄位左右位置"],
+                          ["subtotal", "小計欄位左右位置"],
+                        ] as const).map(([key, label]) => {
+                          const offsets = draft.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets();
+                          const value = offsets[columnPreset][key];
+                          return (
+                            <View key={key} style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 7, borderWidth: 1, borderColor: C.line, borderRadius: 8, backgroundColor: "white" }}>
+                              <Text style={{ flex: 1, color: C.ink, fontSize: 9, fontWeight: "700" }}>{label}</Text>
+                              <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label}往左移一格`} onPress={() => updateReceiptColumnOffset(key, value - 1)} style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: C.line }}><Text style={{ color: C.ink, fontSize: 16, fontWeight: "900" }}>−</Text></FeedbackPressable>
+                              <Text style={{ minWidth: 54, textAlign: "center", color: C.orange, fontSize: 9, fontWeight: "900" }}>目前 {value >= 0 ? "+" : ""}{value} 格</Text>
+                              <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label}往右移一格`} onPress={() => updateReceiptColumnOffset(key, value + 1)} style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: C.line }}><Text style={{ color: C.ink, fontSize: 16, fontWeight: "900" }}>＋</Text></FeedbackPressable>
+                            </View>
+                          );
+                        })}
+                        <FeedbackPressable accessibilityRole="button" onPress={resetReceiptColumnOffsets} style={{ minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: "#F4F2EF" }}><Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>恢復預設（僅重設目前字級）</Text></FeedbackPressable>
+                      </View>
+                    ) : null}
                     <View style={{ gap: 7, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
                       <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>ESC/POS 行高／行距調整</Text>
                       <Text style={{ color: C.muted, fontSize: 9 }}>

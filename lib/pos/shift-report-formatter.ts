@@ -54,7 +54,6 @@ export type ShiftReportFormatterConfig = ShiftReportConfig;
 const ESC = "\x1b";
 const GS = "\x1d";
 const DEFAULT_COLUMNS = 42;
-const EMPHASIS_COLUMNS = 21;
 
 function charWidth(character: string): number {
   const codepoint = character.codePointAt(0) ?? 0;
@@ -107,11 +106,6 @@ function padRight(value: string, columns: number): string {
   return truncated + " ".repeat(Math.max(0, columns - textWidth(truncated)));
 }
 
-function padLeft(value: string, columns: number): string {
-  const truncated = truncateText(value, columns);
-  return " ".repeat(Math.max(0, columns - textWidth(truncated))) + truncated;
-}
-
 function centered(value: string, columns: number): string {
   const fitted = truncateText(value, columns);
   const left = Math.floor((columns - textWidth(fitted)) / 2);
@@ -151,12 +145,9 @@ function formatText(value: string | undefined): string {
 }
 
 function normalPair(label: string, value: string, columns: number): string {
-  const rightWidth = Math.min(
-    Math.max(textWidth(value), 10),
-    Math.max(1, columns - 1),
-  );
-  const leftWidth = Math.max(0, columns - rightWidth - 1);
-  return `${padRight(label, leftWidth)} ${padLeft(value, rightWidth)}`;
+  const right = truncateText(value, Math.max(0, columns - 2));
+  const left = truncateText(label, Math.max(0, columns - textWidth(right) - 2));
+  return `${left}${" ".repeat(Math.max(2, columns - textWidth(left) - textWidth(right)))}${right}`;
 }
 
 function proportionalSize(size: ShiftReportFontSize): EscPosFontSize {
@@ -176,14 +167,6 @@ function fontCommands(size: ShiftReportFontSize): string {
   return `${GS}!\x00`;
 }
 
-function bodyColumns(paperWidthMm: number, size: ShiftReportFontSize): number {
-  const paperColumns =
-    paperWidthMm === 80
-      ? DEFAULT_COLUMNS
-      : Math.max(16, Math.floor((DEFAULT_COLUMNS * paperWidthMm) / 80));
-  return Math.max(1, Math.floor(paperColumns / fontScale(size)));
-}
-
 function storeTitleColumns(size: ShiftReportFontSize): number {
   return Math.max(1, Math.floor(DEFAULT_COLUMNS / fontScale(size)));
 }
@@ -193,17 +176,12 @@ export function buildShiftReport(
   report: ShiftSettlementReport,
   config: ShiftReportConfig = {},
 ): Uint8Array {
-  const configuredWidth = config.paperWidth ?? config.paperWidthMm ?? 80;
-  const paperWidthMm =
-    Number.isFinite(configuredWidth) && configuredWidth > 0
-      ? configuredWidth
-      : 80;
   const fontSize = config.fontSize ?? "normal";
   const titleSize = config.titleSize ?? "doubleWidthHeight";
   const lineSpacingDots = Number.isInteger(config.lineSpacingDots) && config.lineSpacingDots! >= 24 && config.lineSpacingDots! <= 60
     ? config.lineSpacingDots
     : undefined;
-  const columns = bodyColumns(paperWidthMm, fontSize);
+  const columns = DEFAULT_COLUMNS;
   const rows: string[] = [];
 
   const append = (
@@ -222,13 +200,13 @@ export function buildShiftReport(
     );
   };
   const section = (label: string) => {
-    append("-".repeat(columns));
-    append(padRight(`[ ${label} ]`, columns));
+    append("-".repeat(columns), { size: "standard" });
+    append(padRight(`[ ${label} ]`, columns), { size: "standard" });
   };
   const pair = (label: string, value: string) =>
-    append(normalPair(label, value, columns));
+    append(normalPair(label, value, columns), { size: "standard" });
   const emphasized = (label: string, value: string) =>
-    append(normalPair(label, value, columns), { bold: true });
+    append(normalPair(label, value, columns), { size: "standard", bold: true });
 
   // Printer reset followed immediately by the Big5-selection command.
   const output = [
@@ -236,7 +214,7 @@ export function buildShiftReport(
     `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(Math.round(lineSpacingDots * fontScale(titleSize)))}`}${ESC}a\x01${fontCommands(titleSize)}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${fontCommands("standard")}${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
   ];
   append("【交接班結算報表】", { align: 1, size: "doubleWidthHeight", bold: true });
-  append("=".repeat(columns));
+  append("=".repeat(columns), { size: "standard" });
 
   pair("班別單號", formatText(report.shiftNumber));
   pair("交班人員", formatText(report.handoverStaff));
@@ -281,11 +259,12 @@ export function buildShiftReport(
   pair("－ 現金退款／支出", formatMoney(report.cashRefunds));
   emphasized("錢箱應有現金", formatMoney(report.expectedCash));
 
-  append(padRight("-".repeat(columns), columns));
+  append(padRight("-".repeat(columns), columns), { size: "standard" });
   const signature = (label: string) => {
     const underlineWidth = Math.min(24, Math.floor(columns / 2));
     append(
       `${padRight(label, columns - underlineWidth)}${"_".repeat(underlineWidth)}`,
+      { size: "standard" },
     );
   };
   signature("交班人簽名：");

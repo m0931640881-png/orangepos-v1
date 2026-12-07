@@ -72,8 +72,10 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
   });
 }
 
-export function selectPrinterForPickupTicket(profiles: readonly PrinterProfile[], printerId: string): PrinterProfile | undefined {
-  return profiles.find((profile) => profile.id === printerId && profile.enabled !== false && profile.mode === "escpos");
+export function selectPrinterForPickupTicket(profiles: readonly PrinterProfile[], printerId?: string): PrinterProfile | undefined {
+  const selected = profiles.find((profile) => profile.id === printerId && profile.enabled !== false && profile.mode === "escpos");
+  if (selected) return selected;
+  return profiles.find((profile) => profile.enabled !== false && profile.mode === "escpos" && profile.printFullOrder === true);
 }
 
 export function createPickupTicketJob(order: Order, profile: PrinterProfile, storeName?: string, storePhone?: string, storeAddress?: string): PrinterBatchJob {

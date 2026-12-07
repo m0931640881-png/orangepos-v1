@@ -169,6 +169,11 @@ const printerProfileSchema = z.object({
       items: printerFontWeightSchema, choices: printerFontWeightSchema, note: printerFontWeightSchema,
     }).strict(),
   }).strict().optional(),
+  receiptColumnOffsets: z.object({
+    standard: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+    doubleHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+    doubleWidthHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+  }).strict().optional(),
   labelWidthMm: z.number().int().min(1).max(250).optional(),
   labelHeightMm: z.number().int().min(1).max(500).optional(),
   labelGapMm: z.number().int().min(0).max(50).optional(),

@@ -68,6 +68,11 @@ const lineFontWeightsSchema = z.object({
     divider: fontWeight, items: fontWeight, choices: fontWeight, note: fontWeight,
   }).strict(),
 }).strict();
+const columnOffsetsSchema = z.object({
+  standard: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+  doubleHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+  doubleWidthHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+}).strict();
 const profileSchema = z
   .object({
     id: z.string().min(1).max(200),
@@ -110,6 +115,7 @@ const profileSchema = z
     }).strict().optional(),
     lineFontSizes: lineFontSizesSchema.optional(),
     lineFontWeights: lineFontWeightsSchema.optional(),
+    receiptColumnOffsets: columnOffsetsSchema.optional(),
     labelWidthMm: z.number().int().min(1).max(250).optional(),
     labelHeightMm: z.number().int().min(1).max(500).optional(),
     labelGapMm: z.number().int().min(0).max(50).optional(),
@@ -197,7 +203,7 @@ export function buildPrinterProfilesWorkbook(
       p.receiptTitleWeight ?? "",
       p.receiptItemWeight ?? "",
       p.temporaryDelegateToId ?? "",
-      JSON.stringify({ visibility: p.lineVisibility, fontSizes: p.lineFontSizes, fontWeights: p.lineFontWeights }),
+      JSON.stringify({ visibility: p.lineVisibility, fontSizes: p.lineFontSizes, fontWeights: p.lineFontWeights, columnOffsets: p.receiptColumnOffsets }),
       p.mode === "escpos" ? p.lineSpacingDots ?? "" : "",
       p.printHandoverReport ? "是" : "否",
     ]),
@@ -352,6 +358,7 @@ export function parsePrinterProfilesWorkbook(
       let lineVisibility: unknown;
       let lineFontSizes: unknown;
       let lineFontWeights: unknown;
+      let receiptColumnOffsets: unknown;
       if (typeof rawLineVisibility === "string" && rawLineVisibility.trim()) {
         try {
           const savedPreferences = JSON.parse(rawLineVisibility);
@@ -359,6 +366,7 @@ export function parsePrinterProfilesWorkbook(
             lineVisibility = savedPreferences.visibility;
             lineFontSizes = savedPreferences.fontSizes;
             lineFontWeights = savedPreferences.fontWeights;
+            receiptColumnOffsets = savedPreferences.columnOffsets;
           } else {
             // Earlier Excel v5 files stored lineVisibility directly in this cell.
             lineVisibility = savedPreferences;
@@ -392,6 +400,7 @@ export function parsePrinterProfilesWorkbook(
         ...(lineVisibility ? { lineVisibility } : {}),
         ...(lineFontSizes ? { lineFontSizes } : {}),
         ...(lineFontWeights ? { lineFontWeights } : {}),
+        ...(receiptColumnOffsets ? { receiptColumnOffsets } : {}),
         ...(rawMode === "escpos" && parseOptionalNumber(rawLineSpacingDots, "ESC/POS 行距") !== undefined
           ? { lineSpacingDots: parseOptionalNumber(rawLineSpacingDots, "ESC/POS 行距") }
           : {}),

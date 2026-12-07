@@ -38,6 +38,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.util.concurrent.ConcurrentHashMap
 
 class OrangePosPrinterModule : Module() {
@@ -81,30 +83,26 @@ class OrangePosPrinterModule : Module() {
         try {
           val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
           val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-          val devices = manager.deviceList.values.map { usb -> mapOf("id" to usb.deviceName, "name" to usb.productName?.toString().orEmpty().ifBlank { "USB printer" }, "vendorId" to usb.vendorId, "productId" to usb.productId, "hasPermission" to manager.hasPermission(usb)) }
+          val devices = manager.deviceList.values.map { usb ->
+            if (!manager.hasPermission(usb)) {
+              try { awaitUsbPermission(context, manager, usb) } catch (_: Exception) { /* Keep listing denied or detached devices with hasPermission=false. */ }
+            }
+            mapOf("id" to usb.deviceName, "name" to usb.productName?.toString().orEmpty().ifBlank { "USB printer" }, "vendorId" to usb.vendorId, "productId" to usb.productId, "hasPermission" to manager.hasPermission(usb))
+          }
           promise.resolve(mapOf("devices" to devices))
         } catch (e: Exception) { promise.reject("E_USB_SCAN", e.message ?: "USB 掃描失敗。", e) }
       }
     }
 
     AsyncFunction("requestUsbPermission") { deviceId: String, promise: Promise ->
-      val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
-      val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-      val device = manager.deviceList[deviceId] ?: run { promise.reject("E_USB_DEVICE", "USB 裝置已拔除，請重新掃描。", null); return@AsyncFunction }
-      if (manager.hasPermission(device)) { promise.resolve(true); return@AsyncFunction }
-      val intent = Intent(usbPermissionAction).setPackage(context.packageName)
-      val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-      val pending = PendingIntent.getBroadcast(context, device.deviceId, intent, flags)
-      val receiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, result: Intent) {
-          try { context.unregisterReceiver(this) } catch (_: Exception) {}
-          val granted = result.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-          if (granted) promise.resolve(true) else promise.reject("E_USB_PERMISSION_DENIED", "使用者未授權此 USB 裝置。", null)
-        }
+      ioScope.launch {
+        try {
+          val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
+          val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+          val device = manager.deviceList[deviceId] ?: throw IllegalStateException("USB 裝置已拔除，請重新掃描。")
+          promise.resolve(awaitUsbPermission(context, manager, device))
+        } catch (e: Exception) { promise.reject("E_USB_PERMISSION", e.message ?: "USB 權限請求失敗。", e) }
       }
-      if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, IntentFilter(usbPermissionAction), Context.RECEIVER_NOT_EXPORTED)
-      else context.registerReceiver(receiver, IntentFilter(usbPermissionAction))
-      manager.requestPermission(device, pending)
     }
 
     AsyncFunction("send") { target: Map<String, Any>, payloadBase64: String, promise: Promise ->
@@ -139,18 +137,15 @@ class OrangePosPrinterModule : Module() {
             endpointGroups.forEach { (endpointKey, endpointJobs) ->
               launch(Dispatchers.IO) {
                 networkSkewIndexes[endpointKey]?.let { index -> if (index > 0) delay(80L * index) }
+                val ready = mutableListOf<Triple<Int, Map<String, Any>, ByteArray>>()
                 for ((index, job) in endpointJobs) {
-                  val id = job["id"] as? String ?: "unknown-$index"
-                  val result = try {
+                  try {
                     val profile = job["profile"] as? Map<String, Any> ?: throw IllegalArgumentException("列印任務缺少出單機設定。")
                     val mode = profile["mode"] as? String
                     val fontMode = profile["fontMode"] as? String ?: "traditional-big5"
                     val payloadBase64 = job["payloadBase64"] as? String
                     val formattedPayload = job["payload"] as? String
-                    val bytes = if (payloadBase64 != null) {
-                      decodePrinterPayload(payloadBase64)
-                    } else {
-                      // Compatibility fallback: keep the formatter's ESC/POS command stream as text bytes.
+                    val bytes = if (payloadBase64 != null) decodePrinterPayload(payloadBase64) else {
                       val legacyPayload = formattedPayload ?: throw IllegalArgumentException("列印任務缺少 formatter 產生的 payload bytes。")
                       when {
                         mode == "tspl" || fontMode == "traditional-big5" -> legacyPayload.toByteArray(big5)
@@ -159,12 +154,23 @@ class OrangePosPrinterModule : Module() {
                       }
                     }
                     if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
-                    val written = sendQueued(profileToTarget(profile), bytes, deadline)
-                    mapOf("index" to index, "id" to id, "success" to true, "bytesWritten" to written)
+                    ready.add(Triple(index, job, bytes))
                   } catch (e: Exception) {
-                    mapOf("index" to index, "id" to id, "success" to false, "error" to e.toString())
+                    channel.send(mapOf("index" to index, "id" to (job["id"] as? String ?: "unknown-$index"), "success" to false, "error" to e.toString()))
                   }
-                  channel.send(result)
+                }
+                if (ready.isNotEmpty()) {
+                  try {
+                    val firstProfile = ready.first().second["profile"] as Map<String, Any>
+                    val target = profileToTarget(firstProfile)
+                    val sizes = if (ready.size == 1) listOf(sendQueued(target, ready.first().third, deadline))
+                      else sendQueuedSequence(target, ready.map { it.third }, deadline)
+                    ready.forEachIndexed { position, (index, job, _) ->
+                      channel.send(mapOf("index" to index, "id" to (job["id"] as? String ?: "unknown-$index"), "success" to true, "bytesWritten" to sizes[position]))
+                    }
+                  } catch (e: Exception) {
+                    ready.forEach { (index, job, _) -> channel.send(mapOf("index" to index, "id" to (job["id"] as? String ?: "unknown-$index"), "success" to false, "error" to e.toString())) }
+                  }
                 }
               }
             }
@@ -208,7 +214,7 @@ class OrangePosPrinterModule : Module() {
     return target
   }
 
-  private fun sendToPrinter(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int = when (target["connection"] as? String) {
+  private suspend fun sendToPrinter(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int = when (target["connection"] as? String) {
     "network" -> sendTcp(target, bytes, deadline)
     "bluetooth-spp" -> sendBluetooth(target, bytes, deadline)
     "usb" -> sendUsb(target, bytes, deadline)
@@ -249,6 +255,123 @@ class OrangePosPrinterModule : Module() {
     val key = printerTargetKey(target)
     val lock = endpointLocks.computeIfAbsent(key) { Mutex() }
     return sendQueued(target, bytes, SystemClock.elapsedRealtime() + operationTimeoutMs, key, lock)
+  }
+
+  private suspend fun sendQueuedSequence(target: Map<String, Any>, payloads: List<ByteArray>, deadline: Long): List<Int> {
+    val key = printerTargetKey(target)
+    val lock = endpointLocks.computeIfAbsent(key) { Mutex() }
+    val remaining = deadline - SystemClock.elapsedRealtime()
+    if (remaining <= 0) throw SocketTimeoutException("列印全程逾時（10 秒）；傳輸已中止。")
+    try {
+      return withTimeout(remaining) {
+        lock.withLock {
+          val left = deadline - SystemClock.elapsedRealtime()
+          if (left <= 0) throw SocketTimeoutException("列印全程逾時（10 秒）；傳輸已中止。")
+          val timedOut = AtomicBoolean(false)
+          val timeout = watchdog.schedule({ timedOut.set(true); closeActiveEndpoint(key) }, left, TimeUnit.MILLISECONDS)
+          try {
+            val written = sendSequenceToPrinter(target, payloads, deadline)
+            if (timedOut.get() || SystemClock.elapsedRealtime() >= deadline) throw SocketTimeoutException("列印全程逾時（10 秒）；傳輸已中止。")
+            written
+          } finally { timeout.cancel(false) }
+        }
+      }
+    } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+      closeActiveEndpoint(key)
+      throw SocketTimeoutException("同端點批次列印逾時（10 秒）；連線已中斷並釋放。")
+    }
+  }
+
+  private suspend fun sendSequenceToPrinter(target: Map<String, Any>, payloads: List<ByteArray>, deadline: Long): List<Int> = when (target["connection"] as? String) {
+    "network" -> sendTcpSequence(target, payloads, deadline)
+    "bluetooth-spp" -> sendBluetoothSequence(target, payloads, deadline)
+    "usb" -> sendUsbSequence(target, payloads, deadline)
+    else -> throw IllegalArgumentException("不支援的傳輸方式：${target["connection"]}")
+  }
+
+  private fun sendTcpSequence(target: Map<String, Any>, payloads: List<ByteArray>, deadline: Long): List<Int> {
+    val host = target["host"] as? String ?: throw IllegalArgumentException("缺少印表機 IP。")
+    if (!isPrivateAddress(host)) throw IllegalArgumentException("僅允許私有區網 IPv4 位址。")
+    val port = (target["port"] as? Number)?.toInt() ?: 9100
+    if (port !in 1..65535) throw IllegalArgumentException("TCP Port 必須介於 1–65535。")
+    val key = printerTargetKey(target)
+    val socket = retryConnectionOnce(deadline) { connectDeadline ->
+      val candidate = Socket()
+      try { tcpSockets[key] = candidate; candidate.connect(InetSocketAddress(host, port), remainingMs(connectDeadline)); remainingMs(connectDeadline); candidate }
+      catch (error: Exception) { tcpSockets.remove(key, candidate); try { candidate.close() } catch (_: Exception) {}; throw error }
+    }
+    try {
+      val output = socket.getOutputStream()
+      payloads.forEachIndexed { index, bytes ->
+        remainingMs(deadline); output.write(bytes); output.flush(); remainingMs(deadline)
+        if (index < payloads.lastIndex) { Thread.sleep(600); remainingMs(deadline) }
+      }
+      return payloads.map { it.size }
+    } finally { tcpSockets.remove(key, socket); try { socket.close() } catch (_: Exception) {} }
+  }
+
+  @Suppress("MissingPermission")
+  private fun sendBluetoothSequence(target: Map<String, Any>, payloads: List<ByteArray>, deadline: Long): List<Int> {
+    val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
+    if (Build.VERSION.SDK_INT >= 31 && (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED)) throw SecurityException("缺少 Bluetooth Connect／Scan 權限，請重新掃描已配對裝置並允許附近裝置權限。")
+    val address = target["address"] as? String ?: throw IllegalArgumentException("請先選擇已配對藍牙設備。")
+    val adapter = BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("此 Android 裝置沒有 Bluetooth Adapter。")
+    val key = address.trim().replace('-', ':').uppercase()
+    synchronized(bluetoothSessionLocks.computeIfAbsent(key) { Any() }) {
+      val device = adapter.getRemoteDevice(address)
+      val socket = retryConnectionOnce(deadline) { connectDeadline -> connectBluetoothWithFallback(adapter, device, connectDeadline) }
+      bluetoothSockets[key] = socket
+      try {
+        payloads.forEachIndexed { index, bytes ->
+          writeBluetoothChunks(socket, bytes, deadline); socket.outputStream.flush(); remainingMs(deadline)
+          if (index < payloads.lastIndex) { Thread.sleep(600); remainingMs(deadline) }
+        }
+        return payloads.map { it.size }
+      } catch (error: Exception) {
+        throw IOException("Bluetooth SPP 批次傳輸失敗；傳輸開始後不會自動重送。", error)
+      } finally { bluetoothSockets.remove(key, socket); try { socket.close() } catch (_: Exception) {} }
+    }
+  }
+
+  private suspend fun sendUsbSequence(target: Map<String, Any>, payloads: List<ByteArray>, deadline: Long): List<Int> {
+    val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
+    val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+    val id = target["deviceId"] as? String ?: throw IllegalArgumentException("請先選擇 USB 設備。")
+    val device = manager.deviceList[id] ?: throw IllegalStateException("USB 設備已拔除。")
+    if (!manager.hasPermission(device) && !awaitUsbPermission(context, manager, device)) throw SecurityException("使用者未授權 USB 裝置。")
+    val key = printerTargetKey(target)
+    val (connection, intf, out) = retryConnectionOnce(deadline) { connectDeadline ->
+      for (i in 0 until device.interfaceCount) {
+        val candidateInterface = device.getInterface(i)
+        val endpoint = (0 until candidateInterface.endpointCount).map { candidateInterface.getEndpoint(it) }.firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK } ?: continue
+        remainingMs(connectDeadline)
+        val candidateConnection = manager.openDevice(device) ?: throw IOException("無法開啟 USB 設備。")
+        usbConnections[key] = candidateConnection
+        var claimed = false
+        try {
+          claimed = candidateConnection.claimInterface(candidateInterface, true)
+          if (claimed) return@retryConnectionOnce Triple(candidateConnection, candidateInterface, endpoint)
+          throw IOException("無法取得 USB Bulk OUT 介面。")
+        } catch (error: Exception) {
+          if (claimed) try { candidateConnection.releaseInterface(candidateInterface) } catch (_: Exception) {}
+          usbConnections.remove(key, candidateConnection); candidateConnection.close(); throw error
+        }
+      }
+      throw IOException("USB 裝置沒有可用的 Bulk OUT 端點。")
+    }
+    try {
+      payloads.forEachIndexed { index, bytes ->
+        var offset = 0
+        while (offset < bytes.size) {
+          val chunk = bytes.copyOfRange(offset, minOf(offset + 1024, bytes.size))
+          val sent = connection.bulkTransfer(out, chunk, chunk.size, remainingMs(deadline))
+          if (sent <= 0) throw IOException("USB Bulk OUT 傳輸失敗（$sent）；資料已開始傳送，不會自動重送。")
+          offset += sent
+        }
+        if (index < payloads.lastIndex) { Thread.sleep(600); remainingMs(deadline) }
+      }
+      return payloads.map { it.size }
+    } finally { usbConnections.remove(key, connection); try { connection.releaseInterface(intf) } catch (_: Exception) {}; connection.close() }
   }
 
   private suspend fun sendQueued(target: Map<String, Any>, bytes: ByteArray, deadline: Long, key: String = printerTargetKey(target), lock: Mutex = endpointLocks.computeIfAbsent(key) { Mutex() }): Int {
@@ -435,12 +558,12 @@ class OrangePosPrinterModule : Module() {
     )
   }
 
-  private fun sendUsb(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int {
+  private suspend fun sendUsb(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int {
     val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
     val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
     val id = target["deviceId"] as? String ?: throw IllegalArgumentException("請先選擇 USB 設備。")
     val device = manager.deviceList[id] ?: throw IllegalStateException("USB 設備已拔除。")
-    if (!manager.hasPermission(device)) throw SecurityException("尚未取得 USB 權限，請先選擇設備並允許 USB 存取。")
+    if (!manager.hasPermission(device) && !awaitUsbPermission(context, manager, device)) throw SecurityException("使用者未授權 USB 裝置；已顯示系統權限提示，請允許後重試。")
     val key = printerTargetKey(target)
     val (connection, intf, out) = retryConnectionOnce(deadline) { connectDeadline ->
       for (i in 0 until device.interfaceCount) {
@@ -481,6 +604,30 @@ class OrangePosPrinterModule : Module() {
       usbConnections.remove(key, connection)
       try { connection.releaseInterface(intf) } catch (_: Exception) {}
       connection.close()
+    }
+  }
+
+  private suspend fun awaitUsbPermission(context: Context, manager: UsbManager, device: UsbDevice): Boolean {
+    if (manager.hasPermission(device)) return true
+    return suspendCancellableCoroutine { continuation ->
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, result: Intent) {
+          try { context.unregisterReceiver(this) } catch (_: Exception) {}
+          if (continuation.isActive) continuation.resume(result.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+        }
+      }
+      try {
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, IntentFilter(usbPermissionAction), Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(receiver, IntentFilter(usbPermissionAction))
+        continuation.invokeOnCancellation { try { context.unregisterReceiver(receiver) } catch (_: Exception) {} }
+        val intent = Intent(usbPermissionAction).setPackage(context.packageName)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val permissionIntent = PendingIntent.getBroadcast(context, device.deviceId, intent, flags)
+        manager.requestPermission(device, permissionIntent)
+      } catch (error: Exception) {
+        try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+        if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+      }
     }
   }
 

@@ -197,6 +197,18 @@ export type PrinterLineFontWeights = {
   receipt: Record<ReceiptPrinterLineKey, EscPosFontWeight>;
   kitchen: Record<KitchenPrinterLineKey, EscPosFontWeight>;
 };
+export type ReceiptColumnOffsetSet = {
+  itemName: number;
+  customization: number;
+  quantity: number;
+  subtotal: number;
+};
+export type ReceiptColumnOffsets = Record<EscPosFontSize, ReceiptColumnOffsetSet>;
+export const createDefaultReceiptColumnOffsets = (): ReceiptColumnOffsets => ({
+  standard: { itemName: 0, customization: 2, quantity: 0, subtotal: 0 },
+  doubleHeight: { itemName: 0, customization: 2, quantity: 0, subtotal: 0 },
+  doubleWidthHeight: { itemName: 0, customization: 2, quantity: 0, subtotal: -2 },
+});
 export const createDefaultPrinterLineFontSizes = (paperWidth: 58 | 80 = 80): PrinterLineFontSizes => ({
   receipt: {
     storeName: "doubleWidthHeight", orderContext: "doubleHeight", source: "standard", time: "standard", phone: "standard",
@@ -257,6 +269,7 @@ export type PrinterProfile = {
   lineVisibility?: PrinterLineVisibility;
   lineFontSizes?: PrinterLineFontSizes;
   lineFontWeights?: PrinterLineFontWeights;
+  receiptColumnOffsets?: ReceiptColumnOffsets;
   labelWidthMm?: number;
   labelHeightMm?: number;
   labelGapMm?: number;
@@ -512,6 +525,28 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       lineVisibility: normalizePrinterLineVisibility(source.lineVisibility),
       lineFontSizes: normalizePrinterLineFontSizes(source.lineFontSizes, legacyTitleSize, legacyItemSize, paperWidth),
       lineFontWeights: normalizePrinterLineFontWeights(source.lineFontWeights, legacyTitleWeight, legacyItemWeight),
+      receiptColumnOffsets: (() => {
+        const fallback = createDefaultReceiptColumnOffsets();
+        const saved = asRecord(source.receiptColumnOffsets);
+        const normalizeOffsetSet = (key: EscPosFontSize) => {
+          const values = asRecord(saved[key]);
+          const bounded = (name: keyof ReceiptColumnOffsetSet, defaultValue: number) =>
+            typeof values[name] === "number" && Number.isInteger(values[name])
+              ? Math.max(-12, Math.min(12, values[name] as number))
+              : defaultValue;
+          return {
+            itemName: bounded("itemName", fallback[key].itemName),
+            customization: bounded("customization", fallback[key].customization),
+            quantity: bounded("quantity", fallback[key].quantity),
+            subtotal: bounded("subtotal", fallback[key].subtotal),
+          };
+        };
+        return {
+          standard: normalizeOffsetSet("standard"),
+          doubleHeight: normalizeOffsetSet("doubleHeight"),
+          doubleWidthHeight: normalizeOffsetSet("doubleWidthHeight"),
+        };
+      })(),
       ...(typeof source.host === "string" ? { host: source.host.slice(0, 100) } : {}),
       ...(port === undefined ? {} : { port }),
       ...(typeof source.bluetoothName === "string" ? { bluetoothName: source.bluetoothName.slice(0, 200) } : {}),
@@ -608,7 +643,7 @@ export function normalizePosState(state: PosState): PosState {
     printerProfiles: normalizePrinterProfiles(legacy.printerProfiles),
     pendingPrinterJobs: [],
     autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
-    pickupTicketAutoPrint: legacy.pickupTicketAutoPrint === true,
+    pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
     pickupTicketPrinterId: typeof legacy.pickupTicketPrinterId === "string" ? legacy.pickupTicketPrinterId.slice(0, 200) : "",
     einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
     peerOrderingSettings: normalizePeerOrderingSettings(state.peerOrderingSettings),
@@ -636,7 +671,7 @@ export const emptyPosState: PosState = {
   printerProfiles: [],
   pendingPrinterJobs: [],
   autoPrintReceipt: true,
-  pickupTicketAutoPrint: false,
+  pickupTicketAutoPrint: true,
   pickupTicketPrinterId: "",
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),
   peerOrderingSettings: createDefaultPeerOrderingSettings(),
