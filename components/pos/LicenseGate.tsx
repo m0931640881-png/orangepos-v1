@@ -46,14 +46,6 @@ export function LicenseGate({ children }: Props) {
 
   return <View style={s.screen}>
     <View style={s.card}>
-      <View style={s.brandMark}><Text style={s.brandDot}>橘</Text></View>
-      <Text style={s.title}>橘點 POS 授權啟用</Text>
-      <Text style={s.subtitle}>首次使用此裝置，請輸入今日授權碼後啟用。</Text>
-      <Text style={s.hint}>需要授權碼請聯絡工作人員。</Text>
-      <View style={s.dateCard}>
-        <Text style={s.dateLabel}>本機日期</Text>
-        <Text style={s.dateValue}>{getAuthorizationDateLabel(today)}</Text>
-      </View>
       <TextInput
         accessibilityLabel="今日授權碼"
         autoCapitalize="none"
@@ -72,7 +64,6 @@ export function LicenseGate({ children }: Props) {
       <FeedbackPressable accessibilityRole="button" disabled={saving || !code} onPress={() => void activate()} style={[s.button, (saving || !code) && s.buttonDisabled]}>
         {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>啟用 POS</Text>}
       </FeedbackPressable>
-      <Text style={s.footer}>啟用紀錄只保存於本機裝置。</Text>
     </View>
   </View>;
 }

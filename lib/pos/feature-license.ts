@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import * as SecureStore from "expo-secure-store";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { FEATURE_ACTIVATION_STORAGE_KEYS, type FeatureAuthorizationId } from "./feature-authorization";
 
 function browserStorage(): Storage | null {
@@ -12,7 +12,7 @@ export async function hasLocalFeatureActivation(feature: FeatureAuthorizationId)
     const key = FEATURE_ACTIVATION_STORAGE_KEYS[feature];
     const value = Platform.OS === "web"
       ? browserStorage()?.getItem(key)
-      : await SecureStore.getItemAsync(key);
+      : await AsyncStorage.getItem(key);
     return value === "activated";
   } catch {
     return false;
@@ -27,5 +27,5 @@ export async function saveLocalFeatureActivation(feature: FeatureAuthorizationId
     storage.setItem(key, "activated");
     return;
   }
-  await SecureStore.setItemAsync(key, "activated");
+  await AsyncStorage.setItem(key, "activated");
 }

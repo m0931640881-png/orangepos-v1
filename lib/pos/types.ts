@@ -80,6 +80,7 @@ export type Employee = {
   id: string;
   employeeNumber: string;
   name: string;
+  email?: string;
   active?: boolean;
   role?: EmployeeRole;
   payScheme?: "hourly" | "monthly";

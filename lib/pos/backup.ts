@@ -274,7 +274,7 @@ const stateSchema = z.object({
       totalAmount: amount,
     }).strict()).max(10000).optional(),
   }).strict()).max(100000).optional(),
-  employees: z.array(z.object({ id, employeeNumber: z.string().min(1).max(100), name: z.string().min(1).max(200), active: z.boolean().optional(), role: employeeRoleSchema.optional() }).strict()).max(1000).optional(),
+  employees: z.array(z.object({ id, employeeNumber: z.string().min(1).max(100), name: z.string().min(1).max(200), email: z.string().max(320).optional(), active: z.boolean().optional(), role: employeeRoleSchema.optional() }).strict()).max(1000).optional(),
   attendanceRecords: z.array(z.object({ id, employeeId: id, clockIn: z.string().datetime(), clockOut: z.string().datetime().optional() }).strict()).max(1000000).optional(),
   auditEvents: z.array(auditEventSchema).max(1000000).optional(),
   activeQrOrderId: id.optional(),

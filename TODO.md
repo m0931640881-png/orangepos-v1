@@ -479,3 +479,23 @@
 - [x] Package, Expo config and Android version are 1.0.34 / versionCode 34. `pnpm check` passed; focused credentials/printer/shift/routing Vitest passed (50/50); `git diff --check` passed. `.github/workflows/build-apk.yml` SHA-256 remains `49fb75f89ce5e1f8b2e57209533720bb703f15be242edd72499edc17ea2f4a34`.
 - [ ] Full `pnpm test` currently reports 13 failing assertions, 398 passed and 1 skipped across 4 files (412 total); the focused credential/printer/report/routing suite passes. Failures include the existing source-contract tests under `tests/pos.store-revocation.test.ts` that still expect Firebase/PeerJS code patterns; this task did not rewrite those unrelated contracts.
 - [ ] No Gradle/APK build was run in this task. Android tablet login, actual printer encoding/output/cutting, and timing have not been physically verified. GitHub Actions status is pending the source push.
+
+
+## v1.0.35 授權碼優先登入與店長 PIN／薪資管理（2026-12-07）
+- [ ] 保留主機本機離線授權碼公式不變：依「月日 × 星期幾」計算（例如 12 月 7 日星期一：1207 × 1 = 1207）；首次安裝若尚無店名及店主 PIN，畫面只顯示授權碼輸入，不強制要求建立店家資料／店主 PIN。授權成功後直接進入點餐主畫面，提供臨時店主權限並使電子發票、同 Wi‑Fi 掃碼點餐可開啟。
+- [ ] 啟動必須等待本機 AsyncStorage／SQLite 完整 hydration 後才判斷路由。未完成店家資訊及店主 PIN 設定時，每次啟動仍要求當日授權碼；在帳號管理儲存店名與 4 位店主 PIN 後，往後啟動直接顯示員工／店主 PIN 登入。授權碼／PIN 驗證成功後先 await 本機 session 寫入再更新全域畫面，0.5 秒內完成；背景 Firebase 同步以非同步 try/catch 處理，遠端 auth／監聽器不得清除已驗證本機 session。
+- [ ] 進入員工打卡管理、考勤紀錄或薪資設定先要求店長／店主 4 位 PIN；未設定店主 PIN 時可進入並提示至帳號管理設定。離開相關頁面自動上鎖；未解鎖時員工月薪／時薪、總工時及薪資明細遮蔽為 `****`，不得修改時薪、月薪或打卡時間。員工基本資料新增選填 Email。
+- [ ] 新增薪資計算分頁：日期預設本月 1 日至今日，可切換上月或自訂日期；可選員工。配對區間內上下班紀錄，計算出勤天數、總工作時數（四捨五入至 0.1 小時）及每日打卡明細。時薪制以總工時×設定時薪四捨五入至整數；月薪制帶入月薪；可輸入加班費／獎金、請假／其他扣款、備註並即時顯示實發薪資。
+- [ ] 「列印薪資單」透過既有 ESC/POS 原生文字 bytes 路徑列印 80 mm／42 格純文字，不得使用 Bitmap／GS v 0。內容含店名、薪資明細標題、期間、員工姓名／工號、計薪方式／單價、出勤天數／工時、基本薪資、獎金／扣款、實發薪資、員工簽收欄與切紙指令。
+- [ ] 「發送 Email」預填員工 Email；空白時允許輸入收件者；產生含店名、月份及員工姓名的主旨與完整薪資明細，使用 `mailto:` 開啟郵件 App；若不可用，透過系統分享分享薪資單並提示明細已複製。
+- [ ] 更新版本為 1.0.35／Android versionCode 35，更新相關測試；保留 `.github/workflows/build-apk.yml` 原樣，只提交本次必要檔案，完成檢查後推送至私人倉庫 `m0931640881-png/orangepos-v1` 的 `main`。
+- [ ] 不在沙盒聲稱已完成平板實機驗收或實體薪資單列印；報告型別檢查、單元測試、原生建置及 GitHub Actions 結果時各自分開說明。
+
+### 使用者補充：功能分別授權、不得常開（覆蓋前述臨時解鎖要求）
+- [ ] 授權碼登入只開放基本點餐，不再臨時解鎖電子發票或 Wi‑Fi 掃碼點餐；使用這兩項功能仍須完成其各自既有授權流程。
+- [ ] 員工打卡首次使用亦須先完成授權；不得因 POS 本機授權碼登入或臨時店主權限而自動略過。
+- [ ] 電子發票、Wi‑Fi 掃碼及員工打卡不得被永久常開或持續繞過授權；每次進入功能均須遵循目前既有的授權狀態／驗證設計，不改寫既有授權碼公式。
+- [ ] 上述分別授權要求必須落實為使用者可見的功能鎖定畫面／提示及清楚的授權操作入口，不能只留在開發者待辦或內部提醒；未授權時不得進入功能，授權成功後亦不得由 POS 登入流程自動代開其他功能。
+
+### 最新畫面文字要求（覆蓋先前要求顯示引導提示的條目）
+- [ ] 使用者介面不得顯示教學、設定提醒、試用提示或任何操作邏輯說明。授權碼主畫面僅保留輸入授權碼所需控制項；進階模組未授權時僅顯示必要的「需授權」狀態及授權輸入流程，不顯示「請先設定店名／PIN」等引導文案。

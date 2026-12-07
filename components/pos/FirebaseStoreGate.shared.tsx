@@ -7,7 +7,7 @@ import { getOrCreateDeviceId } from "@/lib/pos/device-id";
 import { withTimeout } from "@/lib/pos/timeout";
 import { clearLocalFirebaseStoreInfo, clearPendingMenuSync, clearPendingStoreLogin, queueStoreRegistration, readLocalFirebaseStoreInfo, readPendingMenuSync, readPendingStoreLogin, readPendingStoreRegistrations, readStoreMenuCache, removePendingStoreRegistration, removeStoreMenuCache, saveLocalFirebaseStoreInfo, savePendingMenuSync, savePendingStoreLogin, saveStoreMenuCache, type LocalFirebaseStoreInfo, type PendingStoreLogin, type PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
 import { isDateAuthorizationCodeValid } from "@/lib/pos/license-code";
-import { saveLocalActivation } from "@/lib/pos/license";
+import { hasLocalActivation, saveLocalActivation } from "@/lib/pos/license";
 import { resetLocalDatabaseForStore, saveLocalState, setActiveLocalBranchId } from "@/lib/pos/database";
 import type { PosState } from "@/lib/pos/types";
 import { isExternalRoute } from "@/lib/pos/browser-route";
@@ -31,6 +31,8 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   const [storeName, setStoreName] = useState(""), [username, setUsername] = useState(""), [password, setPassword] = useState(""), [authorizationCode, setAuthorizationCode] = useState("");
   const [deviceId, setDeviceId] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [cloudOnline, setCloudOnline] = useState(false), [hydrating, setHydrating] = useState(true), [sessionVerified, setSessionVerified] = useState(true);
+  const [localLicenseChecked, setLocalLicenseChecked] = useState(false), [localLicenseActive, setLocalLicenseActive] = useState(false);
+  useEffect(() => { let mounted = true; void hasLocalActivation().then((value) => { if (mounted) { setLocalLicenseActive(value); setLocalLicenseChecked(true); } }); return () => { mounted = false; }; }, []);
   const cloudRef = useRef(false), generationRef = useRef(0), sessionRevisionRef = useRef(0), revokedRef = useRef(false);
   const pendingLoginRef = useRef<(PendingStoreLogin & { attempt: number; verifiedRecord?: FirebaseStoreRecord }) | null>(null);
   const pendingLoginReadyRef = useRef(false), pendingLoginInFlightRef = useRef(false);
@@ -360,7 +362,8 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     },
   }) : null, [store, menu, cloudOnline, sessionVerified, syncLocalMenu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout]);
   if (external) return <>{children}</>;
-  if (!store && hydrating) return <View style={s.root}><Text style={s.status}>正在載入本機商家 session…</Text></View>;
+  if (!store && (hydrating || !localLicenseChecked)) return <View style={s.root}/>;
+  if (!store && localLicenseActive) return <SessionContext.Provider value={null}><View style={{ flex: 1 }}>{children}</View></SessionContext.Provider>;
   if (!store) return <View style={s.root}>
     <View style={s.card}>
       <Text style={s.title}>商家系統登入</Text>

@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import * as SecureStore from "expo-secure-store";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export { getAuthorizationDateLabel, getDateAuthorizationCode } from "./license-code";
 
@@ -14,7 +14,7 @@ export async function hasLocalActivation(): Promise<boolean> {
   try {
     const value = Platform.OS === "web"
       ? browserStorage()?.getItem(ACTIVATION_KEY)
-      : await SecureStore.getItemAsync(ACTIVATION_KEY);
+      : await AsyncStorage.getItem(ACTIVATION_KEY);
     return value === "activated";
   } catch {
     return false;
@@ -28,5 +28,5 @@ export async function saveLocalActivation(): Promise<void> {
     storage.setItem(ACTIVATION_KEY, "activated");
     return;
   }
-  await SecureStore.setItemAsync(ACTIVATION_KEY, "activated");
+  await AsyncStorage.setItem(ACTIVATION_KEY, "activated");
 }
