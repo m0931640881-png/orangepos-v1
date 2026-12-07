@@ -63,7 +63,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     }
   });
 
-  it("80 mm 所有列不逾 48 格，店名為 2x2 粗體，報表標題為 1x2 粗體置中", () => {
+  it("80 mm 所有列不逾 42 格，店名為 2x2 粗體，報表標題為等比例放大粗體置中", () => {
     const decoded = decodeBig5(
       buildShiftReport(createShiftReportSample(), { paperWidth: 80 }),
     );
@@ -71,21 +71,21 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     const contentLines = visibleLines(decoded);
     expect(contentLines.length).toBeGreaterThan(20);
     for (const line of contentLines)
-      expect(displayWidth(line)).toBeLessThanOrEqual(48);
+      expect(displayWidth(line)).toBeLessThanOrEqual(42);
 
     const titleIndex = rawLines.findIndex((line) =>
       line.includes("【交接班結算報表】"),
     );
     expect(rawLines[0]).toMatch(/^\x1b@\x1c&/);
     expect(rawLines[0]).toContain("\x1d!\x11\x1bE\x01");
-    expect(rawLines[titleIndex]).toContain("\x1d!\x10\x1bE\x01");
+    expect(rawLines[titleIndex]).toContain("\x1d!\x11\x1bE\x01");
     expect(rawLines[titleIndex]).toMatch(/\x1ba\x01/);
     expect(rawLines[titleIndex].indexOf("【交接班結算報表】")).toBeGreaterThan(
       0,
     );
   });
 
-  it("金額欄右貼齊，付款與錢箱細項用標準字，淨額及應有現金用 1x2 粗體", () => {
+  it("金額欄右貼齊，付款與錢箱細項用標準字，淨額及應有現金保持標準比例粗體", () => {
     const decoded = decodeBig5(buildShiftReport(createShiftReportSample()));
     const lines = decoded.split("\n");
     for (const amount of [
@@ -102,17 +102,17 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       expect(line, `missing ${amount}`).toBeTruthy();
       const visible = visibleText(line!);
       expect(visible.endsWith(amount)).toBe(true);
-      expect(displayWidth(visible)).toBeLessThanOrEqual(48);
+      expect(displayWidth(visible)).toBeLessThanOrEqual(42);
     }
     for (const value of ["$7,500", "$3,120", "$1,700", "$3,000"]) {
       const line = lines.find((candidate) => candidate.includes(value))!;
-      expect(line).not.toContain("\x1d!\x10\x1bE\x01");
+      expect(line).not.toContain("\x1d!\x00\x1bE\x01");
     }
     expect(lines.find((line) => line.includes("$10,300"))).toContain(
-      "\x1d!\x10\x1bE\x01",
+      "\x1d!\x00\x1bE\x01",
     );
     expect(lines.find((line) => line.includes("$12,320"))).toContain(
-      "\x1d!\x10\x1bE\x01",
+      "\x1d!\x00\x1bE\x01",
     );
     expect(lines.find((line) => line.includes("-$350"))).toContain(
       "折扣與折讓",
@@ -138,7 +138,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(decoded).toContain("電話預訂");
     expect(decoded).toContain("$330");
     expect(
-      visibleLines(decoded).every((line) => displayWidth(line) <= 48),
+      visibleLines(decoded).every((line) => displayWidth(line) <= 42),
     ).toBe(true);
   });
 
@@ -169,7 +169,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(decoded).not.toContain("偽造");
     expect(decoded).not.toContain("\t");
     expect(
-      visibleLines(decoded).every((line) => displayWidth(line) <= 48),
+      visibleLines(decoded).every((line) => displayWidth(line) <= 42),
     ).toBe(true);
   });
 
@@ -197,19 +197,19 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
         titleSize: "doubleHeight",
       }),
     );
-    expect(visibleLines(normal).every((line) => displayWidth(line) <= 48)).toBe(
+    expect(visibleLines(normal).every((line) => displayWidth(line) <= 42)).toBe(
       true,
     );
     const shiftLine = doubleWidth
       .split("\n")
       .find((line) => line.includes("SH-20261203-01"))!;
-    expect(shiftLine).toContain("\x1d!\x01");
-    expect(doubleWidth.split("\n")[0]).toContain("\x1d!\x10\x1bE\x01");
+    expect(shiftLine).toContain("\x1d!\x00");
+    expect(doubleWidth.split("\n")[0]).toContain("\x1d!\x00\x1bE\x01");
   });
 
-  it("交接班報表套用自訂 ESC/POS 行距，倍高列加倍並在列後與結尾復原", () => {
+  it("交接班報表套用自訂 ESC/POS 行距，字型維持等比例並在列後與結尾復原", () => {
     const decoded = decodeBig5(buildShiftReport(createShiftReportSample(), { lineSpacingDots: 28 }));
-    expect(decoded).toContain("\x1b3\x38\x1ba\x01\x1d!\x10");
+    expect(decoded).toContain("\x1b3\x38\x1ba\x01\x1d!\x11");
     expect(decoded).toContain("\x1b3\x1c\x1ba\x00\x1d!\x00");
     expect(decoded).toContain("\x1b2");
     expect(decoded.endsWith("\x1b2\x1bd\x03\x1dV\x42\x00")).toBe(true);

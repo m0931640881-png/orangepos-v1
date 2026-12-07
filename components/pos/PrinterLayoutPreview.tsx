@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { Platform, Text, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
-import { Buffer } from "buffer";
+import { useMemo, useState } from "react";
+import { Text, View } from "react-native";
 import { formatPrinterJob, formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { decodeBig5 } from "@/lib/pos/big5-codec";
 import { decodeGBK } from "@/lib/pos/gbk-codec";
 import { getEscPosPreviewLineHeight, getEscPosPreviewMetrics, shouldStackPrinterPreviewCards } from "@/lib/pos/printer-preview-metrics";
-import { previewEscPosRaster } from "@/modules/orangepos-printer/src";
 import type { EscPosFontSize, MerchantProfile, PrinterBatchJob, PrinterOrderSource, PrinterProfile } from "@/lib/pos/types";
 
 const ink = "#302C28";
@@ -115,39 +112,6 @@ function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
   });
 }
 
-type RasterImage = { width: number; height: number; path: string };
-function parseRasterBytes(bytes: Uint8Array): RasterImage | null {
-  let x = 0;
-  let totalHeight = 0;
-  let imageWidth = 0;
-  let path = "";
-  while (x + 8 <= bytes.length) {
-    if (bytes[x] !== 0x1d || bytes[x + 1] !== 0x76 || bytes[x + 2] !== 0x30) { x++; continue; }
-    const rowBytes = bytes[x + 4]! | (bytes[x + 5]! << 8);
-    const height = bytes[x + 6]! | (bytes[x + 7]! << 8);
-    const dataStart = x + 8;
-    const dataLength = rowBytes * height;
-    if (!rowBytes || !height || dataStart + dataLength > bytes.length) return null;
-    imageWidth = Math.max(imageWidth, rowBytes * 8);
-    for (let row = 0; row < height; row++) {
-      let runStart = -1;
-      for (let col = 0; col <= rowBytes * 8; col++) {
-        const value = col < rowBytes * 8 ? bytes[dataStart + row * rowBytes + Math.floor(col / 8)]! : 0;
-        const isInk = col < rowBytes * 8 && (value & (0x80 >> (col & 7))) !== 0;
-        if (isInk && runStart < 0) runStart = col;
-        if (!isInk && runStart >= 0) {
-          const runWidth = col - runStart;
-          path += `M${runStart} ${totalHeight + row}h${runWidth}v1h-${runWidth}z`;
-          runStart = -1;
-        }
-      }
-    }
-    totalHeight += height;
-    x = dataStart + dataLength;
-  }
-  return totalHeight && imageWidth ? { width: imageWidth, height: totalHeight, path } : null;
-}
-
 function EscPosSlipPreview({
   job,
   title,
@@ -166,40 +130,18 @@ function EscPosSlipPreview({
   const paperScale = displayedPaperWidth / maxPaperWidth;
   const marginSpaces = Math.max(0, Math.min(6, job.profile.receiptLeftMarginSpaces ?? 0));
   const feedLines = Math.max(0, Math.min(5, job.profile.receiptTopFeedLines ?? 0));
-  const columns = paper === 58 ? 32 : 48;
+  const columns = paper === 58 ? 32 : 42;
   const columnWidth = ((maxPaperWidth - 24) / columns) * paperScale;
-  const formatted = useMemo(() => formatPrinterJob(job, PREVIEW_DATE), [job]);
   const textBytes = useMemo(() => formatPrinterJobBytes(job, PREVIEW_DATE), [job]);
   const decoded = useMemo(
     () => job.profile.fontMode === "simplified-gbk" ? decodeGBK(textBytes) : decodeBig5(textBytes),
     [job.profile.fontMode, textBytes],
   );
   const lines = useMemo(() => parseEscPos(decoded, marginSpaces), [decoded, marginSpaces]);
-  const [rasterImage, setRasterImage] = useState<RasterImage | null>(null);
-  const [rasterNotice, setRasterNotice] = useState("");
-  useEffect(() => {
-    let current = true;
-    setRasterImage(null);
-    setRasterNotice("");
-    if (job.profile.fontMode !== "raster" || Platform.OS !== "android") return () => { current = false; };
-    previewEscPosRaster(formatted, paper)
-      .then((base64) => {
-        if (current) setRasterImage(parseRasterBytes(Uint8Array.from(Buffer.from(base64, "base64"))));
-      })
-      .catch((error: unknown) => {
-        if (current) setRasterNotice(error instanceof Error ? error.message : String(error));
-      });
-    return () => { current = false; };
-  }, [formatted, job.profile.fontMode, paper]);
-
   return <View style={{ width: stacked ? "100%" : "50%", minWidth: 0, alignItems: "center", gap: 5 }}>
     <Text allowFontScaling={false} style={{ alignSelf: "stretch", color: ink, textAlign: "center", fontSize: 10, fontWeight: "900" }}>{title}</Text>
     <View style={{ width: displayedPaperWidth, maxWidth: "100%", minHeight: 210, borderWidth: 1, borderColor: "#DED9D1", borderRadius: 4, backgroundColor: "#FFF", paddingTop: 10 * paperScale + feedLines * 14 * paperScale, paddingBottom: 42 * paperScale, paddingLeft: 12 * paperScale + marginSpaces * columnWidth, paddingRight: 12 * paperScale, overflow: "hidden", elevation: 1 }}>
-      {rasterImage?.path ? (
-        <Svg width="100%" height={rasterImage.height * (displayedPaperWidth / rasterImage.width)} viewBox={`0 0 ${rasterImage.width} ${rasterImage.height}`} preserveAspectRatio="none">
-          <Path d={rasterImage.path} fill={ink} />
-        </Svg>
-      ) : lines.map((line, index) => {
+      {lines.map((line, index) => {
         const lineScaleY = Math.max(1, ...line.runs.map((run) => getEscPosPreviewMetrics(run.size).rowHeightScale));
         const lineScaleX = Math.max(1, ...line.runs.map((run) => getEscPosPreviewMetrics(run.size).fontScaleX));
         const blockScaleY = lineScaleY / lineScaleX;
@@ -218,7 +160,6 @@ function EscPosSlipPreview({
         </View>;
       })}
     </View>
-    {job.profile.fontMode === "raster" && Platform.OS === "android" && !rasterImage ? <Text allowFontScaling={false} style={{ color: safeRed, fontSize: 8, textAlign: "center" }}>{rasterNotice || "正在解析原生 GS v 0 點陣預覽…"}</Text> : null}
   </View>;
 }
 

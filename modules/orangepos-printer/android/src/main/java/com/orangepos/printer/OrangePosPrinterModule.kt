@@ -1,11 +1,6 @@
 package com.orangepos.printer
 
 import android.app.PendingIntent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
@@ -211,10 +206,6 @@ class OrangePosPrinterModule : Module() {
       }
     }
 
-    AsyncFunction("previewEscPosRaster") { payload: String, paperWidth: Int ->
-      Base64.encodeToString(rasterizeEscPos(payload, paperWidth), Base64.NO_WRAP)
-    }
-
     AsyncFunction("printBatch") { jobs: List<Map<String, Any>>, promise: Promise ->
       if (jobs.size > 100) { promise.reject("E_BATCH_TOO_LARGE", "單次最多派送 100 台出單機。", null); return@AsyncFunction }
       ioScope.launch {
@@ -241,24 +232,15 @@ class OrangePosPrinterModule : Module() {
                     val fontMode = profile["fontMode"] as? String ?: "traditional-big5"
                     val payloadBase64 = job["payloadBase64"] as? String
                     val formattedPayload = job["payload"] as? String
-                    val bytes = when {
-                      mode != "tspl" && fontMode == "raster" -> rasterizeEscPos(
-                        formattedPayload ?: throw IllegalArgumentException("點陣列印缺少 formatter 產生的文字 payload。"),
-                        (profile["paperWidth"] as? Number)?.toInt() ?: 80,
-                      )
-                      payloadBase64 != null -> decodePrinterPayload(payloadBase64)
-                      else -> {
-                        // Compatibility fallback for older JS bundles; current batches pass exact encoded bytes.
-                        val legacyPayload = formattedPayload ?: throw IllegalArgumentException("列印任務缺少 formatter 產生的 payload bytes。")
-                        when (mode) {
-                          "tspl" -> legacyPayload.toByteArray(big5)
-                          else -> when (fontMode) {
-                            "traditional-big5" -> legacyPayload.toByteArray(big5)
-                            "simplified-gbk" -> legacyPayload.toByteArray(Charset.forName("GBK"))
-                            "raster" -> rasterizeEscPos(legacyPayload, (profile["paperWidth"] as? Number)?.toInt() ?: 80)
-                            else -> throw IllegalArgumentException("不支援的字體模式：$fontMode")
-                          }
-                        }
+                    val bytes = if (payloadBase64 != null) {
+                      decodePrinterPayload(payloadBase64)
+                    } else {
+                      // Compatibility fallback: keep the formatter's ESC/POS command stream as text bytes.
+                      val legacyPayload = formattedPayload ?: throw IllegalArgumentException("列印任務缺少 formatter 產生的 payload bytes。")
+                      when {
+                        mode == "tspl" || fontMode == "traditional-big5" -> legacyPayload.toByteArray(big5)
+                        fontMode == "simplified-gbk" -> legacyPayload.toByteArray(Charset.forName("GBK"))
+                        else -> throw IllegalArgumentException("不支援的字體模式：$fontMode")
                       }
                     }
                     if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
@@ -287,149 +269,6 @@ class OrangePosPrinterModule : Module() {
       bluetoothSockets.clear()
       ioScope.cancel()
     }
-  }
-
-  private fun rasterizeEscPos(payload: String, paperWidth: Int): ByteArray {
-    require(paperWidth == 58 || paperWidth == 80) { "紙寬必須是 58 或 80 mm。" }
-    val widthDots = if (paperWidth == 58) 384 else 576
-    val rowBytes = widthDots / 8
-    val output = java.io.ByteArrayOutputStream()
-    val text = StringBuilder()
-    var alignment = 0
-    var bold = false
-    var widthScale = 1
-    var heightScale = 1
-    var lineSpacingDots = 36
-
-    fun appendBytes(bytes: ByteArray) {
-      if (output.size() + bytes.size > maxPayload) throw IllegalArgumentException("光柵列印資料超過 4 MiB 上限。")
-      output.write(bytes)
-    }
-
-    fun renderLine() {
-      val lineText = text.toString()
-      val lineHeight = maxOf(lineSpacingDots, 36 * heightScale).coerceAtLeast(1)
-      val bitmap = Bitmap.createBitmap(widthDots, lineHeight, Bitmap.Config.ARGB_8888)
-      try {
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.WHITE)
-        if (lineText.isNotEmpty()) {
-          val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            color = Color.BLACK
-            textSize = 24f * heightScale
-            textScaleX = widthScale.toFloat()
-            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
-          }
-          val metrics = paint.fontMetrics
-          val baseline = (lineHeight - metrics.ascent - metrics.descent) / 2f
-          val measured = paint.measureText(lineText)
-          val x = when (alignment) {
-            1 -> (widthDots - measured) / 2f
-            2 -> widthDots - measured
-            else -> 0f
-          }
-          canvas.drawText(lineText, x, baseline, paint)
-        }
-
-        val pixels = IntArray(widthDots * lineHeight)
-        bitmap.getPixels(pixels, 0, widthDots, 0, 0, widthDots, lineHeight)
-        val raster = ByteArray(rowBytes * lineHeight)
-        for (y in 0 until lineHeight) {
-          for (x in 0 until widthDots) {
-            val pixel = pixels[y * widthDots + x]
-            val luminance = (Color.red(pixel) * 299 + Color.green(pixel) * 587 + Color.blue(pixel) * 114) / 1000
-            if (luminance < 160) {
-              val offset = y * rowBytes + x / 8
-              raster[offset] = (raster[offset].toInt() or (0x80 ushr (x and 7))).toByte()
-            }
-          }
-        }
-        val header = byteArrayOf(
-          0x1d, 0x76, 0x30, 0,
-          (rowBytes and 0xff).toByte(), ((rowBytes ushr 8) and 0xff).toByte(),
-          (lineHeight and 0xff).toByte(), ((lineHeight ushr 8) and 0xff).toByte(),
-        )
-        appendBytes(header)
-        appendBytes(raster)
-      } finally {
-        bitmap.recycle()
-      }
-      text.setLength(0)
-    }
-
-    var index = 0
-    while (index < payload.length) {
-      when (val character = payload[index]) {
-        '\u001b' -> {
-          if (index + 1 >= payload.length) { index++; continue }
-          when (payload[index + 1]) {
-            '@' -> {
-              if (text.isNotEmpty()) renderLine()
-              appendBytes(byteArrayOf(0x1b.toByte(), '@'.code.toByte()))
-              alignment = 0
-              bold = false
-              widthScale = 1
-              heightScale = 1
-              lineSpacingDots = 36
-              index += 2
-            }
-            '!' -> index = minOf(payload.length, index + 3)
-            '3' -> {
-              if (index + 2 < payload.length) lineSpacingDots = payload[index + 2].code
-              index = minOf(payload.length, index + 3)
-            }
-            '2' -> { lineSpacingDots = 36; index += 2 }
-            'a' -> {
-              alignment = if (index + 2 < payload.length) payload[index + 2].code.coerceIn(0, 2) else 0
-              index = minOf(payload.length, index + 3)
-            }
-            'E' -> {
-              bold = index + 2 < payload.length && payload[index + 2].code != 0
-              index = minOf(payload.length, index + 3)
-            }
-            'd' -> {
-              if (text.isNotEmpty()) renderLine()
-              if (index + 2 < payload.length) {
-                appendBytes(byteArrayOf(0x1b.toByte(), 'd'.code.toByte(), payload[index + 2].code.toByte()))
-              }
-              index = minOf(payload.length, index + 3)
-            }
-            else -> index += 2
-          }
-        }
-        '\u001d' -> {
-          if (index + 1 >= payload.length) { index++; continue }
-          when (payload[index + 1]) {
-            '!' -> {
-              if (index + 2 < payload.length) {
-                val size = payload[index + 2].code
-                widthScale = ((size ushr 4) and 0x0f) + 1
-                heightScale = (size and 0x0f) + 1
-              }
-              index = minOf(payload.length, index + 3)
-            }
-            'V' -> {
-              if (text.isNotEmpty()) renderLine()
-              val mode = payload.getOrNull(index + 2)
-              val hasCutLength = mode == 'A' || mode == 'B'
-              val end = minOf(payload.length, index + if (hasCutLength) 4 else 3)
-              appendBytes(payload.substring(index, end).map { it.code.toByte() }.toByteArray())
-              index = end
-            }
-            else -> index += 2
-          }
-        }
-        '\u001c' -> index += if (payload.getOrNull(index + 1) == '&') 2 else 1
-        '\n' -> { renderLine(); index++ }
-        '\r' -> index++
-        else -> {
-          if (character.code >= 0x20 || character == '\t') text.append(character)
-          index++
-        }
-      }
-    }
-    if (text.isNotEmpty()) renderLine()
-    return output.toByteArray()
   }
 
   private fun profileToTarget(profile: Map<String, Any>): Map<String, Any> {

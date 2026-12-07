@@ -71,3 +71,25 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
     return [request];
   });
 }
+
+export function selectPrinterForPickupTicket(profiles: readonly PrinterProfile[], printerId: string): PrinterProfile | undefined {
+  return profiles.find((profile) => profile.id === printerId && profile.enabled !== false && profile.mode === "escpos");
+}
+
+export function createPickupTicketJob(order: Order, profile: PrinterProfile, storeName?: string, storePhone?: string, storeAddress?: string): PrinterBatchJob {
+  return {
+    id: `pickup-ticket:${order.id}:${profile.id}`,
+    profile: { ...profile, paperWidth: 80, fontMode: "traditional-big5", printFullOrder: false },
+    order: {
+      id: order.id, number: order.number, createdAt: order.createdAt, mode: order.mode,
+      ...(order.tableName ? { tableName: order.tableName } : {}),
+      ...(order.pickupNumber ? { pickupNumber: order.pickupNumber } : {}),
+      note: order.note, received: order.received, change: order.change, totalAmount: order.subtotal,
+      ...(storeName?.trim() ? { storeName: storeName.trim() } : {}),
+      ...(storePhone?.trim() ? { storePhone: storePhone.trim() } : {}),
+      ...(storeAddress?.trim() ? { storeAddress: storeAddress.trim() } : {}),
+    },
+    lines: order.lines.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) })),
+    printFullOrder: false, ticketType: "pickup-ticket",
+  };
+}

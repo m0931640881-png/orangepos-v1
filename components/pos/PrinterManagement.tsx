@@ -1,5 +1,5 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Platform, Switch, Text, TextInput, View } from "react-native";
 import type { TextInputProps } from "react-native";
 import type {
@@ -48,6 +48,9 @@ type Props = {
   categories: Category[];
   merchantProfile?: MerchantProfile;
   onSave: (profiles: PrinterProfile[]) => Promise<void>;
+  pickupTicketAutoPrint?: boolean;
+  pickupTicketPrinterId?: string;
+  onSavePickupTicketSettings: (enabled: boolean, printerId: string) => Promise<void>;
 };
 const C = {
   ink: "#292724",
@@ -233,11 +236,25 @@ function createTestJob(
   };
 }
 
+function createPickupTicketTestJob(
+  profile: PrinterProfile,
+  merchantProfile?: MerchantProfile,
+): PrinterBatchJob {
+  return {
+    ...createTestJob(profile, merchantProfile),
+    id: `pickup-ticket-test:${profile.id}:${Date.now()}`,
+    ticketType: "pickup-ticket",
+  };
+}
+
 export function PrinterManagement({
   profiles,
   categories,
   merchantProfile,
   onSave,
+  pickupTicketAutoPrint,
+  pickupTicketPrinterId,
+  onSavePickupTicketSettings,
 }: Props) {
   const [draft, setDraft] = useState<PrinterProfile | null>(null);
   const [layoutExpanded, setLayoutExpanded] = useState(true);
@@ -248,6 +265,20 @@ export function PrinterManagement({
   const [delegatePickerId, setDelegatePickerId] = useState<string | null>(null);
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
   const [numericText, setNumericText] = useState<Record<string, string>>({});
+  const [pickupTicketEnabled, setPickupTicketEnabled] = useState(pickupTicketAutoPrint === true);
+  const [pickupTicketProfileId, setPickupTicketProfileId] = useState(pickupTicketPrinterId ?? "");
+  useEffect(() => {
+    setPickupTicketEnabled(pickupTicketAutoPrint === true);
+  }, [pickupTicketAutoPrint]);
+  useEffect(() => {
+    setPickupTicketProfileId(pickupTicketPrinterId ?? "");
+  }, [pickupTicketPrinterId]);
+  const enabledEscPosProfiles = profiles.filter(
+    (profile) => profile.enabled !== false && profile.mode === "escpos",
+  );
+  const selectedPickupTicketProfile = enabledEscPosProfiles.find(
+    (profile) => profile.id === pickupTicketProfileId,
+  );
   const patch = (p: Partial<PrinterProfile>) =>
     setDraft((d) => (d ? { ...d, ...p } : d));
   const updateLineVisibility = <Section extends keyof PrinterLineVisibility,>(
@@ -283,6 +314,20 @@ export function PrinterManagement({
   };
   const fail = (e: unknown) =>
     setNotice(e instanceof Error ? e.message : String(e));
+  const savePickupTicketSettings = async (enabled: boolean, printerId: string) => {
+    setBusy(true);
+    setNotice("");
+    try {
+      await onSavePickupTicketSettings(enabled, printerId);
+      setPickupTicketEnabled(enabled);
+      setPickupTicketProfileId(printerId);
+      setNotice("叫號單設定已保存。");
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
   const runScan = async (kind: "bluetooth" | "usb") => {
     setBusy(true);
     setNotice("");
@@ -461,6 +506,40 @@ export function PrinterManagement({
         Alert.alert("測試列印失敗", fullError, [
           { text: "確定", style: "default" },
         ]);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const runPickupTicketTestPrint = async () => {
+    const profile = selectedPickupTicketProfile;
+    if (!profile) {
+      setNotice("請先選擇一台已啟用的 ESC/POS 出單機，再測試列印叫號單。");
+      return;
+    }
+    try {
+      if (Platform.OS !== "android")
+        throw new Error("原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。");
+      if (profile.connection === "network") {
+        if (!profile.host?.trim()) throw new Error("所選出單機尚未設定 IP 位址。");
+      } else if (profile.connection === "bluetooth-spp") {
+        if (!profile.bluetoothAddress)
+          throw new Error("所選出單機尚未選擇已配對的藍牙設備。");
+      } else if (!profile.usbDeviceId) {
+        throw new Error("所選出單機尚未選擇 USB 設備並授予權限。");
+      }
+      setBusy(true);
+      const job = createPickupTicketTestJob(profile, merchantProfile);
+      const result = (await printPrinterBatch([job]))[0];
+      if (!result?.success)
+        throw new Error(result?.error ?? "叫號單測試列印傳輸失敗，沒有收到原生模組結果。");
+      Alert.alert(
+        "叫號單測試資料已送出",
+        `已傳送 ${result.bytesWritten ?? 0} bytes。資料寫入傳輸通道不代表印表機已實際出紙，請檢查紙張與版面。`,
+      );
+    } catch (error) {
+      const fullError = error instanceof Error ? error.toString() : String(error);
+      if (Platform.OS === "web") window.alert(fullError);
+      else Alert.alert("叫號單測試列印失敗", fullError, [{ text: "確定", style: "default" }]);
     } finally {
       setBusy(false);
     }
@@ -963,6 +1042,89 @@ export function PrinterManagement({
               setDraft(initial());
             },
             true,
+          )}
+        </View>
+      </View>
+      <View
+        style={{
+          padding: 12,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor: C.line,
+          backgroundColor: "#FFFEFC",
+          gap: 9,
+        }}
+      >
+        <View>
+          <Text style={{ color: C.ink, fontSize: 12, fontWeight: "900" }}>
+            叫號單（取餐號碼單）
+          </Text>
+          <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>
+            結帳時自動列印取餐號碼單；僅可指定已啟用的 ESC/POS 出單機。
+          </Text>
+        </View>
+        <View
+          style={{
+            minHeight: 42,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>
+            結帳時自動列印叫號單
+          </Text>
+          <Switch
+            value={pickupTicketEnabled}
+            disabled={busy}
+            onValueChange={(enabled) => void savePickupTicketSettings(enabled, pickupTicketProfileId)}
+            trackColor={{ false: C.line, true: "#F7B69E" }}
+            thumbColor={pickupTicketEnabled ? C.orange : "#F4F3F1"}
+          />
+        </View>
+        <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
+          叫號單印表機
+        </Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {enabledEscPosProfiles.map((profile) => {
+            const selected = profile.id === pickupTicketProfileId;
+            return (
+              <FeedbackPressable
+                key={profile.id}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                onPress={() => void savePickupTicketSettings(pickupTicketEnabled, profile.id)}
+                disabled={busy}
+                style={{
+                  minHeight: 40,
+                  justifyContent: "center",
+                  paddingHorizontal: 10,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: selected ? C.orange : C.line,
+                  backgroundColor: selected ? C.pale : "white",
+                  opacity: busy ? 0.55 : 1,
+                }}
+              >
+                <Text style={{ color: selected ? C.orange : C.ink, fontSize: 10, fontWeight: "800" }}>
+                  {profile.name} · {profile.paperWidth ?? 80} mm
+                </Text>
+              </FeedbackPressable>
+            );
+          })}
+          {!enabledEscPosProfiles.length ? (
+            <Text style={{ color: C.muted, fontSize: 10 }}>
+              尚無已啟用的 ESC/POS 出單機；請先新增並啟用設備。
+            </Text>
+          ) : null}
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {btn(
+            "測試列印叫號單",
+            () => void runPickupTicketTestPrint(),
+            true,
+            !selectedPickupTicketProfile,
           )}
         </View>
       </View>

@@ -276,6 +276,8 @@ export type PrinterBatchJob = {
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
   delegatedFromName?: string;
+  ticketType?: "pickup-ticket";
+  payloadOverride?: string;
 };
 export type PendingPrinterJob = {
   id: string;
@@ -330,6 +332,8 @@ export type PosState = {
   cashDrawerCommandCount?: number;
   /** Persistent local preference; defaults to enabled for existing installations. */
   autoPrintReceipt?: boolean;
+  pickupTicketAutoPrint?: boolean;
+  pickupTicketPrinterId?: string;
   /** Electronic-invoice preferences, migrated from legacy printer settings when loading older local data. */
   einvoiceSettings?: ElectronicInvoiceSettings;
   /** Optional web-only PeerJS ordering/payment preferences persisted with the local POS state. */
@@ -481,7 +485,7 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
     const legacyItemSize: EscPosFontSize = source.receiptItemSize === "standard" || source.receiptItemSize === "doubleHeight" || source.receiptItemSize === "doubleWidthHeight" ? source.receiptItemSize : "doubleHeight";
     const legacyTitleWeight: EscPosFontWeight = source.receiptTitleWeight === "regular" ? "regular" : "bold";
     const legacyItemWeight: EscPosFontWeight = source.receiptItemWeight === "regular" ? "regular" : "bold";
-    const fontMode: PrinterFontMode = source.fontMode === "simplified-gbk" || source.fontMode === "raster" || source.fontMode === "utf8" ? source.fontMode : "traditional-big5";
+    const fontMode: PrinterFontMode = source.fontMode === "simplified-gbk" || source.fontMode === "utf8" ? source.fontMode : "traditional-big5";
     const legacyLabelSize = typeof source.labelSize === "string" ? source.labelSize.match(/^(\d{1,3})x(\d{1,3})$/) : null;
     const boundedMm = (candidate: unknown, fallback: number, max: number) =>
       typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 1 && candidate <= max ? candidate : fallback;
@@ -599,6 +603,8 @@ export function normalizePosState(state: PosState): PosState {
     printerProfiles: normalizePrinterProfiles(legacy.printerProfiles),
     pendingPrinterJobs: [],
     autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
+    pickupTicketAutoPrint: legacy.pickupTicketAutoPrint === true,
+    pickupTicketPrinterId: typeof legacy.pickupTicketPrinterId === "string" ? legacy.pickupTicketPrinterId.slice(0, 200) : "",
     einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
     peerOrderingSettings: normalizePeerOrderingSettings(state.peerOrderingSettings),
   };
@@ -625,6 +631,8 @@ export const emptyPosState: PosState = {
   printerProfiles: [],
   pendingPrinterJobs: [],
   autoPrintReceipt: true,
+  pickupTicketAutoPrint: false,
+  pickupTicketPrinterId: "",
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),
   peerOrderingSettings: createDefaultPeerOrderingSettings(),
 };

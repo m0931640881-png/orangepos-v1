@@ -52,8 +52,8 @@ export type ShiftReportFormatterConfig = ShiftReportConfig;
 
 const ESC = "\x1b";
 const GS = "\x1d";
-const DEFAULT_COLUMNS = 48;
-const EMPHASIS_COLUMNS = 24;
+const DEFAULT_COLUMNS = 42;
+const EMPHASIS_COLUMNS = 21;
 
 function charWidth(character: string): number {
   const codepoint = character.codePointAt(0) ?? 0;
@@ -159,16 +159,8 @@ function normalPair(label: string, value: string, columns: number): string {
 }
 
 function fontSizeByte(size: ShiftReportFontSize): number {
-  switch (size) {
-    case "doubleWidth":
-      return 0x01;
-    case "doubleHeight":
-      return 0x10;
-    case "doubleWidthHeight":
-      return 0x11;
-    default:
-      return 0x00;
-  }
+  // Only normal text or proportional double-width+double-height are allowed.
+  return size === "doubleWidthHeight" ? 0x11 : 0x00;
 }
 
 function bodyColumns(paperWidthMm: number, size: ShiftReportFontSize): number {
@@ -211,7 +203,8 @@ export function buildShiftReport(
     options: { align?: 0 | 1; size?: number; bold?: boolean } = {},
   ) => {
     const align = options.align ?? 0;
-    const size = options.size ?? bodySizeByte;
+    const requestedSize = options.size ?? bodySizeByte;
+    const size = requestedSize === 0x11 ? 0x11 : 0x00;
     const bold = options.bold ?? false;
     const rowSpacing = lineSpacingDots === undefined
       ? ""
@@ -227,21 +220,14 @@ export function buildShiftReport(
   const pair = (label: string, value: string) =>
     append(normalPair(label, value, columns));
   const emphasized = (label: string, value: string) =>
-    append(normalPair(label, value, columns), {
-      size: 0x10,
-      bold: true,
-    });
+    append(normalPair(label, value, columns), { size: 0x00, bold: true });
 
   // Printer reset followed immediately by the Big5-selection command.
   const output = [
     `${ESC}@\x1c&`,
     `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(lineSpacingDots * (titleSize === "doubleHeight" || titleSize === "doubleWidthHeight" ? 2 : 1))}`}${ESC}a\x01${GS}!${String.fromCharCode(fontSizeByte(titleSize))}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${GS}!\x00${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
   ];
-  append("【交接班結算報表】", {
-    align: 1,
-    size: 0x10,
-    bold: true,
-  });
+  append("【交接班結算報表】", { align: 1, size: 0x11, bold: true });
   append("=".repeat(columns));
 
   pair("班別單號", formatText(report.shiftNumber));

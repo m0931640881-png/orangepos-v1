@@ -302,6 +302,8 @@ const stateSchema = z.object({
   printerProfiles: z.array(z.union([printerProfileSchema, legacyPrinterProfileSchema])).max(100).optional(),
   pendingPrinterJobs: z.array(pendingPrinterJobSchema).max(1000).optional(),
   autoPrintReceipt: z.boolean().optional(),
+  pickupTicketAutoPrint: z.boolean().optional(),
+  pickupTicketPrinterId: z.string().max(200).optional(),
   einvoiceSettings: z.object({
     integrationMode: z.enum(["none", "turnkey", "service-center"]),
     providerName: z.string().max(200),

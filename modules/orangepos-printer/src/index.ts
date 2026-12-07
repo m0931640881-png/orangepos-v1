@@ -43,7 +43,6 @@ type PrinterNative = {
   printBatch(
     jobs: NativePrinterBatchJob[],
   ): Promise<PrinterBatchResult[]>;
-  previewEscPosRaster(payload: string, paperWidth: number): Promise<string>;
 };
 
 const Native = requireOptionalNativeModule<PrinterNative>("OrangePosPrinter");
@@ -69,8 +68,6 @@ export const sendPrinterBytes = (
   target: PrinterTarget,
   payloadBase64: string,
 ) => getNative().send(target, payloadBase64);
-export const previewEscPosRaster = (payload: string, paperWidth: number) =>
-  getNative().previewEscPosRaster(payload, paperWidth);
 export const printPrinterBatch = async (
   jobs: PrinterBatchJob[],
 ): Promise<PrinterBatchResult[]> => {
