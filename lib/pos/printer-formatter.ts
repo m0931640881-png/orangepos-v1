@@ -108,14 +108,8 @@ function horizontalScale(size: EscPosFontSize): number {
 }
 
 function fontCommand(size: EscPosFontSize): string {
-  if (size === "doubleHeight") {
-    // Font B is narrower/shorter than Font A; GS ! 0x11 scales both axes.
-    return `${ESC}M\x01${ESC}!\x00${GS}!\x11`;
-  }
-  if (size === "doubleWidthHeight") {
-    return `${ESC}M\x00${ESC}!\x30${GS}!\x11`;
-  }
-  return `${ESC}M\x00${ESC}!\x00${GS}!\x00`;
+  if (size === "doubleHeight" || size === "doubleWidthHeight") return `${GS}!\x11`;
+  return `${GS}!\x00`;
 }
 
 function scaledLine(text: string, size: EscPosFontSize, bold = false): string {
@@ -235,7 +229,7 @@ export function formatPickupTicketPayload(job: PrinterBatchJob): string {
     ...wrapped(`時間：${formatTime(job.order.createdAt)}`, "center", fontSize),
     line("-".repeat(columns), "center", fontSize),
     ...wrapped("請留意叫號取餐，謝謝光臨！", "center", fontSize),
-    "\x1b2\x1bd\x05\x1dV\x42\x00",
+    "\x1b2\x1bd\x04\x1dV\x42\x00",
   ];
   return body.join("");
 }
@@ -441,7 +435,7 @@ function formatEscPos(job: PrinterBatchJob): string {
       for (const row of wrapColumns(`備註：${note}`, noteColumns)) rowLine("kitchen", "note", row, "doubleHeight");
     }
   }
-  return `${lines.join("")}${ESC}2\x1b\x64\x05\x1d\x56\x42\x00`;
+  return `${lines.join("")}${ESC}2\x1b\x64\x04\x1d\x56\x42\x00`;
 }
 
 function safeTsplText(value: unknown, maxLength = 160): string {

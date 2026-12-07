@@ -355,26 +355,28 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       emailReport.shiftProductSales = closingShiftReport.productSales;
       await onRecordHandover(record);
       handoverSaved = true;
-      let printResult = "";
-      try {
-        printResult = await printSettlementReport(liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate));
-      } catch (error) {
-        printResult = `報表未能實體列印：${error instanceof Error ? error.message : String(error)}。`;
-      }
-      const emailResult = recipients.length
-        ? await sendHandoverEmail(emailReport, recipients)
-        : "未設定有效 Email，已略過郵件通知。";
-      const invalidResult = invalid.length ? `忽略格式不正確的 Email：${invalid.join("、")}。` : "";
-      setNotice(`交班完成，已保存本班各商品的銷售數量與金額；新班營收已從 NT$ 0 重新起算。${printResult} ${emailResult} ${invalidResult}`);
+      setBusy(false);
+      recordGuard.current = false;
+      // Release the local session immediately after the handover is durable; printing/email must not block logout.
+      onHandoverComplete?.();
+      void (async () => {
+        const printResult = await printSettlementReport(liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate));
+        const emailResult = recipients.length
+          ? await sendHandoverEmail(emailReport, recipients)
+          : "未設定有效 Email，已略過郵件通知。";
+        const invalidResult = invalid.length ? `忽略格式不正確的 Email：${invalid.join("、")}。` : "";
+        console.info(`交班報表背景工作完成：${printResult} ${emailResult} ${invalidResult}`);
+      })().catch((error) => console.warn("交接班已保存；背景列印或郵件流程失敗：", error));
     } catch (error) {
       const detail = error instanceof Error ? error.message : "未知錯誤";
       setNotice(handoverSaved
         ? `交班已完成、新班已開始，但郵件未能開啟：${detail}。請確認收件地址與裝置的郵件 App。`
         : `交班未能保存，本班營收未重置：${detail}`);
     } finally {
-      setBusy(false);
-      recordGuard.current = false;
-      if (handoverSaved) onHandoverComplete?.();
+      if (!handoverSaved) {
+        setBusy(false);
+        recordGuard.current = false;
+      }
     }
   };
 

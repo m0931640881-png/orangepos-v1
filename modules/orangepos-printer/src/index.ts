@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
-import type { PrinterBatchJob } from "@/lib/pos/types";
+import type { PrinterBatchJob, PrinterProfile } from "@/lib/pos/types";
 import { preparePrinterBatch } from "@/lib/pos/printer-formatter";
 import {
   toNativePrinterBatchJobs,
@@ -64,30 +64,101 @@ export const checkBluetoothPrinter = (address: string) =>
   getNative().checkBluetooth(address);
 export const requestUsbPermission = (deviceId: string) =>
   getNative().requestUsbPermission(deviceId);
-export const sendPrinterBytes = (
-  target: PrinterTarget,
-  payloadBase64: string,
-) => getNative().send(target, payloadBase64);
+const OPERATION_TIMEOUT_MS = 5_000;
+const endpointTails = new Map<string, Promise<void>>();
+
+function endpointKey(target: PrinterTarget): string {
+  switch (target.connection) {
+    case "network":
+      return `network:${target.host.trim().toLowerCase()}:${target.port ?? 9100}`;
+    case "bluetooth-spp":
+      return `bluetooth:${target.address.trim().replace(/-/g, ":").toUpperCase()}`;
+    case "usb":
+      return `usb:${target.deviceId.trim()}`;
+  }
+}
+
+function targetForProfile(profile: PrinterProfile): PrinterTarget {
+  if (profile.connection === "network") {
+    const host = profile.host?.trim();
+    if (!host) throw new Error(`出單機「${profile.name}」尚未設定 IP 位址。`);
+    return { connection: "network", host, port: profile.port ?? 9100 };
+  }
+  if (profile.connection === "bluetooth-spp") {
+    const address = profile.bluetoothAddress?.trim();
+    if (!address) throw new Error(`出單機「${profile.name}」尚未選擇藍牙設備。`);
+    return { connection: "bluetooth-spp", address };
+  }
+  const deviceId = profile.usbDeviceId?.trim();
+  if (!deviceId) throw new Error(`出單機「${profile.name}」尚未選擇 USB 設備。`);
+  return { connection: "usb", deviceId };
+}
+
+function untilDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.reject(new Error("列印作業或同端點等待逾時（5 秒）。"));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("列印作業或同端點等待逾時（5 秒）；已釋放 bridge 鎖。")), remaining);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+async function withPrinterOperationLock<T>(keys: string[], operation: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + OPERATION_TIMEOUT_MS;
+  const held: { key: string; tail: Promise<void>; release: () => void }[] = [];
+  try {
+    for (const key of [...new Set(keys)].sort()) {
+      const previous = endpointTails.get(key) ?? Promise.resolve();
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const tail = previous.then(() => gate);
+      endpointTails.set(key, tail);
+      held.push({ key, tail, release });
+      await untilDeadline(previous, deadline);
+    }
+    return await untilDeadline(Promise.resolve().then(operation), deadline);
+  } finally {
+    for (const { key, tail, release } of held.reverse()) {
+      release();
+      void tail.then(() => {
+        if (endpointTails.get(key) === tail) endpointTails.delete(key);
+      });
+    }
+  }
+}
+
+export const sendPrinterBytes = (target: PrinterTarget, payloadBase64: string) =>
+  withPrinterOperationLock([endpointKey(target)], () => getNative().send(target, payloadBase64));
+
 export const printPrinterBatch = async (
   jobs: PrinterBatchJob[],
 ): Promise<PrinterBatchResult[]> => {
-  const native = getNative();
-  const { formatted, failures } = preparePrinterBatch(jobs);
-  const transported = formatted.length
-    ? await native.printBatch(toNativePrinterBatchJobs(formatted))
-    : [];
-  const resultsById = new Map(transported.map((result) => [result.id, result]));
-  const failuresById = new Map(
-    failures.map((failure) => [failure.id, failure.error]),
-  );
-  return jobs.map((job) => {
-    const result = resultsById.get(job.id);
-    if (result) return result;
-    return {
-      id: job.id,
-      success: false,
-      error: failuresById.get(job.id) ?? "原生出單模組未回報此工作結果。",
-    };
+  const endpointKeys = jobs.flatMap((job) => {
+    try { return [endpointKey(targetForProfile(job.profile))]; }
+    catch { return []; }
+  });
+  return withPrinterOperationLock(endpointKeys, async () => {
+    const native = getNative();
+    const { formatted, failures } = preparePrinterBatch(jobs);
+    const transported = formatted.length
+      ? await native.printBatch(toNativePrinterBatchJobs(formatted))
+      : [];
+    const resultsById = new Map(transported.map((result) => [result.id, result]));
+    const failuresById = new Map(failures.map((failure) => [failure.id, failure.error]));
+    return jobs.map((job) => {
+      const result = resultsById.get(job.id);
+      if (result) return result;
+      return {
+        id: job.id,
+        success: false,
+        error: failuresById.get(job.id) ?? "原生出單模組未回報此工作結果。",
+      };
+    });
   });
 };
 export const encodePrinterPayload = (bytes: Uint8Array) => {

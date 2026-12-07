@@ -109,8 +109,9 @@ export async function buildEscPosReceipt(
     ...(job.note ? [`備註：${job.note}`] : []),
     ...summary,
   ].join("\n");
-  parts.push(raw(ESC, 0x61, 0), await encoder(body, encoding), raw(LF, LF, ESC, 0x64, 3));
-  if (options.cut !== false) parts.push(raw(GS, 0x56, 0));
+  parts.push(raw(ESC, 0x61, 0), await encoder(body, encoding));
+  parts.push(raw(ESC, 0x64, 4));
+  if (options.cut !== false) parts.push(raw(GS, 0x56, 0x42, 0x00));
   return join(parts);
 }
 

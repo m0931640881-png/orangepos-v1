@@ -133,10 +133,10 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
         <Text style={{ color: orange, fontSize: 24, fontWeight: "900", marginTop: 3 }}>實發薪資總額　{money(summary.netPay)}</Text>
       </View>
       {escposPrinters.length > 0 && <>
-        <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>80mm 薪資單出單機</Text>
+        <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>80mm 列印薪資單設備</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{escposPrinters.map((profile) => <FeedbackPressable key={profile.id} accessibilityRole="button" accessibilityState={{ selected: profile.id === printerId }} onPress={() => setPrinterId(profile.id)} style={{ padding: 8, borderRadius: 8, backgroundColor: printerId === profile.id ? "#FFF0E8" : "#F4F2EF" }}><Text style={{ color: ink }}>{profile.name}{profile.id === printerId ? " ✓" : ""}</Text></FeedbackPressable>)}</View>
       </>}
-      <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void print()} style={{ padding: 12, alignItems: "center", backgroundColor: orange, borderRadius: 8, opacity: busy ? 0.6 : 1 }}><Text style={{ color: "white", fontWeight: "900" }}>{busy ? "列印中…" : "列印薪資單"}</Text></FeedbackPressable>
+      <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void print()} style={{ padding: 12, alignItems: "center", backgroundColor: orange, borderRadius: 8, opacity: busy ? 0.6 : 1 }}><Text style={{ color: "white", fontWeight: "900" }}>{busy ? "列印中…" : "80mm 列印薪資單"}</Text></FeedbackPressable>
       <TextInput accessibilityLabel="薪資單收件人 Email" value={recipient ?? employee?.email ?? ""} onChangeText={setRecipient} keyboardType="email-address" autoCapitalize="none" placeholder="員工 Email／收件人" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
       <FeedbackPressable accessibilityRole="button" onPress={() => void email()} style={{ padding: 12, alignItems: "center", backgroundColor: "#EAF5EF", borderRadius: 8 }}><Text style={{ fontWeight: "900", color: "#3B8D65" }}>發送 Email</Text></FeedbackPressable>
     </>}

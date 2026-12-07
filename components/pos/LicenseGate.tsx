@@ -2,7 +2,7 @@ import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
 import { getDateAuthorizationCode, getMachineBoundAuthorizationCode } from "@/lib/pos/license-code";
-import { hasLocalActivation, saveLocalActivation } from "@/lib/pos/license";
+import { hasLocalActivation, saveLocalActivation, subscribeLocalActivation } from "@/lib/pos/license";
 import { getMachineCode } from "@/lib/pos/machine-code";
 import { isPublicLicenseRoute } from "@/lib/pos/browser-route";
 import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
@@ -20,9 +20,10 @@ export function LicenseGate({ children }: Props) {
   useEffect(() => {
     if (isPublicLicenseRoute()) return;
     let mounted = true;
+    const unsubscribe = subscribeLocalActivation(setActive);
     void Promise.all([hasLocalActivation(), getMachineCode()]).then(([value, machine]) => { if (mounted) { setActive(value); setMachineCode(machine); } }).catch(() => { if (mounted) setActive(false); });
     const timer = setInterval(() => setToday(new Date()), 60_000);
-    return () => { mounted = false; clearInterval(timer); };
+    return () => { mounted = false; unsubscribe(); clearInterval(timer); };
   }, []);
 
   if (isPublicLicenseRoute()) return <>{children}</>;

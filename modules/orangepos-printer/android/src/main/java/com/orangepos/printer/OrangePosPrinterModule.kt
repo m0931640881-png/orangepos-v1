@@ -14,18 +14,21 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Base64
+import android.hardware.usb.UsbDeviceConnection
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.charset.Charset
 import java.util.UUID
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
 
 class OrangePosPrinterModule : Module() {
@@ -43,12 +47,16 @@ class OrangePosPrinterModule : Module() {
   private val maxPayload = 4 * 1024 * 1024
   private val big5 = Charset.forName("Big5")
   private val endpointLocks = ConcurrentHashMap<String, Mutex>()
-  private val endpointNextSendAt = ConcurrentHashMap<String, Long>()
-  private val endpointCooldownMs = 400L
   private val bluetoothPolicy = BluetoothReliabilityPolicy()
   private val bluetoothSockets = ConcurrentHashMap<String, BluetoothSocket>()
-  private val bluetoothHeartbeatJobs = ConcurrentHashMap<String, Job>()
+  private val pendingBluetoothSockets = ConcurrentHashMap<BluetoothSocket, Boolean>()
   private val bluetoothSessionLocks = ConcurrentHashMap<String, Any>()
+  private val tcpSockets = ConcurrentHashMap<String, Socket>()
+  private val usbConnections = ConcurrentHashMap<String, UsbDeviceConnection>()
+  private val operationTimeoutMs = 5_000L
+  private val watchdog = ScheduledThreadPoolExecutor(1) { runnable ->
+    Thread(runnable, "OrangePosPrinterTimeout").apply { isDaemon = true }
+  }
 
   override fun definition() = ModuleDefinition {
     Name("OrangePosPrinter")
@@ -106,7 +114,7 @@ class OrangePosPrinterModule : Module() {
           if (!isPrivateAddress(host)) throw IllegalArgumentException("僅允許私有區網 IPv4 位址。")
           if (port !in 1..65535) throw IllegalArgumentException("TCP Port 必須介於 1–65535。")
           val socket = Socket()
-          try { socket.connect(InetSocketAddress(host, port), 2000) } finally { try { socket.close() } catch (_: Exception) {} }
+          try { socket.connect(InetSocketAddress(host, port), operationTimeoutMs.toInt()) } finally { try { socket.close() } catch (_: Exception) {} }
           promise.resolve(mapOf("success" to true, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt)))
         } catch (e: Exception) {
           promise.resolve(mapOf("success" to false, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt), "error" to (e.message ?: e.toString())))
@@ -168,27 +176,15 @@ class OrangePosPrinterModule : Module() {
           val existing = bluetoothSockets[key]?.takeIf { it.isConnected }
           if (existing == null) {
             adapter.cancelDiscovery()
-            val candidate = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
-            probeSocket = candidate
-            val timedOut = AtomicBoolean(false)
-            val timeoutJob = ioScope.launch {
-              delay(2000)
-              if (!candidate.isConnected) {
-                timedOut.set(true)
-                try { candidate.close() } catch (_: Exception) {}
-              }
-            }
-            try {
-              candidate.connect()
-              if (timedOut.get()) throw IOException("Bluetooth SPP 連線逾時（2 秒）。")
-            } finally {
-              timeoutJob.cancel()
-            }
+          val candidate = device.createInsecureRfcommSocketToServiceRecord(sppUuid)
+          probeSocket = candidate
+          connectBluetoothCandidate(candidate, startedAt + operationTimeoutMs)
           }
           promise.resolve(mapOf("success" to true, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt)))
         } catch (e: Exception) {
           promise.resolve(mapOf("success" to false, "elapsedMs" to (SystemClock.elapsedRealtime() - startedAt), "error" to (e.message ?: e.toString())))
         } finally {
+          probeSocket?.let { pendingBluetoothSockets.remove(it) }
           try { probeSocket?.close() } catch (_: Exception) {}
         }
       }
@@ -196,11 +192,12 @@ class OrangePosPrinterModule : Module() {
 
     AsyncFunction("send") { target: Map<String, Any>, payloadBase64: String, promise: Promise ->
       if (payloadBase64.length > ((maxPayload + 2) / 3) * 4 + 8) { promise.reject("E_PAYLOAD_TOO_LARGE", "列印資料超過 4 MiB 上限。", null); return@AsyncFunction }
+      val deadline = SystemClock.elapsedRealtime() + operationTimeoutMs
       val bytes = try { Base64.decode(payloadBase64, Base64.DEFAULT) } catch (e: Exception) { promise.reject("E_PAYLOAD_INVALID", "列印資料不是有效 Base64。", e); return@AsyncFunction }
       if (bytes.isEmpty() || bytes.size > maxPayload) { promise.reject("E_PAYLOAD_TOO_LARGE", "列印資料不可為空且不得超過 4 MiB。", null); return@AsyncFunction }
       ioScope.launch {
         try {
-          val written = sendQueued(target, bytes)
+          val written = sendQueued(target, bytes, deadline)
           promise.resolve(mapOf("bytesWritten" to written, "message" to "資料已寫入傳輸通道；不代表印表機已實際出紙。"))
         } catch (e: Exception) { promise.reject("E_PRINT_TRANSPORT", e.message ?: "列印傳輸失敗。", e) }
       }
@@ -209,8 +206,9 @@ class OrangePosPrinterModule : Module() {
     AsyncFunction("printBatch") { jobs: List<Map<String, Any>>, promise: Promise ->
       if (jobs.size > 100) { promise.reject("E_BATCH_TOO_LARGE", "單次最多派送 100 台出單機。", null); return@AsyncFunction }
       ioScope.launch {
+        val deadline = SystemClock.elapsedRealtime() + operationTimeoutMs
         try {
-          val results = coroutineScope {
+          val results = withTimeout(operationTimeoutMs) { coroutineScope {
             val channel = Channel<Map<String, Any>>(capacity = jobs.size.coerceAtLeast(1))
             val endpointGroups = jobs.withIndex().groupBy { indexedJob ->
               try {
@@ -244,7 +242,7 @@ class OrangePosPrinterModule : Module() {
                       }
                     }
                     if (bytes.isEmpty() || bytes.size > maxPayload) throw IllegalArgumentException("列印資料不可為空且不得超過 4 MiB。")
-                    val written = sendQueued(profileToTarget(profile), bytes)
+                    val written = sendQueued(profileToTarget(profile), bytes, deadline)
                     mapOf("index" to index, "id" to id, "success" to true, "bytesWritten" to written)
                   } catch (e: Exception) {
                     mapOf("index" to index, "id" to id, "success" to false, "error" to e.toString())
@@ -254,7 +252,7 @@ class OrangePosPrinterModule : Module() {
               }
             }
             (jobs.indices).map { channel.receive() }.sortedBy { (it["index"] as Number).toInt() }
-          }
+          } }
           promise.resolve(results)
         } catch (e: Exception) {
           promise.reject("E_PRINT_BATCH", e.toString(), e)
@@ -263,10 +261,15 @@ class OrangePosPrinterModule : Module() {
     }
 
     OnDestroy {
-      bluetoothHeartbeatJobs.values.forEach { it.cancel() }
-      bluetoothHeartbeatJobs.clear()
+      pendingBluetoothSockets.keys.forEach { try { it.close() } catch (_: Exception) {} }
+      pendingBluetoothSockets.clear()
       bluetoothSockets.values.forEach { try { it.close() } catch (_: Exception) {} }
       bluetoothSockets.clear()
+      tcpSockets.values.forEach { try { it.close() } catch (_: Exception) {} }
+      tcpSockets.clear()
+      usbConnections.values.forEach { try { it.close() } catch (_: Exception) {} }
+      usbConnections.clear()
+      watchdog.shutdownNow()
       ioScope.cancel()
     }
   }
@@ -288,10 +291,10 @@ class OrangePosPrinterModule : Module() {
     return target
   }
 
-  private fun sendToPrinter(target: Map<String, Any>, bytes: ByteArray): Int = when (target["connection"] as? String) {
-    "network" -> sendTcp(target, bytes)
-    "bluetooth-spp" -> sendBluetooth(target, bytes)
-    "usb" -> sendUsb(target, bytes)
+  private fun sendToPrinter(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int = when (target["connection"] as? String) {
+    "network" -> sendTcp(target, bytes, deadline)
+    "bluetooth-spp" -> sendBluetooth(target, bytes, deadline)
+    "usb" -> sendUsb(target, bytes, deadline)
     else -> throw IllegalArgumentException("不支援的傳輸方式：${target["connection"]}")
   }
 
@@ -328,17 +331,67 @@ class OrangePosPrinterModule : Module() {
   private suspend fun sendQueued(target: Map<String, Any>, bytes: ByteArray): Int {
     val key = printerTargetKey(target)
     val lock = endpointLocks.computeIfAbsent(key) { Mutex() }
-    return lock.withLock {
-      val remaining = (endpointNextSendAt[key] ?: 0L) - SystemClock.elapsedRealtime()
-      if (remaining > 0) delay(remaining)
-      try {
-        sendToPrinter(target, bytes)
-      } finally {
-        // TCP/USB transports close in their own finally blocks; Bluetooth SPP remains connected for 30s status-query heartbeats until disconnect/module teardown.
-        endpointNextSendAt[key] = SystemClock.elapsedRealtime() + endpointCooldownMs
+    return sendQueued(target, bytes, SystemClock.elapsedRealtime() + operationTimeoutMs, key, lock)
+  }
+
+  private suspend fun sendQueued(target: Map<String, Any>, bytes: ByteArray, deadline: Long, key: String = printerTargetKey(target), lock: Mutex = endpointLocks.computeIfAbsent(key) { Mutex() }): Int {
+    val remaining = deadline - SystemClock.elapsedRealtime()
+    if (remaining <= 0) throw SocketTimeoutException("列印全程逾時（5 秒）；傳輸已中止。")
+    try {
+      return withTimeout(remaining) {
+        lock.withLock {
+          val left = deadline - SystemClock.elapsedRealtime()
+          if (left <= 0) throw SocketTimeoutException("列印全程逾時（5 秒）；傳輸已中止。")
+          val timedOut = AtomicBoolean(false)
+          val timeout = watchdog.schedule({ timedOut.set(true); closeActiveEndpoint(key) }, left, TimeUnit.MILLISECONDS)
+          try {
+            val written = sendToPrinter(target, bytes, deadline)
+            if (timedOut.get() || SystemClock.elapsedRealtime() >= deadline) throw SocketTimeoutException("列印全程逾時（5 秒）；傳輸已中止。")
+            written
+          } finally { timeout.cancel(false) }
+        }
       }
+    } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+      closeActiveEndpoint(key)
+      throw SocketTimeoutException("列印等待或傳輸逾時（5 秒）；連線已中斷並釋放。")
     }
   }
+
+  private fun closeActiveEndpoint(key: String) {
+    tcpSockets.remove(key)?.let { try { it.close() } catch (_: Exception) {} }
+    usbConnections.remove(key)?.let { try { it.close() } catch (_: Exception) {} }
+    bluetoothSockets.remove(key)?.let { try { it.close() } catch (_: Exception) {} }
+  }
+
+  private fun remainingMs(deadline: Long): Int {
+    val remaining = deadline - SystemClock.elapsedRealtime()
+    if (remaining <= 0) throw SocketTimeoutException("列印全程逾時（5 秒）；傳輸已中止。")
+    return remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+  }
+
+  private fun connectBluetoothCandidate(candidate: BluetoothSocket, deadline: Long) {
+    val remaining = remainingMs(deadline).toLong()
+    pendingBluetoothSockets[candidate] = true
+    val timedOut = AtomicBoolean(false)
+    val timeout = try {
+      watchdog.schedule({ timedOut.set(true); try { candidate.close() } catch (_: Exception) {} }, remaining, TimeUnit.MILLISECONDS)
+    } catch (error: Exception) {
+      pendingBluetoothSockets.remove(candidate)
+      try { candidate.close() } catch (_: Exception) {}
+      throw error
+    }
+    try {
+      candidate.connect()
+      if (timedOut.get()) throw SocketTimeoutException("BluetoothSocket.connect 逾時（5 秒）。")
+      remainingMs(deadline)
+    } catch (error: Exception) {
+      pendingBluetoothSockets.remove(candidate)
+      try { candidate.close() } catch (_: Exception) {}
+      throw error
+    } finally { timeout.cancel(false) }
+  }
+
+  private fun ensureBeforeDeadline(deadline: Long) { remainingMs(deadline) }
 
   @Suppress("DEPRECATION", "MissingPermission")
   private fun resolvePairedBluetooth(promise: Promise) {
@@ -351,25 +404,27 @@ class OrangePosPrinterModule : Module() {
     }
   }
 
-  private fun sendTcp(target: Map<String, Any>, bytes: ByteArray): Int {
+  private fun sendTcp(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int {
     val host = target["host"] as? String ?: throw IllegalArgumentException("缺少印表機 IP。")
     if (!isPrivateAddress(host)) throw IllegalArgumentException("僅允許私有區網 IPv4 位址。")
     val port = (target["port"] as? Number)?.toInt() ?: 9100
     if (port !in 1..65535) throw IllegalArgumentException("TCP Port 必須介於 1–65535。")
     val socket = Socket()
+    val key = printerTargetKey(target)
     try {
-      socket.connect(InetSocketAddress(host, port), 3000)
-      socket.soTimeout = 3000
+      tcpSockets[key] = socket
+      socket.connect(InetSocketAddress(host, port), remainingMs(deadline))
+      remainingMs(deadline)
       val output = socket.getOutputStream()
       output.write(bytes)
       output.flush()
-      Thread.sleep(400)
+      remainingMs(deadline)
       return bytes.size
-    } finally { try { socket.close() } catch (_: Exception) {} }
+    } finally { tcpSockets.remove(key, socket); try { socket.close() } catch (_: Exception) {} }
   }
 
   @Suppress("MissingPermission")
-  private fun sendBluetooth(target: Map<String, Any>, bytes: ByteArray): Int {
+  private fun sendBluetooth(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int {
     val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
     if (Build.VERSION.SDK_INT >= 31 && (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED)) throw SecurityException("缺少 Bluetooth Connect／Scan 權限，請重新掃描已配對裝置並允許附近裝置權限。")
     val address = target["address"] as? String ?: throw IllegalArgumentException("請先選擇已配對藍牙設備。")
@@ -381,27 +436,26 @@ class OrangePosPrinterModule : Module() {
       var socket = bluetoothSockets[key]?.takeIf { it.isConnected }
       if (socket == null) {
         bluetoothSockets.remove(key)?.let { try { it.close() } catch (_: Exception) {} }
-        socket = connectBluetoothWithFallback(adapter, device)
+        socket = connectBluetoothWithFallback(adapter, device, deadline)
         bluetoothSockets[key] = socket
+        pendingBluetoothSockets.remove(socket)
       }
       try {
-        writeBluetoothChunks(socket, bytes)
+        writeBluetoothChunks(socket, bytes, deadline)
         socket.outputStream.flush()
-        Thread.sleep(400)
-        bluetoothHeartbeatJobs.remove(key)?.cancel()
+        remainingMs(deadline)
         bluetoothSockets.remove(key, socket)
         try { socket.close() } catch (_: Exception) {}
         return bytes.size
       } catch (e: Exception) {
         if (bluetoothSockets.remove(key, socket)) try { socket.close() } catch (_: Exception) {}
-        bluetoothHeartbeatJobs.remove(key)?.cancel()
         throw IOException("Bluetooth SPP 傳輸失敗；此筆工作不會自動重送，避免部分寫入後整筆重送造成重複列印。", e)
       }
     }
   }
 
   @Suppress("MissingPermission", "DEPRECATION")
-  private fun connectBluetoothWithFallback(adapter: BluetoothAdapter, device: BluetoothDevice): BluetoothSocket {
+  private fun connectBluetoothWithFallback(adapter: BluetoothAdapter, device: BluetoothDevice, deadline: Long): BluetoothSocket {
     adapter.cancelDiscovery()
     var connected: BluetoothSocket? = null
     var candidate: BluetoothSocket? = null
@@ -414,52 +468,28 @@ class OrangePosPrinterModule : Module() {
             .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
             .invoke(device, 1) as BluetoothSocket
         }
-        candidate!!.connect()
+        connectBluetoothCandidate(candidate!!, deadline)
         connected = candidate
       },
       onAttemptFailure = { _, _ ->
         try { candidate?.close() } catch (_: Exception) {}
         candidate = null
       },
-      pause = { milliseconds -> Thread.sleep(milliseconds) },
+      pause = { milliseconds -> ensureBeforeDeadline(deadline); Thread.sleep(minOf(milliseconds, remainingMs(deadline).toLong())) },
     )
     return connected ?: throw IOException("Bluetooth SPP 連線策略未回傳有效 socket。")
   }
 
-  private fun writeBluetoothChunks(socket: BluetoothSocket, bytes: ByteArray) {
+  private fun writeBluetoothChunks(socket: BluetoothSocket, bytes: ByteArray, deadline: Long) {
     bluetoothPolicy.writeInChunks(
       payload = bytes,
-      write = { payload, offset, count -> socket.outputStream.write(payload, offset, count) },
+      write = { payload, offset, count -> ensureBeforeDeadline(deadline); socket.outputStream.write(payload, offset, count) },
       flush = { socket.outputStream.flush() },
-      pause = { milliseconds -> Thread.sleep(milliseconds) },
+      pause = { milliseconds -> ensureBeforeDeadline(deadline); Thread.sleep(minOf(milliseconds, remainingMs(deadline).toLong())) },
     )
   }
 
-  private fun startBluetoothHeartbeat(key: String, socket: BluetoothSocket) {
-    if (bluetoothHeartbeatJobs[key]?.isActive == true) return
-    bluetoothHeartbeatJobs[key] = ioScope.launch {
-      try {
-        bluetoothPolicy.runHeartbeats(
-          shouldContinue = { bluetoothSockets[key] === socket },
-          wait = { milliseconds -> delay(milliseconds) },
-          sendQuery = { query ->
-            val lock = bluetoothSessionLocks.computeIfAbsent(key) { Any() }
-            synchronized(lock) {
-              if (!socket.isConnected) throw IOException("Bluetooth socket 已關閉。")
-              // DLE EOT 1 is an ESC/POS real-time status query. It contains no printable text.
-              socket.outputStream.write(query)
-              socket.outputStream.flush()
-            }
-          },
-        )
-      } catch (_: Exception) {
-        if (bluetoothSockets.remove(key, socket)) try { socket.close() } catch (_: Exception) {}
-        bluetoothHeartbeatJobs.remove(key)
-      }
-    }
-  }
-
-  private fun sendUsb(target: Map<String, Any>, bytes: ByteArray): Int {
+  private fun sendUsb(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int {
     val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
     val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
     val id = target["deviceId"] as? String ?: throw IllegalArgumentException("請先選擇 USB 設備。")
@@ -468,21 +498,26 @@ class OrangePosPrinterModule : Module() {
     for (i in 0 until device.interfaceCount) {
       val intf = device.getInterface(i)
       val out = (0 until intf.endpointCount).map { intf.getEndpoint(it) }.firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && it.type == UsbConstants.USB_ENDPOINT_XFER_BULK } ?: continue
+      val key = printerTargetKey(target)
       val connection = manager.openDevice(device) ?: throw IOException("無法開啟 USB 設備。")
+      usbConnections[key] = connection
       try {
         if (!connection.claimInterface(intf, true)) throw IOException("無法取得 USB Bulk OUT 介面。")
         var offset = 0
         while (offset < bytes.size) {
           val count = minOf(1024, bytes.size - offset)
           val chunk = bytes.copyOfRange(offset, offset + count)
-          val sent = connection.bulkTransfer(out, chunk, chunk.size, 5000)
+          val sent = connection.bulkTransfer(out, chunk, chunk.size, remainingMs(deadline))
           if (sent <= 0) throw IOException("USB Bulk OUT 傳輸失敗（$sent）。")
           offset += sent
         }
-        // bulkTransfer is synchronous; allow the printer to consume feed/cut commands before releasing USB.
-        Thread.sleep(400)
+        remainingMs(deadline)
         return bytes.size
-      } finally { try { connection.releaseInterface(intf) } catch (_: Exception) {}; connection.close() }
+      } finally {
+        usbConnections.remove(key, connection)
+        try { connection.releaseInterface(intf) } catch (_: Exception) {}
+        connection.close()
+      }
     }
     throw IOException("USB 裝置沒有可用的 Bulk OUT 端點。")
   }

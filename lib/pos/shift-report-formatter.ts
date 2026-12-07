@@ -172,9 +172,8 @@ function fontScale(size: ShiftReportFontSize): number {
 
 function fontCommands(size: ShiftReportFontSize): string {
   const normalized = proportionalSize(size);
-  if (normalized === "doubleHeight") return `${ESC}M\x01${ESC}!\x00${GS}!\x11`;
-  if (normalized === "doubleWidthHeight") return `${ESC}M\x00${ESC}!\x30${GS}!\x11`;
-  return `${ESC}M\x00${ESC}!\x00${GS}!\x00`;
+  if (normalized === "doubleHeight" || normalized === "doubleWidthHeight") return `${GS}!\x11`;
+  return `${GS}!\x00`;
 }
 
 function bodyColumns(paperWidthMm: number, size: ShiftReportFontSize): number {

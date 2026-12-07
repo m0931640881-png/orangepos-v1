@@ -146,6 +146,25 @@ const fit = (value: string, maxCells: number) => {
   }
   return output;
 };
+const wrapCells = (value: string, maxCells: number) => {
+  const lines: string[] = [];
+  let output = "";
+  let used = 0;
+  for (const character of Array.from(clean(value))) {
+    const cells = character.codePointAt(0)! > 0xff ? 2 : 1;
+    if (used + cells > maxCells && output) {
+      lines.push(output);
+      output = "";
+      used = 0;
+    }
+    if (cells <= maxCells) {
+      output += character;
+      used += cells;
+    }
+  }
+  if (output || lines.length === 0) lines.push(output);
+  return lines;
+};
 const row = (left: string, right: string) => {
   const leftText = fit(clean(left), 28);
   const rightText = fit(clean(right), 12);
@@ -175,6 +194,17 @@ export function formatPayrollSlip(summary: PayrollSummary, merchantName: string)
     ...(summary.note ? [`備註：${fit(clean(summary.note), 36)}\n`] : []),
     `${"-".repeat(42)}\n`,
     `${row("實發薪資總額", money(summary.netPay))}\n`,
+    `${"-".repeat(42)}\n`,
+    "逐日出勤明細\n",
+    ...summary.days.flatMap((day) => [
+      ...wrapCells(`日期 ${day.date}　班次 ${day.shifts}`, 42),
+      ...wrapCells(`上班 ${day.clockIns.join("、") || "—"}`, 42),
+      ...wrapCells(`下班 ${day.clockOuts.join("、") || "—"}`, 42),
+      ...wrapCells(`有效 ${day.hours.toFixed(1)} 小時／正常 ${day.normalHours.toFixed(1)} 小時`, 42),
+      ...wrapCells(`加班 ${day.overtimeHours.toFixed(1)} 小時　加班費 ${money(day.overtimePay)}`, 42),
+      "",
+    ].map((line) => `${fit(line, 42)}\n`)),
+    ...(summary.days.length ? [`${"-".repeat(42)}\n`] : []),
     "\n員工簽收：＿＿＿＿＿＿\n",
     `${ESC}E\x00${ESC}a\x00\n\n\n\n${GS}V\x42\x00`,
   ];
