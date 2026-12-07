@@ -2,11 +2,15 @@ name: Build OrangePOS APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build and verify Android Release APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -19,30 +23,63 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
-      - name: Bundle latest Expo JS & Assets
+      # Keep the native project checked into the repository. Gradle is configured
+      # with bundleCommand=export:embed, the Expo-supported Android embed flow.
+      - name: Export Android JavaScript bundle and assets
         run: |
           mkdir -p android/app/src/main/assets android/app/src/main/res
-          npx expo export:embed --platform android --dev false --entry-file node_modules/expo-router/entry.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+          pnpm exec expo export:embed --platform android --dev false --entry-file node_modules/expo-router/entry.js --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+          test -s android/app/src/main/assets/index.android.bundle
+          test "$(wc -c < android/app/src/main/assets/index.android.bundle)" -gt 1000000
 
-      - name: Generate keystore & Build Release APK
+      - name: Ensure debug signing key exists
         working-directory: android
         run: |
-          keytool -genkeypair -v -storetype PKCS12 -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -s app/debug.keystore ]; then
+            keytool -genkeypair -v -storetype PKCS12 \
+              -keystore app/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
           chmod +x gradlew
-          ./gradlew assembleRelease
+
+      - name: Build Release APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Verify APK bundle and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          bundle_bytes=$(unzip -p "$apk" assets/index.android.bundle | wc -c)
+          test "$bundle_bytes" -gt 1000000
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose --print-certs "$apk"
+          echo "Verified APK: $apk"
+          echo "Embedded assets/index.android.bundle: ${bundle_bytes} bytes"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: OrangePOS-v1.0.31-release
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
