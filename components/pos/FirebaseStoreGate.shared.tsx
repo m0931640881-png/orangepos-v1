@@ -18,7 +18,18 @@ export type FirebaseSession = { store: FirebaseStoreRecord; menu: FirebaseShared
 const SessionContext = createContext<FirebaseSession | null>(null);
 export const useFirebaseStoreSession = () => useContext(SessionContext);
 const STORE_REVOKED = "此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。";
-function isExternalRoute() { if (typeof window === "undefined") return false; const q = new URLSearchParams(window.location.search); return q.has("host") || q.has("store") || q.has("storeId") || q.get("mode") === "hq" || window.location.pathname === "/order" || window.location.pathname.startsWith("/customer-order"); }
+function isExternalRoute() {
+  if (Platform.OS !== "web" || typeof window === "undefined") return false;
+  try {
+    const search = typeof window.location?.search === "string" ? window.location.search : "";
+    const pathname = typeof window.location?.pathname === "string" ? window.location.pathname : "";
+    const query = new URLSearchParams(search);
+    return query.has("host") || query.has("store") || query.has("storeId") || query.get("mode") === "hq"
+      || pathname === "/order" || pathname.startsWith("/customer-order");
+  } catch {
+    return false;
+  }
+}
 function sessionRecord(info: LocalFirebaseStoreInfo): FirebaseStoreRecord { return { ...info, password: "" }; }
 function isConfirmedLoginRejection(message: string) {
   return message.includes("商家帳號不存在") || message.includes("商家帳號或密碼錯誤") || message.includes("商家密碼錯誤") || message.includes("此商家帳號已停用") || message.includes("商家帳號已刪除或停用") || message.includes("登入工作階段無效") || message.includes("登入資訊已變更");
@@ -40,7 +51,12 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   const menuSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const menuSyncInFlightRef = useRef(false), localMenuSyncPendingRef = useRef(false), localMenuChangeGenerationRef = useRef(0);
   const ensureStoreActiveRef = useRef<(revision?: number) => Promise<boolean>>(async () => true);
-  useEffect(() => { if (Platform.OS !== "web") return; const sync = () => setExternal(isExternalRoute()); window.addEventListener("popstate", sync); return () => window.removeEventListener("popstate", sync); }, []);
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const sync = () => setExternal(isExternalRoute());
+    window.addEventListener("popstate", sync);
+    return () => { if (typeof window.removeEventListener === "function") window.removeEventListener("popstate", sync); };
+  }, []);
   useEffect(() => { if (external) return; void getOrCreateDeviceId().then(setDeviceId).catch((e: unknown) => setError(e instanceof Error ? e.message : "無法建立裝置識別碼。")); }, [external]);
   const markOffline = useCallback(() => { cloudRef.current = false; setCloudOnline(false); }, []);
   const forceLogout = useCallback((message: string, revokedStoreId?: string, deleted = false) => {
@@ -57,7 +73,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       setRegistrationOpen(false); setUsername(revokedStoreId); setPassword(""); setAuthorizationCode("");
       setNotice("此商家帳號已刪除；如需重新建立，請點選「商家註冊」。");
     } else setNotice("");
-    try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* in-memory state is cleared */ }
+    try { if (Platform.OS === "web" && typeof window !== "undefined") window.localStorage?.removeItem(LOGIN_KEY); } catch { /* in-memory state is cleared */ }
     void clearLocalFirebaseStoreInfo();
     if (revokedStoreId && deleted) void removeStoreMenu(revokedStoreId).catch(() => undefined);
     if (revokedStoreId) {
@@ -161,7 +177,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
     localMenuSyncPendingRef.current = !!(await readPendingMenuSync(record.storeId).catch(() => null));
     localMenuChangeGenerationRef.current += 1;
     setStore(safe); setMenu(cachedMenu);
-    try { if (typeof localStorage !== "undefined") localStorage.setItem(LOGIN_KEY, record.storeId); } catch { /* secure session store remains authoritative */ }
+    try { if (Platform.OS === "web" && typeof window !== "undefined") window.localStorage?.setItem(LOGIN_KEY, record.storeId); } catch { /* secure session store remains authoritative */ }
     setPassword(""); setAuthorizationCode(""); setNotice(message ?? `已連線至 ${record.storeName}。`); setSessionVerified(true);
   }, []);
   const runPendingLogin = useCallback(async () => {
@@ -227,7 +243,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
         revokedRef.current = false; sessionRevisionRef.current += 1;
         localMenuSyncPendingRef.current = !!pending; localMenuChangeGenerationRef.current += 1;
         setStore(sessionRecord(activeInfo)); setMenu(cached);
-        try { if (typeof localStorage !== "undefined") localStorage.setItem(LOGIN_KEY, activeInfo.storeId); } catch { /* ignore */ }
+        try { if (Platform.OS === "web" && typeof window !== "undefined") window.localStorage?.setItem(LOGIN_KEY, activeInfo.storeId); } catch { /* ignore */ }
       } catch (e) { if (live) setError(e instanceof Error ? `讀取本機商家快取失敗：${e.message}` : "讀取本機商家快取失敗。"); }
       finally { if (live) setHydrating(false); }
     })();
@@ -335,7 +351,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       void runPendingLoginRef.current();
     });
   };
-  const logout = useCallback(() => { generationRef.current += 1; revokedRef.current = true; sessionRevisionRef.current += 1; loginSubmittedRef.current = false; localMenuChangeGenerationRef.current += 1; localMenuSyncPendingRef.current = false; pendingLoginRef.current = null; pendingLoginReadyRef.current = false; setSessionVerified(false); if (pendingLoginRetryTimerRef.current) clearTimeout(pendingLoginRetryTimerRef.current); void clearPendingStoreLogin(); setStore(null); setMenu(null); setPassword(""); void clearLocalFirebaseStoreInfo(); try { if (typeof localStorage !== "undefined") localStorage.removeItem(LOGIN_KEY); } catch { /* ignore */ } setNotice("已登出商家 POS。"); }, []);
+  const logout = useCallback(() => { generationRef.current += 1; revokedRef.current = true; sessionRevisionRef.current += 1; loginSubmittedRef.current = false; localMenuChangeGenerationRef.current += 1; localMenuSyncPendingRef.current = false; pendingLoginRef.current = null; pendingLoginReadyRef.current = false; setSessionVerified(false); if (pendingLoginRetryTimerRef.current) clearTimeout(pendingLoginRetryTimerRef.current); void clearPendingStoreLogin(); setStore(null); setMenu(null); setPassword(""); void clearLocalFirebaseStoreInfo(); try { if (Platform.OS === "web" && typeof window !== "undefined") window.localStorage?.removeItem(LOGIN_KEY); } catch { /* ignore */ } setNotice("已登出商家 POS。"); }, []);
   const value = useMemo<FirebaseSession | null>(() => store ? ({
     store, menu, cloudOnline, syncLocalMenu, isLocalMenuSyncPending: () => localMenuSyncPendingRef.current,
     getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout,

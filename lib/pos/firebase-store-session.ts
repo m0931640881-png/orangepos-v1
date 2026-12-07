@@ -30,6 +30,11 @@ export type PendingStoreMenuSync = { pendingMenuSync: true; revision: string; me
 export type PendingStoreLogin = { username: string; password: string; deviceId: string; provisionalStoreId: string };
 
 let cacheDbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+function browserStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try { return window.localStorage ?? null; } catch { return null; }
+}
+
 async function getNativeCacheDb() {
   if (!cacheDbPromise) {
     cacheDbPromise = (async () => {
@@ -45,8 +50,7 @@ async function getNativeCacheDb() {
 }
 
 function readWebValue(key: string): string | null {
-  if (typeof localStorage === "undefined") return null;
-  return localStorage.getItem(key);
+  try { return browserStorage()?.getItem(key) ?? null; } catch { return null; }
 }
 
 async function getLocalValue(key: string): Promise<string | null> {
@@ -58,8 +62,9 @@ async function getLocalValue(key: string): Promise<string | null> {
 
 async function setLocalValue(key: string, value: string): Promise<void> {
   if (Platform.OS === "web") {
-    if (typeof localStorage === "undefined") throw new Error("本機瀏覽器儲存不可用。");
-    localStorage.setItem(key, value);
+    const storage = browserStorage();
+    if (!storage) throw new Error("本機瀏覽器儲存不可用。");
+    storage.setItem(key, value);
     return;
   }
   const db = await getNativeCacheDb();
@@ -68,7 +73,7 @@ async function setLocalValue(key: string, value: string): Promise<void> {
 
 async function removeLocalValue(key: string): Promise<void> {
   if (Platform.OS === "web") {
-    if (typeof localStorage !== "undefined") localStorage.removeItem(key);
+    browserStorage()?.removeItem(key);
     return;
   }
   const db = await getNativeCacheDb();
@@ -84,8 +89,9 @@ export async function saveLocalFirebaseStoreInfo(info: FirebaseStoreRecord): Pro
   const { password: _password, connections: _connections, ...safeInfo } = info;
   const serialized = JSON.stringify(safeInfo satisfies LocalFirebaseStoreInfo);
   if (Platform.OS === "web") {
-    if (typeof localStorage === "undefined") throw new Error("本機瀏覽器儲存不可用，商家登入狀態未能保存。");
-    localStorage.setItem(LOCAL_STORE_INFO_KEY, serialized);
+    const storage = browserStorage();
+    if (!storage) throw new Error("本機瀏覽器儲存不可用，商家登入狀態未能保存。");
+    storage.setItem(LOCAL_STORE_INFO_KEY, serialized);
     return;
   }
   await SecureStore.setItemAsync(LOCAL_STORE_INFO_KEY, serialized);
@@ -131,7 +137,7 @@ export async function readLocalFirebaseStoreInfo(): Promise<LocalFirebaseStoreIn
 export async function clearLocalFirebaseStoreInfo(): Promise<void> {
   try {
     if (Platform.OS === "web") {
-      if (typeof localStorage !== "undefined") localStorage.removeItem(LOCAL_STORE_INFO_KEY);
+      browserStorage()?.removeItem(LOCAL_STORE_INFO_KEY);
       return;
     }
     await SecureStore.deleteItemAsync(LOCAL_STORE_INFO_KEY);
@@ -224,8 +230,9 @@ export async function readPendingStoreRegistrations(): Promise<PendingStoreRegis
 async function writePendingStoreRegistrations(registrations: PendingStoreRegistration[]): Promise<void> {
   const value = JSON.stringify(registrations);
   if (Platform.OS === "web") {
-    if (typeof localStorage === "undefined") throw new Error("本機儲存不可用，離線註冊佇列未能保存。");
-    localStorage.setItem(PENDING_REGISTRATIONS_KEY, value);
+    const storage = browserStorage();
+    if (!storage) throw new Error("本機儲存不可用，離線註冊佇列未能保存。");
+    storage.setItem(PENDING_REGISTRATIONS_KEY, value);
     return;
   }
   await SecureStore.setItemAsync(PENDING_REGISTRATIONS_KEY, value);

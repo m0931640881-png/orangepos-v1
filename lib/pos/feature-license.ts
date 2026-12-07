@@ -2,11 +2,16 @@ import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { FEATURE_ACTIVATION_STORAGE_KEYS, type FeatureAuthorizationId } from "./feature-authorization";
 
+function browserStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try { return window.localStorage ?? null; } catch { return null; }
+}
+
 export async function hasLocalFeatureActivation(feature: FeatureAuthorizationId): Promise<boolean> {
   try {
     const key = FEATURE_ACTIVATION_STORAGE_KEYS[feature];
     const value = Platform.OS === "web"
-      ? globalThis.localStorage?.getItem(key)
+      ? browserStorage()?.getItem(key)
       : await SecureStore.getItemAsync(key);
     return value === "activated";
   } catch {
@@ -17,7 +22,7 @@ export async function hasLocalFeatureActivation(feature: FeatureAuthorizationId)
 export async function saveLocalFeatureActivation(feature: FeatureAuthorizationId): Promise<void> {
   const key = FEATURE_ACTIVATION_STORAGE_KEYS[feature];
   if (Platform.OS === "web") {
-    const storage = globalThis.localStorage;
+    const storage = browserStorage();
     if (!storage) throw new Error("此瀏覽器無法保存功能啟用狀態，請允許本機儲存後重試。");
     storage.setItem(key, "activated");
     return;

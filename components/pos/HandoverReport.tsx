@@ -275,6 +275,9 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     if (!profile) throw new Error("找不到符合條件的收據機：請至打印機管理編輯 ESC/POS 收據機，啟用「打印交接班報表」與設備本身開關，並確認連線設定。");
     const paperWidth = profile.paperWidth ?? 80;
     if (Platform.OS === "web") {
+      if (typeof window === "undefined" || typeof document === "undefined" || !document.body || typeof document.createElement !== "function") {
+        throw new Error("目前環境無法使用瀏覽器列印功能。");
+      }
       const esc = (value: unknown) => String(value ?? "").replace(/[&<>\"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[char] ?? char));
       const rows = [
         [settlement.storeName, "橘點 POS 交接班報表"],
@@ -294,7 +297,10 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       frame.style.position = "fixed"; frame.style.width = "1px"; frame.style.height = "1px"; frame.style.left = "-10000px"; frame.style.border = "0";
       frame.srcdoc = html;
       document.body.appendChild(frame);
-      window.setTimeout(() => frame.contentWindow?.addEventListener("afterprint", () => frame.remove(), { once: true }), 500);
+      window.setTimeout(() => {
+        const contentWindow = frame.contentWindow;
+        if (contentWindow && typeof contentWindow.addEventListener === "function") contentWindow.addEventListener("afterprint", () => frame.remove(), { once: true });
+      }, 500);
       return "已開啟系統收據列印視窗；請在列印視窗選擇已安裝的收據機並確認出紙。";
     }
     if (Platform.OS !== "android") throw new Error("原生 ESC/POS 直接列印僅支援 Android；Web 請使用瀏覽器系統列印視窗。");

@@ -7,8 +7,15 @@ type Props = { children: ReactNode };
 
 function isPublicPeerRoute(): boolean {
   if (Platform.OS !== "web" || typeof window === "undefined") return false;
-  const query = new URLSearchParams(window.location.search);
-  return query.has("host") || query.get("mode") === "hq" || window.location.pathname.startsWith("/customer-order") || localStorage.getItem("orangepos-firebase-store-session") !== null;
+  try {
+    const search = typeof window.location?.search === "string" ? window.location.search : "";
+    const pathname = typeof window.location?.pathname === "string" ? window.location.pathname : "";
+    const query = new URLSearchParams(search);
+    const hasStoreSession = window.localStorage?.getItem("orangepos-firebase-store-session") != null;
+    return query.has("host") || query.get("mode") === "hq" || pathname.startsWith("/customer-order") || hasStoreSession;
+  } catch {
+    return false;
+  }
 }
 
 export function LicenseGate({ children }: Props) {

@@ -20,11 +20,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     Appearance.setColorScheme?.(scheme);
     if (typeof document !== "undefined") {
       const root = document.documentElement;
-      root.dataset.theme = scheme;
-      root.classList.toggle("dark", scheme === "dark");
+      if (!root) return;
+      if (root.dataset) root.dataset.theme = scheme;
+      root.classList?.toggle("dark", scheme === "dark");
       const palette = SchemeColors[scheme];
       Object.entries(palette).forEach(([token, value]) => {
-        root.style.setProperty(`--color-${token}`, value);
+        root.style?.setProperty(`--color-${token}`, value);
       });
     }
   }, []);

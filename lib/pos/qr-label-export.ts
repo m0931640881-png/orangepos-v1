@@ -7,9 +7,18 @@ export type QrLabelOutputMethod = "shared-pdf" | "print-dialog";
 
 function printHtmlInBrowser(html: string): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (typeof window === "undefined" || typeof window.open !== "function") {
+      reject(new Error("目前環境無法開啟瀏覽器列印視窗。"));
+      return;
+    }
     const printWindow = window.open("", "_blank");
     if (!printWindow) {
       reject(new Error("瀏覽器封鎖了列印視窗。請允許此頁開啟彈出視窗後，再重新操作。"));
+      return;
+    }
+    if (!printWindow.document || typeof printWindow.document.open !== "function" || typeof printWindow.document.write !== "function" || typeof printWindow.document.close !== "function") {
+      printWindow.close();
+      reject(new Error("瀏覽器列印視窗不支援文件寫入。"));
       return;
     }
 
@@ -19,7 +28,8 @@ function printHtmlInBrowser(html: string): Promise<void> {
 
     window.setTimeout(() => {
       try {
-        printWindow.focus();
+        if (typeof printWindow.focus === "function") printWindow.focus();
+        if (typeof printWindow.print !== "function") throw new Error("此瀏覽器不支援列印。");
         printWindow.print();
         resolve();
       } catch (error) {

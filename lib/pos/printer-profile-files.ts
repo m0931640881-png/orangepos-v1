@@ -5,6 +5,7 @@ import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
+import { getBrowserRuntime } from "./browser-runtime";
 import type { Category, PrinterProfile } from "./types";
 import { buildPrinterProfilesWorkbook, parsePrinterProfilesWorkbook } from "./printer-profile-xlsx";
 
@@ -48,10 +49,12 @@ export async function exportPrinterProfiles(profiles: readonly PrinterProfile[],
   const bytes = buildPrinterProfilesWorkbook(profiles, categories);
   if (Platform.OS === "android") { await saveToAndroidDownloads(name, bytes); return `已匯出至平板下載資料夾：${name}`; }
   if (Platform.OS === "web") {
+    const browser = getBrowserRuntime();
+    if (!browser) throw new Error("目前環境無法使用瀏覽器下載功能。");
     const blob = new Blob([toArrayBuffer(bytes)], { type: PRINTER_PROFILE_XLSX_MIME });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a"); anchor.href = url; anchor.download = name; anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const url = browser.URL.createObjectURL(blob);
+    const anchor = browser.document.createElement("a"); anchor.href = url; anchor.download = name; anchor.click();
+    setTimeout(() => browser.URL.revokeObjectURL(url), 1000);
     return `已下載 ${name}`;
   }
   const file = new File(Paths.cache, name); file.write(bytes);

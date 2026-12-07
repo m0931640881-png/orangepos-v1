@@ -2,6 +2,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
+import { getBrowserRuntime } from "./browser-runtime";
 import type { Category, ModifierGroup, Product } from "./types";
 import { buildProductWorkbook, parseProductWorkbook } from "./product-catalog-spreadsheet";
 import { parseSharedMenuWorkbook } from "./shared-menu-spreadsheet";
@@ -18,16 +19,18 @@ export async function exportProductWorkbook(products: Product[], categories: Cat
   const fileName = productWorkbookFileName();
   const bytes = buildProductWorkbook(products, categories, groups);
   if (Platform.OS === "web") {
+    const browser = getBrowserRuntime();
+    if (!browser) throw new Error("目前環境無法使用瀏覽器下載功能。");
     const buffer = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(buffer).set(bytes);
-    const url = URL.createObjectURL(new Blob([buffer], { type: PRODUCT_XLSX_MIME }));
-    const anchor = document.createElement("a");
+    const url = browser.URL.createObjectURL(new Blob([buffer], { type: PRODUCT_XLSX_MIME }));
+    const anchor = browser.document.createElement("a");
     anchor.href = url;
     anchor.download = fileName;
-    document.body.appendChild(anchor);
+    browser.document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    browser.window.setTimeout(() => browser.URL.revokeObjectURL(url), 30_000);
     return "商品 Excel 已下載至本機。";
   }
   const file = new File(Paths.document, fileName);

@@ -5,6 +5,7 @@ import * as LegacyFileSystem from "expo-file-system/legacy";
 import * as SecureStore from "expo-secure-store";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
+import { getBrowserRuntime } from "./browser-runtime";
 import { normalizePosState, type PosState } from "./types";
 import { isDeviceLocalBackupTreeUri, parsePosBackup, serializePosBackup, type PosBackup } from "./backup";
 import { buildPosBackupWorkbook, bytesAsArrayBuffer, isPosBackupWorkbook, parsePosBackupWorkbook, POS_BACKUP_XLSX_MIME } from "./backup-workbook";
@@ -58,14 +59,16 @@ export async function savePosBackupToLocalFolder(state: PosState): Promise<strin
     return `裝置共用儲存空間／${BACKUP_DIRECTORY_NAME}/${backup.fileName}`;
   }
   if (Platform.OS === "web") {
-    const url = URL.createObjectURL(new Blob([bytesAsArrayBuffer(backup.bytes)], { type: POS_BACKUP_XLSX_MIME }));
-    const anchor = document.createElement("a");
+    const browser = getBrowserRuntime();
+    if (!browser) throw new Error("目前環境無法使用瀏覽器下載功能。");
+    const url = browser.URL.createObjectURL(new Blob([bytesAsArrayBuffer(backup.bytes)], { type: POS_BACKUP_XLSX_MIME }));
+    const anchor = browser.document.createElement("a");
     anchor.href = url;
     anchor.download = backup.fileName;
-    document.body.appendChild(anchor);
+    browser.document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => browser.URL.revokeObjectURL(url), 1000);
     return `已下載 ${backup.fileName}`;
   }
   const file = new File(Paths.document, backup.fileName);
@@ -130,14 +133,16 @@ export async function createPosBackupJsonFile(state: PosState): Promise<{ fileNa
 export async function exportPosBackupJson(state: PosState): Promise<string> {
   const backup = await createPosBackupJsonFile(state);
   if (Platform.OS === "web") {
-    const url = URL.createObjectURL(new Blob([backup.json], { type: "application/json;charset=utf-8" }));
-    const anchor = document.createElement("a");
+    const browser = getBrowserRuntime();
+    if (!browser) throw new Error("目前環境無法使用瀏覽器下載功能。");
+    const url = browser.URL.createObjectURL(new Blob([backup.json], { type: "application/json;charset=utf-8" }));
+    const anchor = browser.document.createElement("a");
     anchor.href = url;
     anchor.download = backup.fileName;
-    document.body.appendChild(anchor);
+    browser.document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => browser.URL.revokeObjectURL(url), 1000);
     return `已下載 ${backup.fileName}`;
   }
   const file = new File(Paths.cache, backup.fileName);
@@ -150,14 +155,16 @@ export async function exportPosBackupJson(state: PosState): Promise<string> {
 export async function exportPosBackup(state: PosState): Promise<void> {
   const { fileName: name, bytes } = await createPosBackupFile(state);
   if (Platform.OS === "web") {
-    const url = URL.createObjectURL(new Blob([bytesAsArrayBuffer(bytes)], { type: POS_BACKUP_XLSX_MIME }));
-    const anchor = document.createElement("a");
+    const browser = getBrowserRuntime();
+    if (!browser) throw new Error("目前環境無法使用瀏覽器下載功能。");
+    const url = browser.URL.createObjectURL(new Blob([bytesAsArrayBuffer(bytes)], { type: POS_BACKUP_XLSX_MIME }));
+    const anchor = browser.document.createElement("a");
     anchor.href = url;
     anchor.download = name;
-    document.body.appendChild(anchor);
+    browser.document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => browser.URL.revokeObjectURL(url), 1000);
     return;
   }
   const file = new File(Paths.cache, name);

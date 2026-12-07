@@ -15,6 +15,7 @@ import {
   type FirebaseStoreRecord,
 } from "@/lib/pos/firebase-realtime";
 import { withTimeout } from "@/lib/pos/timeout";
+import { getBrowserRuntime } from "@/lib/pos/browser-runtime";
 
 const C = {
   ink: "#292724",
@@ -180,6 +181,7 @@ export function FirebaseHqManagement() {
   };
 
   const kickStoreDevice = async (store: FirebaseStoreRecord, deviceId: string, deviceName: string) => {
+    if (typeof window === "undefined" || typeof window.confirm !== "function") throw new Error("目前無法顯示裝置確認視窗。");
     if (!window.confirm(`確定踢除「${deviceName}」？該設備下次收到 Firebase 狀態更新時會被登出。`)) return;
     setResettingStoreId(store.storeId);
     try {
@@ -194,6 +196,9 @@ export function FirebaseHqManagement() {
   };
 
   const downloadWorkbook = (bytes: Uint8Array, filename: string) => {
+    if (typeof window === "undefined" || typeof document === "undefined" || !document.body || typeof document.createElement !== "function") {
+      throw new Error("目前環境無法下載 Excel 檔案。");
+    }
     const buffer = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(buffer).set(bytes);
     const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
@@ -224,7 +229,9 @@ export function FirebaseHqManagement() {
   };
 
   const importStoreMenu = (store: FirebaseStoreRecord) => {
-    const picker = document.createElement("input");
+    const browser = getBrowserRuntime();
+    if (!browser) { setError("目前環境無法選取 Excel 檔案。"); return; }
+    const picker = browser.document.createElement("input");
     picker.type = "file";
     picker.accept = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel";
     picker.style.position = "fixed";
@@ -249,7 +256,7 @@ export function FirebaseHqManagement() {
       setNotice("正在匯入菜單，請稍候...");
       void (async () => {
         try {
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+          await new Promise<void>((resolve) => browser.window.setTimeout(resolve, 0));
           const buffer = await withTimeout(readExcelFile(file), 30_000, "讀取 Excel 檔案");
           const current = await withTimeout(readStoreMenuForExport(store.storeId), 15_000, "讀取分店目前菜單");
           // Keep the established workbook column names and parser rules unchanged.
@@ -266,7 +273,7 @@ export function FirebaseHqManagement() {
         }
       })();
     };
-    document.body.appendChild(picker);
+    browser.document.body.appendChild(picker);
     picker.click();
   };
 

@@ -43,6 +43,7 @@ const printStyles = `
 
 export function EInvoicePrintView({ invoice, preview = false, autoPrint = false }: { invoice: InvoicePrintData; preview?: boolean; autoPrint?: boolean }) {
   useEffect(() => {
+    if (typeof document === "undefined" || typeof document.createElement !== "function" || !document.head) return;
     if (!document.getElementById(PRINT_STYLE_ID)) {
       const style = document.createElement("style");
       style.id = PRINT_STYLE_ID;
@@ -52,7 +53,7 @@ export function EInvoicePrintView({ invoice, preview = false, autoPrint = false 
   }, []);
 
   useEffect(() => {
-    if (autoPrint && !preview && invoice.invoiceNumber.trim() && typeof window !== "undefined") window.print();
+    if (autoPrint && !preview && invoice.invoiceNumber.trim() && typeof window !== "undefined" && typeof window.print === "function") window.print();
   }, [autoPrint, preview, invoice.invoiceNumber]);
 
   const periodDate = new Date(invoice.issuedAt);
@@ -62,7 +63,7 @@ export function EInvoicePrintView({ invoice, preview = false, autoPrint = false 
 
   const print = () => {
     if (!invoice.invoiceNumber.trim()) return;
-    window.print();
+    if (typeof window !== "undefined" && typeof window.print === "function") window.print();
   };
 
   return (

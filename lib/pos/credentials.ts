@@ -13,6 +13,11 @@ const SALT_BYTES = 16;
 
 type EmployeeCredential = { version: 1; kind: "pin"; iterations: number; salt: string; verifier: string };
 
+function browserStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try { return window.localStorage ?? null; } catch { return null; }
+}
+
 export function sanitizeSecureStoreKey(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, "_") || "default_key";
 }
@@ -27,16 +32,16 @@ function storageKey(employeeId: string) {
 
 async function readValue(key: string): Promise<string | null> {
   if (Platform.OS === "web") {
-    if (typeof window === "undefined") return null;
-    return window.localStorage.getItem(key);
+    try { return browserStorage()?.getItem(key) ?? null; } catch { return null; }
   }
   return SecureStore.getItemAsync(key);
 }
 
 async function writeValue(key: string, value: string): Promise<void> {
   if (Platform.OS === "web") {
-    if (typeof window === "undefined") throw new Error("目前無法使用本機安全儲存。");
-    window.localStorage.setItem(key, value);
+    const storage = browserStorage();
+    if (!storage) throw new Error("目前無法使用本機安全儲存。");
+    storage.setItem(key, value);
     return;
   }
   await SecureStore.setItemAsync(key, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
@@ -125,7 +130,7 @@ export async function verifyOwnerPin(employeeId: string, pin: string): Promise<b
 export async function removeEmployeeCredential(employeeId: string): Promise<void> {
   const key = storageKey(employeeId);
   if (Platform.OS === "web") {
-    if (typeof window !== "undefined") window.localStorage.removeItem(key);
+    browserStorage()?.removeItem(key);
     return;
   }
   await SecureStore.deleteItemAsync(key);

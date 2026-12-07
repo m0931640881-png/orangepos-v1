@@ -39,12 +39,15 @@ export function getApiBaseUrl(): string {
   }
 
   // On web, derive from current hostname by replacing port 8081 with 3000
-  if (ReactNative.Platform.OS === "web" && typeof window !== "undefined" && window.location) {
-    const { protocol, hostname } = window.location;
-    // Pattern: 8081-sandboxid.region.domain -> 3000-sandboxid.region.domain
-    const apiHostname = hostname.replace(/^8081-/, "3000-");
-    if (apiHostname !== hostname) {
-      return `${protocol}//${apiHostname}`;
+  if (ReactNative.Platform.OS === "web" && typeof window !== "undefined") {
+    const protocol = window.location?.protocol;
+    const hostname = window.location?.hostname;
+    if (typeof protocol === "string" && typeof hostname === "string") {
+      // Pattern: 8081-sandboxid.region.domain -> 3000-sandboxid.region.domain
+      const apiHostname = hostname.replace(/^8081-/, "3000-");
+      if (apiHostname !== hostname) {
+        return `${protocol}//${apiHostname}`;
+      }
     }
   }
 
@@ -112,7 +115,7 @@ export async function startOAuthLogin(): Promise<string | null> {
 
   if (ReactNative.Platform.OS === "web") {
     // On web, just redirect
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && typeof window.location?.href === "string") {
       window.location.href = loginUrl;
     }
     return null;
