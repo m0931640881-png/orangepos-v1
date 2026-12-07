@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FEATURE_ACTIVATION_STORAGE_KEYS,
+  getFeatureAuthorizationCode,
   getFeatureAuthorizationForPanel,
   isFeatureAuthorizationCodeValid,
 } from "../lib/pos/feature-authorization";
@@ -16,12 +17,13 @@ describe("first-use workspace feature authorization", () => {
     expect(getFeatureAuthorizationForPanel(null)).toBeNull();
   });
 
-  it("uses the existing date code and rejects a code for another date", () => {
+  it("adds the machine code to the existing date formula and rejects other codes or dates", () => {
     const date = new Date(2026, 10, 26);
-    expect(isFeatureAuthorizationCodeValid("4504", date)).toBe(true);
-    expect(isFeatureAuthorizationCodeValid(" 4504 ", date)).toBe(true);
-    expect(isFeatureAuthorizationCodeValid("1126", date)).toBe(false);
-    expect(isFeatureAuthorizationCodeValid("4504", new Date(2026, 10, 27))).toBe(false);
+    expect(getFeatureAuthorizationCode(date, "1234")).toBe("5738");
+    expect(isFeatureAuthorizationCodeValid("5738", date, "1234")).toBe(true);
+    expect(isFeatureAuthorizationCodeValid(" 5738 ", date, "1234")).toBe(true);
+    expect(isFeatureAuthorizationCodeValid("4504", date, "1234")).toBe(false);
+    expect(isFeatureAuthorizationCodeValid("5738", new Date(2026, 10, 27), "1234")).toBe(false);
   });
 
   it("stores independent one-time authorization markers per feature", () => {

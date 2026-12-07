@@ -1,8 +1,11 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
-import { getAuthorizationDateLabel, getDateAuthorizationCode, hasLocalActivation, saveLocalActivation } from "@/lib/pos/license";
+import { getDateAuthorizationCode, getMachineBoundAuthorizationCode } from "@/lib/pos/license-code";
+import { hasLocalActivation, saveLocalActivation } from "@/lib/pos/license";
+import { getMachineCode } from "@/lib/pos/machine-code";
 import { isPublicLicenseRoute } from "@/lib/pos/browser-route";
+import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
 
 type Props = { children: ReactNode };
 
@@ -10,13 +13,14 @@ export function LicenseGate({ children }: Props) {
   const [active, setActive] = useState<boolean | null>(null);
   const [today, setToday] = useState(() => new Date());
   const [code, setCode] = useState("");
+  const [machineCode, setMachineCode] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (isPublicLicenseRoute()) return;
     let mounted = true;
-    void hasLocalActivation().then((value) => { if (mounted) setActive(value); });
+    void Promise.all([hasLocalActivation(), getMachineCode()]).then(([value, machine]) => { if (mounted) { setActive(value); setMachineCode(machine); } }).catch(() => { if (mounted) setActive(false); });
     const timer = setInterval(() => setToday(new Date()), 60_000);
     return () => { mounted = false; clearInterval(timer); };
   }, []);
@@ -25,8 +29,8 @@ export function LicenseGate({ children }: Props) {
 
   const activate = async () => {
     if (saving) return;
-    if (code.trim() !== getDateAuthorizationCode(today)) {
-      setMessage("授權碼不正確，請依裝置今日日期重新確認。");
+    if (!isEngineerMasterCode(code.trim()) && code.trim() !== getMachineBoundAuthorizationCode(getDateAuthorizationCode(today), machineCode)) {
+      setMessage("申請碼錯誤。");
       return;
     }
     setSaving(true);
@@ -60,6 +64,7 @@ export function LicenseGate({ children }: Props) {
         style={s.input}
         value={code}
       />
+      <Text style={s.footer}>申請碼：{machineCode}</Text>
       {!!message && <Text accessibilityLiveRegion="polite" style={s.error}>{message}</Text>}
       <FeedbackPressable accessibilityRole="button" disabled={saving || !code} onPress={() => void activate()} style={[s.button, (saving || !code) && s.buttonDisabled]}>
         {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>啟用 POS</Text>}

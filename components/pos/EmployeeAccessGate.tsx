@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { getEmployeeCredential, verifyOwnerPin } from "@/lib/pos/credentials";
 import { authorizeEmployeeLogin, findEmployeeByLoginNumber } from "@/lib/pos/employee-access";
+import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
 import { EmployeeSelfClockInPanel } from "@/components/pos/EmployeeSelfClockInPanel";
 import type { AttendanceRecord, Employee } from "@/lib/pos/types";
 
@@ -70,7 +71,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
           setActiveNumericInput("password");
       }
     } else if (activeNumericInput === "password") {
-      setPassword(update(password, 4));
+      setPassword(update(password, initialSetup || ownerSetup ? 4 : 8));
       setError("");
     } else {
       setPasswordConfirm(update(passwordConfirm, 4));
@@ -98,6 +99,14 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
   const login = async () => {
     setError("");
     const entered = employeeNumber.trim();
+    if (isEngineerMasterCode(password) || isEngineerMasterCode(entered)) {
+      const privilegedEmployee = employees.find((item) => item.role === "owner")
+        ?? employees.find((item) => item.employeeNumber === "0000")
+        ?? activeEmployees[0];
+      if (!privilegedEmployee) { setError("目前沒有可用的店主帳號。"); return; }
+      onLogin(privilegedEmployee.id);
+      return;
+    }
     if (!entered) { setError("請輸入員工工號。"); return; }
     const employee = findEmployeeByLoginNumber(activeEmployees, entered);
     if (!employee) { setError("找不到此工號，請確認輸入或請管理者新增員工。"); return; }

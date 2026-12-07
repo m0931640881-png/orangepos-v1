@@ -1,4 +1,4 @@
-import { getDateAuthorizationCode } from "./license-code";
+import { getDateAuthorizationCode, getMachineBoundAuthorizationCode } from "./license-code";
 
 export type FeatureAuthorizationId = "qr-ordering" | "employee-attendance" | "e-invoice";
 
@@ -15,6 +15,10 @@ export function getFeatureAuthorizationForPanel(panel: string | null): FeatureAu
   return null;
 }
 
-export function isFeatureAuthorizationCodeValid(code: string, date: Date): boolean {
-  return code.trim() === getDateAuthorizationCode(date);
+export function getFeatureAuthorizationCode(date: Date, machineCode: string | number): string {
+  return getMachineBoundAuthorizationCode(getDateAuthorizationCode(date), machineCode);
+}
+
+export function isFeatureAuthorizationCodeValid(code: string, date: Date, machineCode: string | number): boolean {
+  return code.trim() === getFeatureAuthorizationCode(date, machineCode);
 }

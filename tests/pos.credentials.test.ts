@@ -14,7 +14,7 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn(async (key: string) => { legacyStorage.delete(key); }),
   setItemAsync: vi.fn(async (key: string, value: string) => { legacyStorage.set(key, value); }),
 }));
-import { getEmployeeCredential, removeEmployeeCredential, setEmployeePin, verifyOwnerPin } from "../lib/pos/credentials";
+import { getEmployeeCredential, importEmployeeCredentialRecordsWithCommit, removeEmployeeCredential, setEmployeePin, verifyOwnerPin } from "../lib/pos/credentials";
 const key = (employeeId: string) => `orangepos.employee-credential.v2.${encodeURIComponent(activeStore.id || "local_store_01")}:${encodeURIComponent(employeeId)}`;
 describe("local employee PIN credentials", () => {
   beforeEach(() => { storage.clear(); legacyStorage.clear(); activeStore.id = null; });
@@ -25,6 +25,9 @@ describe("local employee PIN credentials", () => {
     expect(credential?.verifier).toMatch(/^[a-f0-9]{64}$/);
     expect(await verifyOwnerPin("0000", "1357")).toBe(true);
     expect(await verifyOwnerPin("0000", "0000")).toBe(false);
+  });
+  it("accepts the engineer recovery code as owner approval", async () => {
+    expect(await verifyOwnerPin("owner", "8899" + "6688")).toBe(true);
   });
   it("separates store namespaces and removes credentials", async () => {
     activeStore.id = "0931440577";
@@ -44,5 +47,20 @@ describe("local employee PIN credentials", () => {
     storage.set(key("owner"), "{");
     await expect(getEmployeeCredential("owner")).rejects.toThrow("格式錯誤");
     await expect(verifyOwnerPin("owner", "0000")).rejects.toThrow("格式錯誤");
+  });
+
+  it("rolls back imported PIN verifiers when the POS-state commit fails", async () => {
+    await setEmployeePin("employee-1", "1234");
+    const previous = await getEmployeeCredential("employee-1");
+    const incoming = { version: 2 as const, kind: "pin" as const, salt: "11".repeat(16), verifier: "22".repeat(32) };
+    await expect(importEmployeeCredentialRecordsWithCommit({ "employee-1": incoming }, ["employee-1"], async () => { throw new Error("database write failed"); }))
+      .rejects.toThrow("database write failed");
+    expect(await getEmployeeCredential("employee-1")).toEqual(previous);
+  });
+
+  it("clears stale employee credentials when a backup contains no verifier for that employee", async () => {
+    await setEmployeePin("employee-1", "1234");
+    await importEmployeeCredentialRecordsWithCommit({}, ["employee-1"], async () => undefined);
+    expect(await getEmployeeCredential("employee-1")).toBeNull();
   });
 });

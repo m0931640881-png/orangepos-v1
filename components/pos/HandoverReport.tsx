@@ -37,6 +37,7 @@ type Props = {
   onRecordHandover: (record: HandoverRecord) => Promise<void>;
   onEmailGroupsChange: (groups: EmailRecipientGroups) => void;
   onHandoverComplete?: () => void;
+  onUsbBackup?: () => Promise<void>;
 };
 
 function dateLabel(date: Date, period: RevenuePeriod): string {
@@ -177,7 +178,7 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, onRecordHandover, onEmailGroupsChange, onHandoverComplete }: Props) {
+export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, onRecordHandover, onEmailGroupsChange, onHandoverComplete, onUsbBackup }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -382,6 +383,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       <View style={styles.intro}>
         <Text style={styles.title}>交接班營收</Text>
         <Text style={styles.caption}>依本機訂單與退貨／反結帳歷程計算；不讀取雲端資料。</Text>
+        {onUsbBackup && <FeedbackPressable accessibilityRole="button" onPress={() => void onUsbBackup()} style={styles.recordButton}><Text style={styles.recordButtonText}>USB JSON 備份</Text></FeedbackPressable>}
       </View>
       {orderQueryLoading && <Text accessibilityLiveRegion="polite" style={styles.notice}>正在讀取所選報表期間與本班所需的本機訂單；查詢完成前不會顯示或列印營收數字。</Text>}
       {!!orderQueryError && <View style={styles.queryErrorBox}><Text accessibilityLiveRegion="polite" style={styles.notice}>本機訂單查詢失敗，營收資料目前不可用（不會以 NT$ 0 代替）：{orderQueryError}</Text><FeedbackPressable accessibilityRole="button" onPress={() => setQueryRetry((retry) => retry + 1)} style={styles.recordButton}><Text style={styles.recordButtonText}>重新查詢</Text></FeedbackPressable></View>}

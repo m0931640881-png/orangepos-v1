@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getAuthorizationDateLabel, getDateAuthorizationCode, isDateAuthorizationCodeValid } from "../lib/pos/license-code";
+import { getAuthorizationDateLabel, getDateAuthorizationCode, getMachineBoundAuthorizationCode, isDateAuthorizationCodeValid } from "../lib/pos/license-code";
 
 describe("date-based POS authorization code", () => {
   it("matches the provided Nov 26 Thursday example", () => {
@@ -23,5 +23,12 @@ describe("date-based POS authorization code", () => {
     const date = new Date(2026, 10, 26);
     expect(isDateAuthorizationCodeValid(" 4504 ", date)).toBe(true);
     expect(isDateAuthorizationCodeValid("4505", date)).toBe(false);
+  });
+
+  it("adds the four-digit machine application code to the weekday-weighted date code", () => {
+    const monday = new Date(2026, 11, 7);
+    expect(monday.getDay()).toBe(1);
+    expect(getDateAuthorizationCode(monday)).toBe("1207");
+    expect(getMachineBoundAuthorizationCode(getDateAuthorizationCode(monday), "4321")).toBe("5528");
   });
 });

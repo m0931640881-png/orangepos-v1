@@ -2,7 +2,7 @@ import { findOpenAttendanceRecord } from "./attendance";
 import { createInvoiceCheckoutDraft, validateInvoiceCheckoutDraft } from "./einvoice-ui";
 import { mergeHeldOrders, splitHeldOrder } from "./held-order-operations";
 import { isFeatureAuthorizationCodeValid, getFeatureAuthorizationForPanel } from "./feature-authorization";
-import { getDateAuthorizationCode } from "./license-code";
+import { getDateAuthorizationCode, getMachineBoundAuthorizationCode } from "./license-code";
 import { syncModifierGroupProducts } from "./modifier-products";
 import { returnOrderLine, transitionSettledOrder } from "./orders";
 import { createPrinterBatchJobs } from "./printer-routing";
@@ -166,11 +166,12 @@ function buildCases(): TestCase[] {
         const carrier = { ...createInvoiceCheckoutDraft(), mode: "carrier" as const, carrierCode: "/ABC1234" };
         const badCarrier = { ...carrier, carrierCode: "ABC" };
         const today = new Date(2026, 11, 5);
-        const code = getDateAuthorizationCode(today);
+        const machineCode = "1234";
+        const code = getMachineBoundAuthorizationCode(getDateAuthorizationCode(today), machineCode);
         assert(validateInvoiceCheckoutDraft(carrier) === null, "有效手機條碼未通過驗證。");
         assert(validateInvoiceCheckoutDraft(badCarrier) !== null, "無效手機條碼未被拒絕。");
         assert(getFeatureAuthorizationForPanel("einvoice") === "e-invoice", "電子發票面板授權映射錯誤。");
-        assert(isFeatureAuthorizationCodeValid(code, today), "純邏輯授權碼格式檢查失敗。");
+        assert(isFeatureAuthorizationCodeValid(code, today, machineCode), "純邏輯授權碼格式檢查失敗。");
         return "發票輸入與授權映射規則通過；沒有保存／啟用授權、沒有呼叫外部 API。";
       },
     },

@@ -15,15 +15,22 @@ type Props = {
   onBackupAndEmail: (recipients: string[], profile: MerchantProfile) => Promise<void>;
   onSaveLocalBackup: (profile: MerchantProfile) => Promise<void>;
   onImportBackup: () => Promise<void>;
+  onUsbBackup: () => Promise<void>;
+  onUsbRestore: () => Promise<void>;
+  ownerConfigured: boolean;
+  onConfigureOwner: (name: string, pin: string) => Promise<unknown>;
 };
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", ink: "#292724", muted: "#8A8580", line: "#E2DED7", green: "#3B8D65", pale: "#FFF0E8" };
 
-export function AccountManagement({ merchantProfile, emailGroups, busy, notice, onSaveMerchant, onBackupAndEmail, onSaveLocalBackup, onImportBackup }: Props) {
+export function AccountManagement({ merchantProfile, emailGroups, busy, notice, onSaveMerchant, onBackupAndEmail, onSaveLocalBackup, onImportBackup, onUsbBackup, onUsbRestore, ownerConfigured, onConfigureOwner }: Props) {
   const [draft, setDraft] = useState<MerchantProfile>(merchantProfile ?? blankProfile);
   const [previousMerchantProfile, setPreviousMerchantProfile] = useState(merchantProfile);
   const [selectedGroup, setSelectedGroup] = useState<0 | 1>(emailGroups[0].trim() ? 0 : 1);
   const [saving, setSaving] = useState(false);
+  const [ownerName, setOwnerName] = useState("");
+  const [ownerPin, setOwnerPin] = useState("");
+  const [ownerSaving, setOwnerSaving] = useState(false);
   const [localNotice, setLocalNotice] = useState("");
 
   if (merchantProfile !== previousMerchantProfile) {
@@ -66,6 +73,21 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
     }
   };
 
+  const configureOwner = async () => {
+    if (!ownerName.trim() || !/^\d{4}$/.test(ownerPin) || ownerSaving) return;
+    setOwnerSaving(true);
+    setLocalNotice("");
+    try {
+      await onConfigureOwner(ownerName.trim(), ownerPin);
+      setOwnerName("");
+      setOwnerPin("");
+    } catch (error) {
+      setLocalNotice(error instanceof Error ? error.message : "店主設定失敗。");
+    } finally {
+      setOwnerSaving(false);
+    }
+  };
+
   const createLocalBackup = async () => {
     setLocalNotice("");
     try {
@@ -85,6 +107,7 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
       <Field label="地址" value={draft.address} onChange={(value) => update("address", value)} placeholder="選填" />
       <Field label="統一編號" value={draft.taxId} onChange={(value) => update("taxId", value)} placeholder="選填" keyboardType="numeric" />
       <FeedbackPressable disabled={saving} onPress={() => void saveProfile()} style={[styles.primaryButton, saving && styles.disabled]}><Text style={styles.primaryText}>{saving ? "保存中…" : "保存商家資料"}</Text></FeedbackPressable>
+      {!ownerConfigured && <View style={styles.ownerSetup}><Text style={styles.title}>店主登入</Text><Field label="店主姓名" value={ownerName} onChange={setOwnerName} placeholder="店主姓名" /><Field label="店主 PIN（4 位數）" value={ownerPin} onChange={(value) => setOwnerPin(value.replace(/\D/g, "").slice(0, 4))} placeholder="4 位數 PIN" keyboardType="numeric" /><FeedbackPressable disabled={ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)} onPress={() => void configureOwner()} style={[styles.primaryButton, (ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)) && styles.disabled]}><Text style={styles.primaryText}>{ownerSaving ? "保存中…" : "保存店主登入"}</Text></FeedbackPressable></View>}
       {!!localNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{localNotice}</Text>}
     </View>
 
@@ -95,6 +118,8 @@ export function AccountManagement({ merchantProfile, emailGroups, busy, notice, 
       <View style={styles.groupRow}>{([0, 1] as const).map((index) => <FeedbackPressable key={index} onPress={() => setSelectedGroup(index)} style={[styles.groupChip, selectedGroup === index && styles.groupChipSelected]}><Text style={[styles.groupText, selectedGroup === index && styles.groupTextSelected]}>收件組 {index + 1}{emailGroups[index].trim() ? " · 已設定" : " · 空白"}</Text></FeedbackPressable>)}</View>
       <FeedbackPressable disabled={busy} onPress={() => void createAndEmailBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "正在建立 Excel 備份…" : "備份至本機並建立 Email 草稿"}</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => void onImportBackup()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>選取還原檔並匯入</Text></FeedbackPressable>
+      <FeedbackPressable disabled={busy} onPress={() => void onUsbBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>USB JSON 備份</Text></FeedbackPressable>
+      <FeedbackPressable disabled={busy} onPress={() => void onUsbRestore()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>從 USB 還原 JSON</Text></FeedbackPressable>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       <Text style={styles.warning}>Android 首次備份會請你選擇裝置共用儲存位置，並在其中建立可見的「橘點POS」資料夾；之後沿用已授權位置。Web 以下載保存，iOS 存於 App 文件區。Email 僅建立草稿，需你確認寄出。此 Excel 活頁簿供橘點 POS 還原使用，請勿手動編輯；匯入前會驗證檔案並再次確認，還原會取代目前資料。舊版 JSON 備份仍可匯入。</Text>
     </View>
@@ -109,6 +134,7 @@ function Field({ label, value, onChange, placeholder, keyboardType }: { label: s
 const styles = StyleSheet.create({
   root: { gap: 12, paddingBottom: Platform.OS === "web" ? 96 : 24 },
   section: { backgroundColor: "#FFFEFC", borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 10 },
+  ownerSetup: { borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, gap: 8 },
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 2 },
   icon: { width: 34, height: 34, borderRadius: 10, backgroundColor: C.pale, alignItems: "center", justifyContent: "center" },
   backupIcon: { backgroundColor: "#EFF7F1" },
