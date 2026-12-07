@@ -10,6 +10,7 @@ import { isDateAuthorizationCodeValid } from "@/lib/pos/license-code";
 import { saveLocalActivation } from "@/lib/pos/license";
 import { resetLocalDatabaseForStore, saveLocalState, setActiveLocalBranchId } from "@/lib/pos/database";
 import type { PosState } from "@/lib/pos/types";
+import { isExternalRoute } from "@/lib/pos/browser-route";
 
 const LOGIN_KEY = "orangepos-firebase-store-session";
 const DB_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
@@ -18,18 +19,6 @@ export type FirebaseSession = { store: FirebaseStoreRecord; menu: FirebaseShared
 const SessionContext = createContext<FirebaseSession | null>(null);
 export const useFirebaseStoreSession = () => useContext(SessionContext);
 const STORE_REVOKED = "此商家帳號已被刪除或停用，系統已自動登出，無法繼續作業。";
-function isExternalRoute() {
-  if (Platform.OS !== "web" || typeof window === "undefined") return false;
-  try {
-    const search = typeof window.location?.search === "string" ? window.location.search : "";
-    const pathname = typeof window.location?.pathname === "string" ? window.location.pathname : "";
-    const query = new URLSearchParams(search);
-    return query.has("host") || query.has("store") || query.has("storeId") || query.get("mode") === "hq"
-      || pathname === "/order" || pathname.startsWith("/customer-order");
-  } catch {
-    return false;
-  }
-}
 function sessionRecord(info: LocalFirebaseStoreInfo): FirebaseStoreRecord { return { ...info, password: "" }; }
 function isConfirmedLoginRejection(message: string) {
   return message.includes("商家帳號不存在") || message.includes("商家帳號或密碼錯誤") || message.includes("商家密碼錯誤") || message.includes("此商家帳號已停用") || message.includes("商家帳號已刪除或停用") || message.includes("登入工作階段無效") || message.includes("登入資訊已變更");

@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const connectivity = read("../lib/pos/firebase-realtime.ts");
 const storeGate = read("../components/pos/FirebaseStoreGate.shared.tsx");
+const nativeBrowserRoute = read("../lib/pos/browser-route.ts");
+const webBrowserRoute = read("../lib/pos/browser-route.web.ts");
 const rootLayout = read("../app/_layout.tsx");
 const boundary = read("../components/pos/StartupErrorBoundary.tsx");
 const application = read("../android/app/src/main/java/space/manus/orangepos/t124655953013903/MainApplication.kt");
@@ -18,11 +20,12 @@ describe("Android 啟動錯誤保護", () => {
   });
 
   it("Android 不讀取 window.location；Web query/path 存取有安全預設", () => {
-    expect(storeGate).toContain('Platform.OS !== "web" || typeof window === "undefined"');
-    expect(storeGate).toContain('typeof window.location?.search === "string"');
-    expect(storeGate).toContain('typeof window.location?.pathname === "string"');
-    expect(licenseGate).toContain('Platform.OS !== "web" || typeof window === "undefined"');
-    expect(licenseGate).toContain('window.location?.search');
+    expect(storeGate).toContain('from "@/lib/pos/browser-route"');
+    expect(nativeBrowserRoute).not.toMatch(/\b(?:window|document|location)\b/);
+    expect(licenseGate).not.toMatch(/\b(?:window|document|location)\b/);
+    expect(webBrowserRoute).toContain('typeof window === "undefined"');
+    expect(webBrowserRoute).toContain('typeof location?.search === "string"');
+    expect(webBrowserRoute).toContain('typeof location?.pathname === "string"');
     expect(oauth).toContain('window.location?.protocol');
   });
 

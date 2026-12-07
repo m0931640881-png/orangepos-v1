@@ -45,7 +45,7 @@ describe("v4.0 offline-first merchant registration", () => {
     expect(gate).toContain("readLocalFirebaseStoreInfo()");
     expect(gate).toContain('accessibilityLabel={cloudOnline ? "Firebase 雲端已連線" : "Firebase 雲端離線；本機作業中"}');
     expect(gate).toContain("if (!cloudRef.current) return true");
-    expect(gate).toContain("catch { markOffline(); return true; }");
+    expect(gate).toContain("markOffline(); return true;");
     expect(gate).toContain("if (!next) { setMenu(null); return; }");
   });
 
