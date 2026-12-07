@@ -22,7 +22,7 @@ function displayWidth(text: string): number {
 
 function visibleText(text: string): string {
   return text
-    .replace(/\x1b@|\x1b[aEd].|\x1d!.|\x1dV..|\x1c&/g, "")
+    .replace(/\x1b@|\x1bM.|\x1b!.|\x1b[aEd].|\x1d!.|\x1dV..|\x1c&/g, "")
     .replace(/[\u0000-\u001f\u007f]/g, "");
 }
 
@@ -108,12 +108,10 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       const line = lines.find((candidate) => candidate.includes(value))!;
       expect(line).not.toContain("\x1d!\x00\x1bE\x01");
     }
-    expect(lines.find((line) => line.includes("$10,300"))).toContain(
-      "\x1d!\x00\x1bE\x01",
-    );
-    expect(lines.find((line) => line.includes("$12,320"))).toContain(
-      "\x1d!\x00\x1bE\x01",
-    );
+    expect(lines.find((line) => line.includes("$10,300"))).toContain("\x1d!\x00");
+    expect(lines.find((line) => line.includes("$10,300"))).toContain("\x1bE\x01");
+    expect(lines.find((line) => line.includes("$12,320"))).toContain("\x1d!\x00");
+    expect(lines.find((line) => line.includes("$12,320"))).toContain("\x1bE\x01");
     expect(lines.find((line) => line.includes("-$350"))).toContain(
       "折扣與折讓",
     );
@@ -183,7 +181,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(decoded).toContain("[ 當日銷售商品數量統計 ]");
     expect(decoded).toContain("[ 訂單來源統計 ]");
     expect(decoded).toContain("[ 錢箱現金盤點 ]");
-    expect(decoded.endsWith("\x1bd\x03\x1dV\x42\x00")).toBe(true);
+    expect(decoded.endsWith("\x1bd\x05\x1dV\x42\x00")).toBe(true);
   });
 
   it("紙寬與標題/基礎字級可配置，雙寬列會相應縮短可用字格", () => {
@@ -203,16 +201,17 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     const shiftLine = doubleWidth
       .split("\n")
       .find((line) => line.includes("SH-20261203-01"))!;
-    expect(shiftLine).toContain("\x1d!\x00");
-    expect(doubleWidth.split("\n")[0]).toContain("\x1d!\x00\x1bE\x01");
+    expect(shiftLine).toContain("\x1d!\x11");
+    expect(doubleWidth.split("\n")[0]).toContain("\x1d!\x11");
+    expect(doubleWidth.split("\n")[0]).toContain("\x1bE\x01");
   });
 
   it("交接班報表套用自訂 ESC/POS 行距，字型維持等比例並在列後與結尾復原", () => {
     const decoded = decodeBig5(buildShiftReport(createShiftReportSample(), { lineSpacingDots: 28 }));
-    expect(decoded).toContain("\x1b3\x38\x1ba\x01\x1d!\x11");
-    expect(decoded).toContain("\x1b3\x1c\x1ba\x00\x1d!\x00");
+    expect(decoded).toContain("\x1b3\x38\x1ba\x01\x1bM\x00\x1b!\x30\x1d!\x11");
+    expect(decoded).toContain("\x1b3\x1c\x1ba\x00\x1bM\x00\x1b!\x00\x1d!\x00");
     expect(decoded).toContain("\x1b2");
-    expect(decoded.endsWith("\x1b2\x1bd\x03\x1dV\x42\x00")).toBe(true);
+    expect(decoded.endsWith("\x1b2\x1bd\x05\x1dV\x42\x00")).toBe(true);
     const legacy = decodeBig5(buildShiftReport(createShiftReportSample()));
     expect(legacy).not.toContain("\x1b3");
   });

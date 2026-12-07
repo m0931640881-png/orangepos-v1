@@ -81,7 +81,7 @@ describe("共用印表機 formatter", () => {
     expect(itemRow).toContain("\x1d!\x00");
     expect(itemRow).toContain("珍珠奶茶");
     expect(itemRow).toContain("   2");
-    expect(receipt).toMatch(/\x1b!\x00\x1d!\x00\x1bE\x01[^\n]*應收：310/);
+    expect(receipt).toMatch(/\x1bM\x01\x1b!\x00\x1d!\x11\x1bE\x01[^\n]*應收：310/);
     expect(receipt.startsWith("\x1b@\x1c&")).toBe(true);
     expect(receipt.endsWith("\x1b\x64\x05\x1d\x56\x42\x00")).toBe(true);
   });
@@ -92,7 +92,7 @@ describe("共用印表機 formatter", () => {
     expect(receipt).toContain("時間：11/27 12:30");
     expect(receipt).toContain("應收: 310");
     expect(receipt).not.toContain("\x1dv0");
-    const visibleRows = receipt.split("\n").map((row) => row.replace(/\x1b(?:3.|a.|!.|E.|2)|\x1d!./g, "").replace(/\x1c&/g, "")).filter((row) => /商品名稱|珍珠奶茶/.test(row));
+    const visibleRows = receipt.split("\n").map((row) => row.replace(/\x1b(?:3.|a.|M.|!.|E.|2)|\x1d!./g, "").replace(/\x1c&/g, "")).filter((row) => /商品名稱|珍珠奶茶/.test(row));
     expect(visibleRows.every((row) => getPrinterDisplayWidth(row) <= 42)).toBe(true);
     const ticket = formatPrinterJob({
       ...baseJob,
@@ -129,8 +129,8 @@ describe("共用印表機 formatter", () => {
     const expectedLine = `\x1ba\x00${" ".repeat(4)}${"-".repeat(38)}`;
     expect(receipt.split("\n").filter((line) => line.includes("-".repeat(38)))).toHaveLength(3);
     expect(kitchen.split("\n").filter((line) => line.includes("-".repeat(38)))).toHaveLength(2);
-    expect(receipt).toContain(`\x1ba\x00${" ".repeat(4)}\x1b!\x00\x1d!\x00`);
-    expect(kitchen).toContain(`\x1ba\x00${" ".repeat(4)}\x1b!\x00\x1d!\x00`);
+    expect(receipt).toContain(`\x1ba\x00${" ".repeat(4)}\x1bM\x00\x1b!\x00\x1d!\x00`);
+    expect(kitchen).toContain(`\x1ba\x00${" ".repeat(4)}\x1bM\x00\x1b!\x00\x1d!\x00`);
     expect(receipt.split("\n").filter((line) => line.includes("-".repeat(38))).every((line) => line.endsWith("-".repeat(38)))).toBe(true);
   });
 
@@ -142,8 +142,8 @@ describe("共用印表機 formatter", () => {
     sizes.receipt.header = "doubleHeight";
     const profile = { ...baseJob.profile, paperWidth: 58 as const, lineFontSizes: sizes };
     const receipt = formatPrinterJob({ ...baseJob, profile });
-    expect(receipt).toMatch(/\x1ba\x00\x1b!\x00\x1d!\x00\x1bE\x00[^\n]*時間：/);
-    expect(receipt).toMatch(/\x1b!\x00\x1d!\x00\x1bE\x00[^\n]*少冰/);
+    expect(receipt).toMatch(/\x1ba\x00\x1bM\x00\x1b!\x30\x1d!\x11\x1bE\x00[^\n]*時間：/);
+    expect(receipt).toMatch(/\x1bM\x01\x1b!\x00\x1d!\x11\x1bE\x00[^\n]*少冰/);
     expect(receipt).not.toContain("\x1d!\x01");
     const itemRow = receipt.split("\n").find((row) => row.includes("150"));
     expect(itemRow).toBeTruthy();
@@ -298,7 +298,7 @@ describe("共用印表機 formatter", () => {
     expect(adjusted).toContain("\x1b@\x1c&\n\n");
     expect(adjusted).toContain("\x1d!\x11");
     expect(adjusted).not.toContain("\x1d!\x01");
-    expect(adjusted).toContain("\x1ba\x00   \x1b!\x00\x1d!\x00");
+    expect(adjusted).toContain("\x1ba\x00   \x1bM\x00\x1b!\x00\x1d!\x00");
     expect(adjusted).toContain("時間：");
     expect(adjusted).not.toEqual(
       formatPrinterJob({
@@ -346,7 +346,7 @@ describe("共用印表機 formatter", () => {
       printFullOrder: false,
     });
     expect(kitchen).toContain("\x1b3\x48\x1ba\x01");
-    expect(kitchen).toMatch(/珍珠奶茶 x 2\n\x1b!\x00\x1d!\x00\x1bE\x00/);
+    expect(kitchen).toMatch(/珍珠奶茶 x 2\n\x1bM\x00\x1b!\x00\x1d!\x00\x1bE\x00/);
     expect(kitchen.match(/\n/g)?.length).toBeGreaterThan(6);
   });
 
@@ -361,10 +361,10 @@ describe("共用印表機 formatter", () => {
     });
 
     expect(receipt).toMatch(
-      /\x1b!\x30\x1d!\x11\x1bE\x01[^\n]*橘點餐廳\n\x1b!\x00\x1d!\x00\x1bE\x00/,
+      /\x1bM\x00\x1b!\x30\x1d!\x11\x1bE\x01[^\n]*橘點餐廳\n\x1bM\x00\x1b!\x00\x1d!\x00\x1bE\x00/,
     );
     expect(receipt).toMatch(
-      /\x1b!\x00\x1d!\x00\x1bE\x01[^\n]*珍珠奶茶[^\n]*\n\x1b!\x00\x1d!\x00\x1bE\x00/,
+      /\x1bM\x01\x1b!\x00\x1d!\x11\x1bE\x01[^\n]*珍珠奶茶[^\n]*\n\x1bM\x00\x1b!\x00\x1d!\x00\x1bE\x00/,
     );
   });
 
@@ -608,7 +608,7 @@ describe("共用印表機 formatter", () => {
     expect(kitchen).toContain("加大份量鮮奶茶去冰");
     expect(kitchen).toContain("指定甜度微糖不加冰塊");
     expect(kitchen).not.toContain("(+10)");
-    const textOnly = (payload: string) => payload.replace(/\x1b(?:3.|a.|!.|E.|2)|\x1d!./g, "");
+    const textOnly = (payload: string) => payload.replace(/\x1b(?:3.|a.|M.|!.|E.|2)|\x1d!./g, "");
     const flavorRows = textOnly(kitchen).split("\n").filter((row) =>
       /珍珠雙倍加量|布丁加料微冰|加大份量鮮奶茶去冰|指定甜度微糖不加冰塊/.test(row),
     );
