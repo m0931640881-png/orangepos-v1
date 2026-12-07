@@ -203,7 +203,7 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
     } finally { setReportBusy(false); }
   };
 
-  const lockControl = ownerCredentialState && <FeedbackPressable accessibilityRole="button" onPress={() => { if (ownerPinUnlocked) { setOwnerPinUnlocked(false); setNotice(""); } else setPinModalVisible(true); }} style={styles.addButton}><Text style={styles.addButtonText}>{ownerPinUnlocked ? "重新上鎖薪資與設定" : "輸入店長 PIN 碼解鎖薪資與設定"}</Text></FeedbackPressable>;
+  const lockControl = ownerCredentialState && <FeedbackPressable accessibilityRole="button" onPress={() => { if (ownerPinUnlocked) { setOwnerPinUnlocked(false); setNotice(""); } else setPinModalVisible(true); }} style={styles.addButton}><Text style={styles.addButtonText}>{ownerPinUnlocked ? "重新上鎖薪資與設定" : "輸入店長 PIN 碼解鎖"}</Text></FeedbackPressable>;
   const maskedPanel = <View style={styles.addSection}><Text style={styles.historyTitle}>薪資與工時隱私已鎖定</Text><Text style={styles.maskedValue}>時薪／月薪：****　總工時：****</Text><Text style={styles.maskedValue}>薪資明細：****</Text><Text style={styles.sectionCaption}>薪資欄位與打卡資料修改目前鎖定。</Text></View>;
   if (ownerCredentialState === null) return <Text style={styles.notice}>****</Text>;
   if (ownerCredentialState && !ownerPinUnlocked) return <View style={styles.container}>{tabBar}{lockControl}{maskedPanel}{pinDialog}</View>;
