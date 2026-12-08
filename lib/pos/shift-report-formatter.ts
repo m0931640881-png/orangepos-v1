@@ -8,6 +8,7 @@ export interface ShiftReportAmountRow {
 
 export interface ShiftSettlementReport {
   storeName: string;
+  reportTitle?: string;
   shiftNumber?: string;
   handoverStaff?: string;
   shiftStart?: string;
@@ -144,10 +145,11 @@ function formatText(value: string | undefined): string {
   return value === undefined || value.length === 0 ? "—" : value;
 }
 
-function normalPair(label: string, value: string, columns: number): string {
-  const right = truncateText(value, Math.max(0, columns - 2));
-  const left = truncateText(label, Math.max(0, columns - textWidth(right) - 2));
-  return `${left}${" ".repeat(Math.max(2, columns - textWidth(left) - textWidth(right)))}${right}`;
+function normalPair(label: string, value: string, columns: number, rightEdge = columns): string {
+  const edge = Math.max(1, Math.min(columns, rightEdge));
+  const right = truncateText(value, Math.max(0, edge - 2));
+  const left = truncateText(label, Math.max(0, edge - textWidth(right) - 2));
+  return `${left}${" ".repeat(Math.max(2, edge - textWidth(left) - textWidth(right)))}${right}`;
 }
 
 function proportionalSize(size: ShiftReportFontSize): EscPosFontSize {
@@ -156,19 +158,25 @@ function proportionalSize(size: ShiftReportFontSize): EscPosFontSize {
   return size;
 }
 
-function fontScale(size: ShiftReportFontSize): number {
+function horizontalScale(size: ShiftReportFontSize): number {
   const normalized = proportionalSize(size);
-  return normalized === "doubleHeight" ? 1.5 : normalized === "doubleWidthHeight" ? 2 : 1;
+  return normalized === "doubleWidthHeight" ? 2 : 1;
+}
+
+function verticalScale(size: ShiftReportFontSize): number {
+  const normalized = proportionalSize(size);
+  return normalized === "doubleHeight" || normalized === "doubleWidthHeight" ? 2 : 1;
 }
 
 function fontCommands(size: ShiftReportFontSize): string {
   const normalized = proportionalSize(size);
-  if (normalized === "doubleHeight" || normalized === "doubleWidthHeight") return `${GS}!\x11`;
+  if (normalized === "doubleHeight") return `${GS}!\x01`;
+  if (normalized === "doubleWidthHeight") return `${GS}!\x11`;
   return `${GS}!\x00`;
 }
 
 function storeTitleColumns(size: ShiftReportFontSize): number {
-  return Math.max(1, Math.floor(DEFAULT_COLUMNS / fontScale(size)));
+  return Math.max(1, Math.floor(DEFAULT_COLUMNS / horizontalScale(size)));
 }
 
 /** Build a complete Big5 ESC/POS handover report as printer-ready bytes. */
@@ -182,6 +190,8 @@ export function buildShiftReport(
     ? config.lineSpacingDots
     : undefined;
   const columns = DEFAULT_COLUMNS;
+  const reportColumns = Math.max(1, Math.floor(columns / horizontalScale(fontSize)));
+  const edgeForFont = (physicalEdge: number) => Math.floor(physicalEdge / horizontalScale(fontSize));
   const rows: string[] = [];
 
   const append = (
@@ -190,7 +200,7 @@ export function buildShiftReport(
   ) => {
     const align = options.align ?? 0;
     const size = options.size ?? fontSize;
-    const scale = fontScale(size);
+    const scale = verticalScale(size);
     const bold = options.bold ?? false;
     const rowSpacing = lineSpacingDots === undefined
       ? ""
@@ -203,23 +213,23 @@ export function buildShiftReport(
     append("-".repeat(columns), { size: "standard" });
     append(padRight(`[ ${label} ]`, columns), { size: "standard" });
   };
-  const pair = (label: string, value: string) =>
-    append(normalPair(label, value, columns), { size: "standard" });
-  const emphasized = (label: string, value: string) =>
-    append(normalPair(label, value, columns), { size: "standard", bold: true });
+  const pair = (label: string, value: string, rightEdge = 32) =>
+    append(normalPair(label, value, reportColumns, edgeForFont(rightEdge)), { size: fontSize });
+  const emphasized = (label: string, value: string, rightEdge = 32) =>
+    append(normalPair(label, value, reportColumns, edgeForFont(rightEdge)), { size: fontSize, bold: true });
 
   // Printer reset followed immediately by the Big5-selection command.
   const output = [
     `${ESC}@\x1c&`,
-    `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(Math.round(lineSpacingDots * fontScale(titleSize)))}`}${ESC}a\x01${fontCommands(titleSize)}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${fontCommands("standard")}${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
+    `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(Math.round(lineSpacingDots * verticalScale(titleSize)))}`}${ESC}a\x01${fontCommands(titleSize)}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${fontCommands("standard")}${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
   ];
-  append("【交接班結算報表】", { align: 1, size: "doubleWidthHeight", bold: true });
+  append(report.reportTitle ?? "【交接班結算報表】", { align: 1, size: "doubleWidthHeight", bold: true });
   append("=".repeat(columns), { size: "standard" });
 
   pair("班別單號", formatText(report.shiftNumber));
-  pair("交班人員", formatText(report.handoverStaff));
-  pair("開班時間", formatText(report.shiftStart));
-  pair("交班時間", formatText(report.shiftEnd));
+  pair("交班人員", formatText(report.handoverStaff), 32);
+  pair("開班時間", formatText(report.shiftStart), 38);
+  pair("交班時間", formatText(report.shiftEnd), 38);
 
   section("營業總覽");
   pair("總交易筆數", formatCount(report.transactionCount));

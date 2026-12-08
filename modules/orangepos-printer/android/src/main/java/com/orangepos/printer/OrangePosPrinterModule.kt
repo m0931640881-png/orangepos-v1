@@ -303,8 +303,8 @@ class OrangePosPrinterModule : Module() {
     try {
       val output = socket.getOutputStream()
       payloads.forEachIndexed { index, bytes ->
-        remainingMs(deadline); output.write(bytes); output.flush(); remainingMs(deadline)
-        if (index < payloads.lastIndex) { Thread.sleep(600); remainingMs(deadline) }
+        remainingMs(deadline); output.write(bytes); output.flush(); Thread.sleep(80); remainingMs(deadline)
+        if (index < payloads.lastIndex) { Thread.sleep(350); remainingMs(deadline) }
       }
       return payloads.map { it.size }
     } finally { tcpSockets.remove(key, socket); try { socket.close() } catch (_: Exception) {} }
@@ -323,8 +323,8 @@ class OrangePosPrinterModule : Module() {
       bluetoothSockets[key] = socket
       try {
         payloads.forEachIndexed { index, bytes ->
-          writeBluetoothChunks(socket, bytes, deadline); socket.outputStream.flush(); remainingMs(deadline)
-          if (index < payloads.lastIndex) { Thread.sleep(600); remainingMs(deadline) }
+          writeBluetoothChunks(socket, bytes, deadline); socket.outputStream.flush(); Thread.sleep(80); remainingMs(deadline)
+          if (index < payloads.lastIndex) { Thread.sleep(350); remainingMs(deadline) }
         }
         return payloads.map { it.size }
       } catch (error: Exception) {
@@ -368,7 +368,8 @@ class OrangePosPrinterModule : Module() {
           if (sent <= 0) throw IOException("USB Bulk OUT 傳輸失敗（$sent）；資料已開始傳送，不會自動重送。")
           offset += sent
         }
-        if (index < payloads.lastIndex) { Thread.sleep(600); remainingMs(deadline) }
+        Thread.sleep(80); remainingMs(deadline)
+        if (index < payloads.lastIndex) { Thread.sleep(350); remainingMs(deadline) }
       }
       return payloads.map { it.size }
     } finally { usbConnections.remove(key, connection); try { connection.releaseInterface(intf) } catch (_: Exception) {}; connection.close() }
@@ -485,6 +486,7 @@ class OrangePosPrinterModule : Module() {
       val output = socket.getOutputStream()
       output.write(bytes)
       output.flush()
+      Thread.sleep(80)
       remainingMs(deadline)
       return bytes.size
     } finally { tcpSockets.remove(key, socket); try { socket.close() } catch (_: Exception) {} }
@@ -512,6 +514,7 @@ class OrangePosPrinterModule : Module() {
       try {
         writeBluetoothChunks(socket, bytes, deadline)
         socket.outputStream.flush()
+        Thread.sleep(80)
         remainingMs(deadline)
         bluetoothSockets.remove(key, socket)
         try { socket.close() } catch (_: Exception) {}
@@ -598,6 +601,7 @@ class OrangePosPrinterModule : Module() {
         if (sent <= 0) throw IOException("USB Bulk OUT 傳輸失敗（$sent）；資料已開始傳送，不會自動重送。")
         offset += sent
       }
+      Thread.sleep(80)
       remainingMs(deadline)
       return bytes.size
     } finally {

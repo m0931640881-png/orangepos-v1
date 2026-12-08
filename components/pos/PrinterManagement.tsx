@@ -55,6 +55,7 @@ const C = {
   muted: "#8A8580",
   line: "#E2DED7",
   orange: "#F15A24",
+  orangeDark: "#CE4B1D",
   pale: "#FFF0E8",
   green: "#3B8D65",
 };
@@ -1363,7 +1364,8 @@ export function PrinterManagement({
             PRINTER_ROLE_LABELS,
             (role: PrinterRole) => patch(getPrinterRoleSettings(role)),
           )}
-          {draft.mode === "escpos" && getPrinterRole(draft) === "receipt" && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>打印交接班報表</Text><Text style={{ color: C.muted, fontSize: 9 }}>勾選後，此啟用中的 ESC/POS 收據機可供交接班報表使用。</Text></View><Switch value={draft.printHandoverReport === true} onValueChange={(printHandoverReport) => patch({ printHandoverReport })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft.printHandoverReport ? C.orange : "#F4F3F1"} /></View>}
+          {draft.mode === "escpos" && getPrinterRole(draft) === "receipt" && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>打印交接班／日結算報表</Text><Text style={{ color: C.muted, fontSize: 9 }}>勾選後，此啟用中的 ESC/POS 收據機可供報表使用。</Text></View><Switch value={draft.printHandoverReport === true} onValueChange={(printHandoverReport) => patch({ printHandoverReport })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft.printHandoverReport ? C.orange : "#F4F3F1"} /></View>}
+          {draft.mode === "escpos" && getPrinterRole(draft) === "receipt" && <View style={{ gap: 6, padding: 8, borderWidth: 1, borderColor: C.line, borderRadius: 8, backgroundColor: "#FFFDFC" }}><Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>報表字級</Text><View style={{ flexDirection: "row", gap: 6 }}>{([{ value: "standard", label: "小字" }, { value: "doubleHeight", label: "中字" }] as const).map((option) => <FeedbackPressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected: (draft.handoverReportFontSize ?? "standard") === option.value }} onPress={() => patch({ handoverReportFontSize: option.value })} style={{ flex: 1, minHeight: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: (draft.handoverReportFontSize ?? "standard") === option.value ? C.orange : C.line, borderRadius: 7, backgroundColor: (draft.handoverReportFontSize ?? "standard") === option.value ? C.pale : "white" }}><Text style={{ color: (draft.handoverReportFontSize ?? "standard") === option.value ? C.orangeDark : C.ink, fontSize: 9, fontWeight: "800" }}>{option.label}</Text></FeedbackPressable>)}</View><Text style={{ color: C.muted, fontSize: 9 }}>中字採純雙高，不改變字格寬度與日期／數據對齊。</Text></View>}
           {draft.mode === "escpos" &&
             option(
               "紙寬",
@@ -1631,10 +1633,10 @@ export function PrinterManagement({
                         </>
                       )}
                     </View>
-                    {getPrinterRole(draft) === "receipt" ? (
+                    {draft.mode === "escpos" ? (
                       <View style={{ gap: 8, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
-                        <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>商品、客製、數量與小計左右位置</Text>
-                        <Text style={{ color: C.muted, fontSize: 9 }}>從紙張左側第 0 格起算；大字品名超寬會續行，不推擠數量／小計。小字、中字、大字分別記憶，預覽與實印共用此座標。</Text>
+                        <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>表頭「商品名稱／數量／小計」左右位置</Text>
+                        <Text style={{ color: C.muted, fontSize: 9 }}>從紙張左側第 0 格起算；品名、數量、小計同列並與表頭座標一致，長品名會省略以保留欄位；客製化固定由品名座標 +2 格起印。小字／中字／大字分別記憶，收據與廚房單共用。</Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                           {([
                             ["standard", "小字"],
@@ -1647,10 +1649,9 @@ export function PrinterManagement({
                           ))}
                         </View>
                         {([
-                          ["itemName", "商品名稱左右位置（左縮排）"],
-                          ["customization", "客製化／加料左右位置（左縮排）"],
-                          ["quantity", "數量欄位左右位置"],
-                          ["subtotal", "小計欄位左右位置"],
+                          ["itemName", "表頭「商品名稱」左右位置"],
+                          ["quantity", "表頭「數量」左右位置"],
+                          ["subtotal", "表頭「小計」左右位置"],
                         ] as const).map(([key, label]) => {
                           const offsets = draft.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(draft.paperWidth ?? 80);
                           const value = offsets[columnPreset][key];

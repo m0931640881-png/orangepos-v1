@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculatePayroll, formatPayrollEmail, formatPayrollSlip } from "../lib/pos/payroll";
+import { calculatePayroll, createManualPayrollTestRecord, formatPayrollEmail, formatPayrollSlip } from "../lib/pos/payroll";
 import type { AttendanceRecord, Employee } from "../lib/pos/types";
 const employee: Employee = { id:"e1", employeeNumber:"001", name:"小明", payScheme:"hourly", hourlyRate:183 };
 const records: AttendanceRecord[] = [
@@ -38,6 +38,20 @@ describe("payroll period calculation",()=>{
     expect(result.overtimePay).toBe(796);
     expect(result.netPay).toBe(2260);
     expect(result.days[0]).toMatchObject({normalMinutes:480,overtimeMinutes:180});
+  });
+  it("試算手動測試工時時只建立記憶體紀錄並計入休息扣除與實發金額",()=>{
+    const testEmployee={...employee,breakMinutesPerShift:30};
+    const testRecord=createManualPayrollTestRecord(testEmployee,new Date(2026,11,5),9);
+    const result=calculatePayroll(testEmployee,[testRecord],new Date(2026,11,5),new Date(2026,11,5),{bonus:50,deduction:25,note:"手動測試工時 9.0 小時"});
+    expect(testRecord.id).toBe("manual-payroll-test");
+    expect(result.attendanceDays).toBe(1);
+    expect(result.totalHours).toBe(9);
+    expect(result.normalHours).toBe(8);
+    expect(result.overtimeHours).toBe(1);
+    expect(result.basePay).toBe(1464);
+    expect(result.overtimePay).toBe(245);
+    expect(result.netPay).toBe(1734);
+    expect(result.note).toContain("手動測試工時");
   });
   it("includes computed overtime and each day's hours in the email statement",()=>{
     const summary=calculatePayroll(employee,records,new Date(2026,11,1),new Date(2026,11,2));

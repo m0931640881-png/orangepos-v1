@@ -30,6 +30,13 @@ function visibleLines(text: string): string[] {
   return text.split("\n").map(visibleText).filter(Boolean);
 }
 
+function pairValueRightEdge(decoded: string, label: string, value: string): number {
+  const line = decoded.split("\n").find((candidate) => candidate.includes(label) && candidate.includes(value));
+  expect(line, `missing report row: ${label} / ${value}`).toBeTruthy();
+  const valueStart = line!.indexOf(value);
+  return displayWidth(visibleText(line!.slice(0, valueStart))) + displayWidth(value);
+}
+
 describe("交接班報表 Big5 ESC/POS formatter", () => {
   it("先初始化並立即切換 Big5；輸出完整繁體示範報表與 Big5 bytes", () => {
     const bytes = buildShiftReport(createShiftReportSample());
@@ -70,6 +77,29 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(totalLine).toBeTruthy();
     expect(visibleText(totalLine!)).toContain("4份");
     expect(visibleText(totalLine!)).not.toContain("4 份");
+  });
+
+  it("日期與報表數值共用固定右錨點；中字輸出仍保持同列比例", () => {
+    const report = createShiftReportSample();
+    for (const fontSize of ["normal", "doubleHeight"] as const) {
+      const decoded = decodeBig5(buildShiftReport(report, { paperWidth: 80, fontSize }));
+      expect(pairValueRightEdge(decoded, "開班時間", "12/03 08:00")).toBe(38);
+      expect(pairValueRightEdge(decoded, "開班時間", "12/03 08:00") - displayWidth(" 08:00")).toBe(32);
+      for (const [label, value] of [
+        ["交班人員", "陳店長"],
+        ["總交易筆數", "48 筆"],
+        ["銷售總額", "$12,850"],
+        ["折扣與折讓", "-$350"],
+        ["商品總銷售數", "36份"],
+        ["錢箱應有現金", "$10,300"],
+      ]) {
+        expect(pairValueRightEdge(decoded, label, value)).toBe(32);
+      }
+      if (fontSize === "doubleHeight") {
+        const staffLine = decoded.split("\n").find((line) => line.includes("陳店長"));
+        expect(staffLine).toContain("\x1d!\x01");
+      }
+    }
   });
 
   it("80 mm 所有列不逾 42 格，店名為 2x2 粗體，報表標題為等比例放大粗體置中", () => {
@@ -211,14 +241,15 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       .split("\n")
       .find((line) => line.includes("SH-20261203-01"))!;
     expect(shiftLine).toContain("\x1d!\x11");
-    expect(doubleWidth.split("\n")[0]).toContain("\x1d!\x11");
+    expect(doubleWidth.split("\n")[0]).toContain("\x1d!\x01");
     expect(doubleWidth.split("\n")[0]).toContain("\x1bE\x01");
+    expect(pairValueRightEdge(doubleWidth, "交班人員", "陳店長")).toBe(16);
   });
 
   it("交接班報表套用自訂 ESC/POS 行距，字型維持等比例並在列後與結尾復原", () => {
     const decoded = decodeBig5(buildShiftReport(createShiftReportSample(), { lineSpacingDots: 28 }));
-    expect(decoded).toContain("\x1b3\x38\x1ba\x01\x1bM\x00\x1b!\x30\x1d!\x11");
-    expect(decoded).toContain("\x1b3\x1c\x1ba\x00\x1bM\x00\x1b!\x00\x1d!\x00");
+    expect(decoded).toContain("\x1b3\x38\x1ba\x01\x1d!\x11");
+    expect(decoded).toContain("\x1b3\x1c\x1ba\x00\x1d!\x00");
     expect(decoded).toContain("\x1b2");
     expect(decoded.endsWith("\x1b2\x1bd\x05\x1dV\x42\x00")).toBe(true);
     const legacy = decodeBig5(buildShiftReport(createShiftReportSample()));

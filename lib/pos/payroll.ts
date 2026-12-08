@@ -56,6 +56,20 @@ function overtimePay(employee: Employee, overtimeMinutes: number): number {
     + laterTierMinutes / 60 * baseHourlyRate * laterMultiplier;
 }
 
+/** Creates an in-memory-only attendance pair for payroll previews; callers must not persist it. */
+export function createManualPayrollTestRecord(employee: Employee, workDate: Date, workHours: number): AttendanceRecord {
+  const hours = Math.max(0, Math.min(24, Number.isFinite(workHours) ? workHours : 0));
+  const clockIn = new Date(workDate.getFullYear(), workDate.getMonth(), workDate.getDate(), 9, 0, 0, 0);
+  const breakMinutes = Math.floor(nonNegative(employee.breakMinutesPerShift, 0));
+  const clockOut = new Date(clockIn.getTime() + (hours * 60 + breakMinutes) * 60_000);
+  return {
+    id: "manual-payroll-test",
+    employeeId: employee.id,
+    clockIn: clockIn.toISOString(),
+    clockOut: clockOut.toISOString(),
+  };
+}
+
 export function calculatePayroll(
   employee: Employee,
   records: AttendanceRecord[],
