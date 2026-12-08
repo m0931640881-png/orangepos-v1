@@ -14,7 +14,7 @@
 - [x] 舊版本機資料缺少起始號或各模式下一號時，預設起始號為 1，並依既有同模式訂單數推算下一號，以維持原本行為；新增欄位須納入嚴格驗證的本機備份格式並可往返還原。
 
 ## 原生多機出單機模組重建（2026-12-01）
-- [ ] 移除舊 RawBT/URI 傳輸、舊 ESC/POS／TSPL 列印組裝與佇列、舊模板與圖片列印、`expo-print`／Android `PrintManager` 依賴及舊打印機管理流程；不呼叫 GMS、Google API 或 Android 系統列印服務，POS 結帳儲存仍獨立運作。
+- [x] 已移除舊 RawBT/URI 傳輸與佇列、舊 ESC/POS／TSPL 組裝器、孤立標籤編輯器及 PNG 圖片測試／helper；`expo-print` 保留供現行 QR 標籤匯出使用。這項程式碼清理不代表已完成硬體實機驗證。
 - [ ] 新增本機多設備 CRUD 管理：可新增、編輯、刪除多台設備並存入本機 SQLite／POS 備份；欄位包含設備名稱與模式；ESC/POS 連續收據機可設定紙寬 58/80 mm；TSPL 間距貼紙機可設定寬度（預設 40 mm）、高度（預設 30 mm）及間距（預設 2 mm）。沿用既有使用者需求支援 USB Host、Bluetooth Classic SPP 與區網 TCP/IP 端點設定。
 - [ ] 建立與 React Native UI 分離的本機 Expo Android 原生傳輸模組：連線方式為網口 TCP/IP（輸入 IP 與 Port，預設 9100）、藍牙（按鍵列出系統已配對 Bluetooth Classic SPP 設備，Android 12+ 自動檢查並請求 Bluetooth Connect／附近裝置權限）及 USB（按鍵掃描連接的 USB Host 設備並逐設備請求授權；Android 12+ USB 授權 PendingIntent 必須包含 `FLAG_MUTABLE`）；USB 使用 Bulk OUT，藍牙使用 RFCOMM SPP UUID，網路使用限制於私有區網的 raw TCP socket；設置 payload 上限、逾時及所有連線資源釋放，不呼叫 GMS 或 `PrintManager`。
 - [ ] TypeScript wrapper 清楚回報 Expo Go、Web、iOS 或未安裝模組時不可用；管理設定與傳輸錯誤明確顯示，不把傳輸寫入成功等同印表機實際出紙。
@@ -40,10 +40,10 @@
 - [x] 出單機管理右上方新增 Excel 匯出／匯入：工作簿保存設備名稱、啟用、總單開關、模式、連線方式、IP／Port、藍牙／USB 資料、紙寬、標籤尺寸與分類綁定；分類名稱亦寫入檔案，匯入時映射至分店本機分類 ID，缺少同名分類時拒絕套用；匯入會以明確確認取代目前設備設定。
 - [x] Android 第一次匯出要求使用者指定本機 Download／Downloads 資料夾並保存該資料夾權限；Web 下載 XLSX；其他行動平台透過系統分享選擇儲存位置。匯入使用文件選擇器，只接受符合格式版本與欄位檢查的設定檔。
 - [x] 新增 Excel 設定檔 round-trip、欄位驗證、版本拒絕與跨店分類對應測試；本階段新增的設定檔及分單測試通過。
-- [ ] 全專案 `pnpm check` 仍受先前存在的標籤模板型別錯誤阻塞（`ProductLabelTemplateEditor.tsx` 與 `lib/pos/printer-commands.ts` 對 `types.ts` 中已不存在的匯出）；新增設定匯入／匯出相關程式未新增 TypeScript 錯誤。
+- [x] 舊標籤模板編輯器與 `printer-commands.ts` 已清理；本次 `npx tsc --noEmit` 通過。
 - [ ] 尚待安裝 Android SDK 後 Gradle Kotlin 編譯，並在 58／80 mm ESC/POS 與 40×30 mm TSPL 設備實機驗證排版、Big5 字型相容、裁切、對齊和出紙。工作簿匯出至特定平板 Download Provider 亦待 Android 實機確認。
 
-- [x] 本次更新後全套 Vitest：28 個測試檔通過、199 個測試通過、1 個既有測試跳過；Android 原生 autolinking 已解析出 `orangepos-printer`。`pnpm check` 仍由舊模板的 3 項既有 TS 匯出錯誤阻塞；ANDROID_HOME／ANDROID_SDK_ROOT 與專案 Gradle wrapper 均不存在，原生 Kotlin 尚未編譯。
+- [x] 歷史驗證紀錄：先前全套 Vitest 28 個測試檔通過、199 個測試通過、1 個既有測試跳過，Android 原生 autolinking 已解析 `orangepos-printer`；當時舊模板造成的 TypeScript 阻塞已由本次清理解除，並以 `npx tsc --noEmit` 通過複核。本次未執行 Android Gradle/Kotlin 編譯或硬體驗收。
 
 
 ## 電子發票結帳模式與 57mm Web 列印版面（2026-12-01）
@@ -53,7 +53,7 @@
 - [x] Web 列印元件只在非預覽模式、呼叫端要求自動列印且發票號碼非空時執行 `window.print()`，並提供手動列印；React Native 原生替代元件不呼叫 Web 專用 `window.print()`。目前只提供示意預覽，不宣稱已取得發票資料。
 - [ ] 仍需完成真正的 ECPay／加值中心多租戶 API、簽章／加解密、開立／作廢／折讓／補印及正式環境驗證；收到服務商成功回應後再保存正式發票資料並呼叫列印元件。此工作不在本次 UI 範圍內。
 - [x] 保留既有 Expo Router／React Native Mobile 專案與 Web 列印邊界；`pnpm check` 通過、Vitest 29 個測試檔通過（206 passed、1 skipped），Expo Web 與 Android JS bundle 匯出成功。
-- [ ] Android 平板／RawBT 或其他 57mm 橋接列印實際出紙、紙張裁切及條碼／QR 掃描仍待實機驗收；Expo Android JS bundle 匯出不等同 Gradle APK 編譯或真實出紙驗證。
+- [ ] Android 平板與目標 57mm 列印設備的實際出紙、紙張裁切及條碼／QR 掃描仍待實機驗收；Expo Android JS bundle 匯出不等同 Gradle APK 編譯或真實出紙驗證。
 
 
 ## 視覺化排版與參數可調列印系統（2026-12-02）

@@ -127,21 +127,6 @@ export type ProductDisplayPreferences = { showImages: boolean; fontSize: Product
 export type ScreenDensity = "compact" | "standard" | "comfortable";
 export type ScreenOrientationPreference = "landscape" | "portrait";
 export type ScreenDisplayPreferences = { density: ScreenDensity; orientation: ScreenOrientationPreference; cashierFontSize: CashierFontSize };
-/** Kept for the existing product-label template preview/editor; new native label output is generated in Kotlin. */
-export type ProductLabelTemplate = {
-  showProductName: boolean;
-  showPrice: boolean;
-  showBarcode: boolean;
-  fontSize: "small" | "medium" | "large";
-  alignment: "left" | "center" | "right";
-};
-export const createDefaultProductLabelTemplate = (): ProductLabelTemplate => ({
-  showProductName: true,
-  showPrice: true,
-  showBarcode: true,
-  fontSize: "small",
-  alignment: "left",
-});
 export type PrinterMode = "escpos" | "tspl";
 export type PrinterFontMode = "traditional-big5" | "simplified-gbk" | "raster" | "utf8";
 export type PrinterConnection = "usb" | "bluetooth-spp" | "network";
