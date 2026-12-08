@@ -533,3 +533,12 @@
 - [x] 更新 package／Expo／Android 版本為 `1.0.46`、Android `versionCode 46`，帳號管理顯示同步；`.github/workflows/build-apk.yml` 與 `modules/orangepos-printer` 零差異。
 - [x] 驗證：`npx tsc --noEmit` 通過；7 組本次聚焦測試共 67 項通過；`git diff --check` 通過。未執行舊 Firebase 測試。
 - [ ] 本輪未執行 Android／Gradle／EAS APK 編譯，亦未在 Android 平板／USB 隨身碟、印表機實機驗證 SAF 目錄選擇、實際檔案寫入／還原及出紙；自動化測試不代表 APK 或硬體驗收。
+
+
+## v1.0.46 交班出勤快照與 USB 雙檔備份（2026-12-08）
+- [x] 交班結算自動擷取班段內員工姓名與上／下班時間；未下班者於交班時凍結為交班時間，無交班時間的開放紀錄顯示「值班中」。交班 UI 可補充／修改，手動快照會寫入交班記錄及 JSON 備份。
+- [x] 交班／日結 80mm ESC/POS 出勤區塊與日報 CSV 均輸出姓名及上下班時間；交班 email 正文及既有工作簿出勤工作表同步顯示。日報 CSV 以人工交班快照覆蓋相同員工自動列，保留其他出勤及逐筆交易，並由共用 encoder 加上 UTF-8 BOM。
+- [x] 交班備份模式記憶「USB＋Email」／「僅 USB」選擇；JSON 與日報 CSV 共用一次 SAF 資料夾授權並按指定檔名寫入。雙檔寫入／Email 嘗試結果會在登出前明確提示；取消 SAF 或備份失敗會保留登入並可重試，略過備份直接登出仍保留。Email Composer 僅在兩個附件均快取成功時開啟，否則安全降級系統分享／Web 分享與下載／mailto。
+- [x] 更新 POS 主畫面品牌副標至 v1.0.46；版本維持 package／Expo 1.0.46 與 Android versionCode 46。未更動內用免印開關、授權與分類排序功能。
+- [x] 驗證：`npx tsc --noEmit` 通過；交班出勤、Email fallback／正文、日報 CSV、交班 formatter、JSON 備份共 5 個聚焦測試檔 67 項通過；`git diff --check` 通過。未執行舊 Firebase 測試。
+- [ ] 本輪未執行 Android／Gradle／EAS APK 編譯，未在 Android POS、郵件 App、USB 隨身碟／SAF 或實體印表機實機驗證；自動化檢查不代表 APK、SAF 寫入、郵件投遞或實際出紙已驗收。

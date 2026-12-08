@@ -63,6 +63,8 @@ export type Order = {
 export type EmailRecipientGroups = [string, string];
 export type HandoverPeriod = "day" | "month" | "year";
 export type HandoverProductSale = { productId: string; productName: string; quantity: number; totalAmount: number };
+export type HandoverBackupMode = "usb-email" | "usb-only";
+export type HandoverAttendanceDetail = { employeeId?: string; employeeName: string; clockIn: string; clockOut: string; workDate?: string };
 export type HandoverRecord = {
   id: string;
   recordedAt: string;
@@ -74,6 +76,8 @@ export type HandoverRecord = {
   /** Legacy aggregate from v15; new handovers save per-product details in productSales. */
   productQuantity?: number;
   productSales?: HandoverProductSale[];
+  /** Immutable staff/time snapshot captured when this shift was handed over. */
+  attendanceDetails?: HandoverAttendanceDetail[];
 };
 export type EmployeeRole = "owner" | "manager" | "cashier" | "viewer";
 export type Employee = {
@@ -356,6 +360,8 @@ export type PosState = {
   skipDineInPickupTicket?: boolean;
   /** Local checkout-only preference; false preserves TSPL product labels for dine-in by default. */
   skipDineInProductLabels?: boolean;
+  /** Remembers whether handover uses USB+email or USB only; skip is always an explicit one-off action. */
+  handoverBackupMode?: HandoverBackupMode;
   pickupTicketPrinterId?: string;
   /** Electronic-invoice preferences, migrated from legacy printer settings when loading older local data. */
   einvoiceSettings?: ElectronicInvoiceSettings;
@@ -709,6 +715,7 @@ export function normalizePosState(state: PosState): PosState {
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
     skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
     skipDineInProductLabels: legacy.skipDineInProductLabels === true,
+    handoverBackupMode: legacy.handoverBackupMode === "usb-email" ? "usb-email" : "usb-only",
     pickupTicketPrinterId: typeof legacy.pickupTicketPrinterId === "string" ? legacy.pickupTicketPrinterId.slice(0, 200) : "",
     einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
     peerOrderingSettings: normalizePeerOrderingSettings(state.peerOrderingSettings),
@@ -739,6 +746,7 @@ export const emptyPosState: PosState = {
   pickupTicketAutoPrint: true,
   skipDineInPickupTicket: false,
   skipDineInProductLabels: false,
+  handoverBackupMode: "usb-only",
   pickupTicketPrinterId: "",
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),
   peerOrderingSettings: createDefaultPeerOrderingSettings(),

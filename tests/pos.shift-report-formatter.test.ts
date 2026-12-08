@@ -102,6 +102,20 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     }
   });
 
+  it("將當班出勤姓名與上下班時間列印在固定對齊的單行", () => {
+    const report = {
+      ...createShiftReportSample(),
+      attendanceDetails: [{ employeeName: "王小明", clockIn: "09:00", clockOut: "18:00" }],
+    };
+    for (const fontSize of ["normal", "doubleHeight"] as const) {
+      const decoded = decodeBig5(buildShiftReport(report, { fontSize }));
+      expect(decoded).toContain("[ 當班人員出勤紀錄 ]");
+      expect(pairValueRightEdge(decoded, "王小明", "09:00 ~ 18:00")).toBe(32);
+      const attendanceLine = decoded.split("\n").find((line) => line.includes("王小明"))!;
+      expect(visibleText(attendanceLine)).toContain("09:00 ~ 18:00");
+    }
+  });
+
   it("80 mm 所有列不逾 42 格，店名為 2x2 粗體，報表標題為等比例放大粗體置中", () => {
     const decoded = decodeBig5(
       buildShiftReport(createShiftReportSample(), { paperWidth: 80 }),

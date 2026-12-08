@@ -23,6 +23,7 @@ export interface ShiftSettlementReport {
   productSales?: { name: string; quantity: number }[];
   totalProductQuantity?: number;
   orderSources: ShiftReportAmountRow[];
+  attendanceDetails?: { employeeName: string; clockIn: string; clockOut: string }[];
   openingCash?: number | null;
   cashSales?: number | null;
   cashRefunds?: number | null;
@@ -268,6 +269,15 @@ export function buildShiftReport(
   pair("＋ 現金銷售收入", formatMoney(report.cashSales));
   pair("－ 現金退款／支出", formatMoney(report.cashRefunds));
   emphasized("錢箱應有現金", formatMoney(report.expectedCash));
+
+  section("當班人員出勤紀錄");
+  if (report.attendanceDetails?.length) {
+    for (const attendance of report.attendanceDetails) {
+      pair(attendance.employeeName, `${attendance.clockIn} ~ ${attendance.clockOut}`, 32);
+    }
+  } else {
+    pair("本期無打卡紀錄", "", 32);
+  }
 
   append(padRight("-".repeat(columns), columns), { size: "standard" });
   const signature = (label: string) => {

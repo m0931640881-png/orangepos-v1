@@ -161,6 +161,23 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.handoverRecords).toEqual(state.handoverRecords);
   });
 
+  it("round-trips handover backup mode and attendance snapshots", () => {
+    for (const handoverBackupMode of ["usb-email", "usb-only"] as const) {
+      const state = structuredClone(seedState);
+      state.handoverBackupMode = handoverBackupMode;
+      state.handoverRecords = [{
+        id: `handover-${handoverBackupMode}`,
+        recordedAt: new Date().toISOString(),
+        reportPeriod: "day",
+        reportLabel: "2026 年 12 月 08 日",
+        attendanceDetails: [{ employeeId: "employee-1", employeeName: "王小明", clockIn: "09:00", clockOut: "18:00", workDate: "2026-12-08" }],
+      }];
+      const parsed = parsePosBackup(serializePosBackup(state, {}));
+      expect(parsed.state.handoverBackupMode).toBe(handoverBackupMode);
+      expect(parsed.state.handoverRecords?.[0].attendanceDetails).toEqual(state.handoverRecords[0].attendanceDetails);
+    }
+  });
+
   it("仍可讀取 v12 舊交班記錄，保留沒有來源金額快照的狀態", () => {
     const backup = createBackup();
     backup.version = 12;

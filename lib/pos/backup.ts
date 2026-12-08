@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 38;
+export const POS_BACKUP_VERSION = 39;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -281,6 +281,13 @@ const stateSchema = z.object({
       quantity: z.number().int().positive(),
       totalAmount: amount,
     }).strict()).max(10000).optional(),
+    attendanceDetails: z.array(z.object({
+      employeeId: id.optional(),
+      employeeName: z.string().min(1).max(200),
+      clockIn: z.string().min(1).max(16),
+      clockOut: z.string().min(1).max(16),
+      workDate: z.string().max(10).optional(),
+    }).strict()).max(1000).optional(),
   }).strict()).max(100000).optional(),
   employees: z.array(z.object({
     id,
@@ -328,6 +335,7 @@ const stateSchema = z.object({
   pickupTicketAutoPrint: z.boolean().optional(),
   skipDineInPickupTicket: z.boolean().optional(),
   skipDineInProductLabels: z.boolean().optional(),
+  handoverBackupMode: z.enum(["usb-email", "usb-only"]).optional(),
   pickupTicketPrinterId: z.string().max(200).optional(),
   einvoiceSettings: z.object({
     integrationMode: z.enum(["none", "turnkey", "service-center"]),
@@ -402,7 +410,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(27), z.literal(28), z.literal(29), z.literal(30), z.literal(31), z.literal(32), z.literal(33), z.literal(34), z.literal(35), z.literal(36), z.literal(37), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(27), z.literal(28), z.literal(29), z.literal(30), z.literal(31), z.literal(32), z.literal(33), z.literal(34), z.literal(35), z.literal(36), z.literal(37), z.literal(38), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

@@ -46,8 +46,11 @@ import { getLocalOrderById, initLocalDatabase, queryAllLocalOrders, loadLocalAcc
 import { getMachineCode } from "@/lib/pos/machine-code";
 import { getEmployeeCredential, importEmployeeCredentialRecordsWithCommit } from "@/lib/pos/credentials";
 import { clearTemporaryLocalActivation, hasLocalActivation, markLocalStoreSetupComplete } from "@/lib/pos/license";
-import { restorePosBackup, saveUsbPosBackup, scanLatestUsbPosBackup, selectUsbPosBackupManually } from "@/lib/pos/usb-backup";
+import { createUsbPosBackupJson, restorePosBackup, saveUsbPosBackup, scanLatestUsbPosBackup, selectUsbPosBackupManually } from "@/lib/pos/usb-backup";
 import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
+import { encodeCsv } from "@/lib/pos/usb-csv";
+import { requestLocalStorageDirectory, writeTextFileToLocalStorageDirectory } from "@/lib/pos/usb-storage";
+import { sendHandoverBackupEmail } from "@/lib/pos/handover-backup-email";
 import { SalesDocuments } from "@/components/pos/SalesDocuments";
 import { HandoverReport } from "@/components/pos/HandoverReport";
 import { AccountManagement } from "@/components/pos/AccountManagement";
@@ -1392,7 +1395,7 @@ export default function HomeScreen() {
   };
 
   const cashDrawerCommandCount = countSuccessfulCashDrawerCommands(data?.auditEvents ?? [], data?.cashDrawerCommandCount ?? 0);
-  const Header=()=> <View style={[s.header,narrowPhone&&{height:openQrOrders.length>0?92:66,paddingHorizontal:4}]}><View style={[s.brand,narrowPhone&&{width:width<380?96:110,gap:5}]}><Image source={require("@/assets/images/icon.png")} style={[s.logoImage,narrowPhone&&{width:32,height:32}]}/><View><Text style={[s.brandTitle,narrowPhone&&{fontSize:14}]}>橘點 POS</Text>{!narrowPhone&&<Text style={s.brandSub}>離線收銀台 · 本機資料 · v1.0.44</Text>}</View></View>{openQrOrders.length>0&&<FeedbackPressable accessibilityRole="button" accessibilityLabel={`${openQrOrders.length} 筆未收款掃碼訂單`} onPress={()=>show("qr-orders")} style={[s.pendingQrPill,narrowPhone&&{position:"absolute",left:width<360?98:112,top:2,alignSelf:"auto",marginLeft:0,marginRight:0,paddingHorizontal:6,paddingVertical:2}]}><Text style={s.pendingQrText}>掃碼訂單　{openQrOrders.length}</Text></FeedbackPressable>}<FeedbackPressable accessibilityRole="button" accessibilityLabel="員工打卡" onPress={()=>show("staff")} style={[s.headerAction,s.headerActionProminent,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>◷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{narrowPhone?"打卡":"員工打卡"}</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>›</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={`手動開錢箱；已成功送出 ${cashDrawerCommandCount} 次`} accessibilityHint="將標準 ESC/POS 開箱脈衝送至已設定的櫃檯收據機；不代表印表機已確認實際開啟。" disabled={cashDrawerBusy} onPress={() => void openCashDrawer()} style={[s.headerAction,s.headerActionProminent,cashDrawerBusy&&{opacity:0.55},narrowPhone&&{minWidth:width<380?48:58,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>▣</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{cashDrawerBusy?(narrowPhone?"送出…":"開啟中…"):(narrowPhone?"錢箱":"開錢箱")}</Text>{!narrowPhone&&<Text style={[s.headerActionChevron,{fontSize:10}]}>{cashDrawerCommandCount}</Text>}</FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={adminOpen?"收合工作台管理選單":"開啟工作台管理選單"} style={[s.headerAction,s.headerActionProminent,adminOpen&&s.headerActionActive,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]} onPress={()=>setAdminOpen(v=>!v)}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>☷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]} >工作台</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>{adminOpen?"⌃":"⌄"}</Text></FeedbackPressable><View style={{minWidth:narrowPhone?72:140,alignItems:"flex-end",justifyContent:"center",marginLeft:6,paddingRight:16}}><Text numberOfLines={1} style={{color:"white",fontSize:narrowPhone?9:13,fontWeight:"700",opacity:0.9}}>{`${clockNow.getFullYear()}/${String(clockNow.getMonth()+1).padStart(2,"0")}/${String(clockNow.getDate()).padStart(2,"0")} (${"日一二三四五六"[clockNow.getDay()]})`}</Text><Text style={{color:"white",fontSize:narrowPhone?16:28,fontWeight:"900",lineHeight:narrowPhone?19:32}}>{clockNow.toLocaleTimeString("zh-TW",{hour12:false})}</Text></View></View>;
+  const Header=()=> <View style={[s.header,narrowPhone&&{height:openQrOrders.length>0?92:66,paddingHorizontal:4}]}><View style={[s.brand,narrowPhone&&{width:width<380?96:110,gap:5}]}><Image source={require("@/assets/images/icon.png")} style={[s.logoImage,narrowPhone&&{width:32,height:32}]}/><View><Text style={[s.brandTitle,narrowPhone&&{fontSize:14}]}>橘點 POS</Text>{!narrowPhone&&<Text style={s.brandSub}>離線收銀台 · 本機資料 · v1.0.46</Text>}</View></View>{openQrOrders.length>0&&<FeedbackPressable accessibilityRole="button" accessibilityLabel={`${openQrOrders.length} 筆未收款掃碼訂單`} onPress={()=>show("qr-orders")} style={[s.pendingQrPill,narrowPhone&&{position:"absolute",left:width<360?98:112,top:2,alignSelf:"auto",marginLeft:0,marginRight:0,paddingHorizontal:6,paddingVertical:2}]}><Text style={s.pendingQrText}>掃碼訂單　{openQrOrders.length}</Text></FeedbackPressable>}<FeedbackPressable accessibilityRole="button" accessibilityLabel="員工打卡" onPress={()=>show("staff")} style={[s.headerAction,s.headerActionProminent,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>◷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{narrowPhone?"打卡":"員工打卡"}</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>›</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={`手動開錢箱；已成功送出 ${cashDrawerCommandCount} 次`} accessibilityHint="將標準 ESC/POS 開箱脈衝送至已設定的櫃檯收據機；不代表印表機已確認實際開啟。" disabled={cashDrawerBusy} onPress={() => void openCashDrawer()} style={[s.headerAction,s.headerActionProminent,cashDrawerBusy&&{opacity:0.55},narrowPhone&&{minWidth:width<380?48:58,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>▣</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{cashDrawerBusy?(narrowPhone?"送出…":"開啟中…"):(narrowPhone?"錢箱":"開錢箱")}</Text>{!narrowPhone&&<Text style={[s.headerActionChevron,{fontSize:10}]}>{cashDrawerCommandCount}</Text>}</FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={adminOpen?"收合工作台管理選單":"開啟工作台管理選單"} style={[s.headerAction,s.headerActionProminent,adminOpen&&s.headerActionActive,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]} onPress={()=>setAdminOpen(v=>!v)}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>☷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]} >工作台</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>{adminOpen?"⌃":"⌄"}</Text></FeedbackPressable><View style={{minWidth:narrowPhone?72:140,alignItems:"flex-end",justifyContent:"center",marginLeft:6,paddingRight:16}}><Text numberOfLines={1} style={{color:"white",fontSize:narrowPhone?9:13,fontWeight:"700",opacity:0.9}}>{`${clockNow.getFullYear()}/${String(clockNow.getMonth()+1).padStart(2,"0")}/${String(clockNow.getDate()).padStart(2,"0")} (${"日一二三四五六"[clockNow.getDay()]})`}</Text><Text style={{color:"white",fontSize:narrowPhone?16:28,fontWeight:"900",lineHeight:narrowPhone?19:32}}>{clockNow.toLocaleTimeString("zh-TW",{hour12:false})}</Text></View></View>;
   const CategoryBar=()=> <View style={[s.categoryBar,{height:Math.round(44*densityScale)}]}><ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.categoryScroller}><FeedbackPressable android_ripple={{color:"#F3C6AF"}} onPress={()=>setCategoryId("all")} style={[s.catTab,{minWidth:Math.round(83*densityScale),paddingHorizontal:Math.round(15*densityScale)},categoryId==="all"&&s.catActive]}><Text style={[s.catText,categoryId==="all"&&s.catTextActive]}>{"全部"}</Text></FeedbackPressable>{data?.categories.map(c=><FeedbackPressable key={c.id} android_ripple={{color:"#F3C6AF"}} onPress={()=>setCategoryId(c.id)} style={[s.catTab,{minWidth:Math.round(83*densityScale),paddingHorizontal:Math.round(15*densityScale)},categoryId===c.id&&s.catActive]}><Text style={[s.catText,categoryId===c.id&&s.catTextActive]}>{c.name}</Text></FeedbackPressable>)}</ScrollView></View>;
   const HeaderProducts=()=> <View style={[s.sectionTop,{minHeight:Math.round(48*densityScale),marginBottom:Math.round(10*densityScale)}]}><View style={{flex:1,minWidth:0}}><Text style={s.sectionTitle}>選擇商品</Text><Text style={s.sectionCaption}>{cloudMenuMissing?"目前尚無菜單資料，請至總管後台匯入 Excel 菜單":`${visibleProducts.length} 項商品 · 輕點圖片客製，點商品名稱快速加入`}</Text></View>{adminOpen&&<FeedbackPressable android_ripple={{color:"#F3C6AF"}} onPress={()=>{setFormId(null);setFormImageUri(undefined);setFormName("");setFormPrice("");setFormSubtitle("");setFormCategory(data?.categories[0]?.id??"");setFormGroupIds([]);show("product-form")}} style={s.addProduct}><Text style={{color:"white",fontSize:18}}>＋ 新增商品</Text></FeedbackPressable>}</View>;
   const CartRow=({line}:{line:CartLine})=><View style={s.cartRow}><FeedbackPressable onPress={()=>{const p=data?.products.find(x=>x.id===line.productId);if(p)openProduct(p,line)}} style={s.cartItem}><View style={{flex:1}}><Text style={s.cartName}>{line.name} × {line.quantity}</Text><Text numberOfLines={1} style={s.cartMods}>{line.choices.map(c=>`${c.optionName}${c.quantity>1?` ×${c.quantity}`:""}`).join("、")||"無客製"}</Text></View><Text style={s.cartPrice}>{fmt(lineTotal(line))}</Text></FeedbackPressable><View style={s.qtyActions}><FeedbackPressable onPress={()=>changeQty(line.id,-1)} style={s.qtyCircle}><Text style={s.qtyGlyph}>−</Text></FeedbackPressable><Text style={s.qty}>{line.quantity}</Text><FeedbackPressable onPress={()=>changeQty(line.id,1)} style={s.qtyCircle}><Text style={s.qtyGlyph}>＋</Text></FeedbackPressable></View></View>;
@@ -1491,6 +1494,95 @@ export default function HomeScreen() {
     } catch (error) {
       setBackupNotice(error instanceof Error ? error.message : "USB JSON 備份失敗。");
     } finally { setBackupBusy(false); }
+  };
+
+  const buildHandoverCommittedState = (base: PosState, record: NonNullable<PosState["handoverRecords"]>[number]): PosState => {
+    const handoverRecords = [...(base.handoverRecords ?? []).filter((item) => item.id !== record.id), record];
+    const attendanceRecords = (base.attendanceRecords ?? []).map((item) =>
+      item.employeeId === loggedInEmployeeId && !item.clockOut && Date.parse(item.clockIn) <= Date.parse(record.recordedAt)
+        ? { ...item, clockOut: record.recordedAt }
+        : item,
+    );
+    let updated: PosState = { ...base, handoverRecords, attendanceRecords };
+    const actor = currentActor(base);
+    if (actor) updated = appendAuditEvent(updated, createAuditEvent(actor, "handover.record", `完成交接班 ${record.reportLabel} · ${fmt(record.totalSalesAmount ?? 0)}`, {
+      targetType: "handover",
+      targetId: record.id,
+      after: JSON.stringify({ reportLabel: record.reportLabel, totalSalesAmount: record.totalSalesAmount, productCount: record.productSales?.length ?? 0, attendanceCount: record.attendanceDetails?.length ?? 0 }),
+      result: "success",
+    }));
+    return updated;
+  };
+
+  const persistHandoverRecord = async (record: NonNullable<PosState["handoverRecords"]>[number]) => {
+    const current = dataRef.current;
+    if (!current) throw new Error("本機資料庫尚未就緒，交班記錄未保存。");
+    const updated = buildHandoverCommittedState(current, record);
+    await saveLocalState(updated);
+    commitData(updated);
+  };
+
+  const handleHandoverBackup = async (request: {
+    record: NonNullable<PosState["handoverRecords"]>[number];
+    dailyCsvRows: (string | number | boolean | null | undefined)[][];
+    emailSubject: string;
+    emailBody: string;
+    recipients: string[];
+    sendEmail: boolean;
+  }): Promise<string> => {
+    if (!dataRef.current || backupBusy) throw new Error("本機資料庫未就緒或另一項備份仍在執行。");
+    setBackupBusy(true);
+    setBackupNotice("");
+    let completedMessage = "交班雙檔備份完成。";
+    try {
+      await requireFreshOwnerApproval("交班 USB 雙檔備份", async () => {
+        if (request.sendEmail && request.recipients.length === 0) throw new Error("沒有有效收件地址，請先設定老闆 Email。");
+        const directoryUri = await requestLocalStorageDirectory();
+        if (!directoryUri) throw new Error("未選擇 USB／本機資料夾，交班雙檔未寫入。");
+        const current = dataRef.current;
+        if (!current) throw new Error("本機資料庫已關閉，交班備份未建立。");
+        const committed = buildHandoverCommittedState(current, request.record);
+        const backupState: PosState = { ...committed, orders: await queryAllLocalOrders() };
+        const backup = await createUsbPosBackupJson(backupState, await getMachineCode());
+        const date = new Date(request.record.recordedAt);
+        const dateCode = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
+        const csvFileName = `OrangePOS_DailyReport_${dateCode}.csv`;
+        const csvContent = encodeCsv(request.dailyCsvRows);
+        await writeTextFileToLocalStorageDirectory(directoryUri, backup.fileName, backup.json, "application/json");
+        await writeTextFileToLocalStorageDirectory(directoryUri, csvFileName, csvContent, "text/csv");
+        await saveLocalState(committed);
+        commitData(committed);
+
+        let emailStatus = "";
+        if (request.sendEmail) {
+          try {
+            emailStatus = await sendHandoverBackupEmail(request.emailSubject, request.emailBody, request.recipients, [
+              { fileName: backup.fileName, content: backup.json, mimeType: "application/json" },
+              { fileName: csvFileName, content: csvContent, mimeType: "text/csv" },
+            ]);
+          } catch {
+            emailStatus = "郵件流程無法開啟；雙檔仍已安全保存至 USB。";
+          }
+        }
+        completedMessage = `交班雙檔已寫入所選 USB 資料夾：${backup.fileName}、${csvFileName}${emailStatus ? `。${emailStatus}` : "。"}`;
+        setBackupNotice(completedMessage);
+      });
+      return completedMessage;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "USB 雙檔備份失敗。";
+      setBackupNotice(message);
+      throw error;
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const saveHandoverBackupMode = async (mode: "usb-email" | "usb-only") => {
+    const current = dataRef.current;
+    if (!current) throw new Error("本機資料庫尚未就緒。");
+    const updated: PosState = { ...current, handoverBackupMode: mode };
+    await saveLocalState(updated);
+    commitData(updated);
   };
 
   const handleUsbRestore = async (selectionMode: "latest" | "manual") => {
@@ -1736,7 +1828,35 @@ export default function HomeScreen() {
       </View>
     </Modal>
     {printerSnackbar && !completedOrder ? <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { justifyContent: "flex-end", alignItems: "center", padding: 14, zIndex: 300, elevation: 30 }]}><View style={{ maxWidth: 760, borderRadius: 10, backgroundColor: "#292724", paddingHorizontal: 14, paddingVertical: 11 }}><Text accessibilityLiveRegion="polite" style={{ color: "white", fontSize: 12, fontWeight: "700", textAlign: "center" }}>{printerSnackbar}</Text></View></View> : null}
-    <Modal visible={panel==="handover"} animationType="fade" transparent onRequestClose={()=>show(null)}><View style={s.scrim}><KeyboardAvoidingView behavior={Platform.OS==="ios"?"padding":undefined} style={s.modalFrame}><View style={[s.modalCard,s.wideModal]}><ModalHeader title="交接班營收" subtitle="日／月／年報表 · Excel Email" onClose={()=>show(null)}/><ScrollView style={[s.modalScroll,{maxHeight:"82%"}]}><HandoverReport handoverRecords={data.handoverRecords??[]} printerProfiles={data.printerProfiles??[]} merchantProfile={data.merchantProfile} currentEmployeeName={currentEmployee?.name} onRecordHandover={async(record)=>{await requireOwnerApproval("交接班結算",async()=>{const attendanceRecords=data.attendanceRecords??[];const open=findOpenAttendanceRecord(attendanceRecords);if(open&&open.employeeId!==loggedInEmployeeId)throw new Error("有其他員工尚未下班打卡，請先處理該員工的打卡。");const closedRecords=open?attendanceRecords.map(item=>item.id===open.id?{...item,clockOut:record.recordedAt}:item):attendanceRecords;const updated:PosState={...data,handoverRecords:[...(data.handoverRecords??[]),record],attendanceRecords:closedRecords};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"handover.record",`完成交接班 ${record.reportLabel} · ${fmt(record.totalSalesAmount??0)}`,{targetType:"handover",targetId:record.id,after:JSON.stringify({reportLabel:record.reportLabel,totalSalesAmount:record.totalSalesAmount,productCount:record.productSales?.length??0}),result:"success"})):updated;await saveLocalState(audited);commitData(audited);});}} emailGroups={data.emailGroups??["",""]} onEmailGroupsChange={(emailGroups)=>patchData(state=>({...state,emailGroups}))} onUsbBackup={handleUsbBackup} usbBackupBusy={backupBusy} usbBackupNotice={backupNotice} onHandoverComplete={handleHandoverComplete}/></ScrollView></View></KeyboardAvoidingView></View></Modal>
+    <Modal visible={panel === "handover"} animationType="fade" transparent onRequestClose={() => show(null)}>
+      <View style={s.scrim}>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.modalFrame}>
+          <View style={[s.modalCard, s.wideModal]}>
+            <ModalHeader title="交接班營收" subtitle="日／月／年報表 · Excel Email" onClose={() => show(null)} />
+            <ScrollView style={[s.modalScroll, { maxHeight: "82%" }]}>
+              <HandoverReport
+                handoverRecords={data.handoverRecords ?? []}
+                printerProfiles={data.printerProfiles ?? []}
+                merchantProfile={data.merchantProfile}
+                currentEmployeeName={currentEmployee?.name}
+                employees={data.employees ?? []}
+                attendanceRecords={data.attendanceRecords ?? []}
+                handoverBackupMode={data.handoverBackupMode ?? "usb-only"}
+                onHandoverBackupModeChange={saveHandoverBackupMode}
+                onRecordHandover={(record) => requireOwnerApproval("交接班結算", () => persistHandoverRecord(record))}
+                onHandoverBackup={handleHandoverBackup}
+                emailGroups={data.emailGroups ?? ["", ""]}
+                onEmailGroupsChange={(emailGroups) => patchData((state) => ({ ...state, emailGroups }))}
+                onUsbBackup={handleUsbBackup}
+                usbBackupBusy={backupBusy}
+                usbBackupNotice={backupNotice}
+                onHandoverComplete={handleHandoverComplete}
+              />
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </View>
+    </Modal>
   </View>;
 }
 function ProductDisplayControls({preferences,onChange}:{preferences:NonNullable<PosState["productDisplay"]>;onChange:(patch:Partial<NonNullable<PosState["productDisplay"]>>)=>void}){

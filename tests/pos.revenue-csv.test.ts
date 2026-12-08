@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDailyRevenueCsvRows } from "../lib/pos/revenue-csv";
+import { encodeCsv } from "../lib/pos/usb-csv";
 import type { HandoverReport } from "../lib/pos/revenue";
 
 const report: HandoverReport = {
@@ -38,6 +39,19 @@ describe("daily revenue CSV rows", () => {
   it("includes each date in range even when it has no events", () => {
     const rows = buildDailyRevenueCsvRows(report);
     expect(rows[3]).toEqual(["2026-12-03", 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("includes handover attendance details alongside same-day transactions", () => {
+    const rows = buildDailyRevenueCsvRows(report, {
+      attendanceDetails: [{ employeeId: "e1", employeeName: "王小明", clockIn: "09:00", clockOut: "18:00", workDate: "2026-12-01" }],
+      includeTransactionDetails: true,
+    });
+    expect(rows).toContainEqual(["2026-12-01", "王小明", "09:00", "18:00"]);
+    expect(rows).toContainEqual(["2026-12-01", "08:00", "銷售", "001", "現場點餐", "品項", 2, 100]);
+  });
+
+  it("encodes exported CSV with a UTF-8 BOM", () => {
+    expect(encodeCsv([["日期", "員工姓名"], ["2026-12-01", "王小明"]])).toMatch(/^\uFEFF日期,員工姓名/);
   });
 
   it("rejects an invalid period range", () => {

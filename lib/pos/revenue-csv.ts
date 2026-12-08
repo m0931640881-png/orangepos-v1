@@ -1,4 +1,5 @@
 import type { CsvCell } from "./usb-csv";
+import type { HandoverAttendanceDetail } from "./handover-attendance";
 import type { HandoverReport } from "./revenue";
 
 function localDateKey(date: Date): string {
@@ -16,7 +17,12 @@ type DailyTotals = {
   handoverCount: number;
 };
 
-export function buildDailyRevenueCsvRows(report: HandoverReport): CsvCell[][] {
+export type DailyRevenueCsvOptions = {
+  attendanceDetails?: HandoverAttendanceDetail[];
+  includeTransactionDetails?: boolean;
+};
+
+export function buildDailyRevenueCsvRows(report: HandoverReport, options?: DailyRevenueCsvOptions): CsvCell[][] {
   const byDate = new Map<string, DailyTotals>();
   const ensureDate = (date: string) => {
     const existing = byDate.get(date);
@@ -72,6 +78,33 @@ export function buildDailyRevenueCsvRows(report: HandoverReport): CsvCell[][] {
       Math.round(totals.netRevenue * 100) / 100,
     ]);
     cursor.setDate(cursor.getDate() + 1);
+  }
+  if (options) {
+    rows.push([], ["當班人員出勤紀錄"], ["日期", "員工姓名", "上班時間", "下班時間"]);
+    for (const attendance of options.attendanceDetails ?? []) {
+      rows.push([attendance.workDate ?? localDateKey(start), attendance.employeeName, attendance.clockIn, attendance.clockOut]);
+    }
+    if (!options.attendanceDetails?.length) rows.push([localDateKey(start), "本期無打卡紀錄", "", ""]);
+  }
+
+  if (options?.includeTransactionDetails) {
+    rows.push([], ["逐筆交易明細"], ["日期", "時間", "交易類型", "訂單編號", "來源", "品項／事件內容", "數量", "金額"]);
+    const orderedEvents = [...report.events].sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
+    for (const event of orderedEvents) {
+      const timestamp = new Date(event.occurredAt);
+      if (!Number.isFinite(timestamp.getTime())) continue;
+      rows.push([
+        localDateKey(timestamp),
+        `${String(timestamp.getHours()).padStart(2, "0")}:${String(timestamp.getMinutes()).padStart(2, "0")}`,
+        event.kind,
+        event.orderNumber,
+        event.source === "qr" ? "桌邊掃碼" : "現場點餐",
+        event.description,
+        event.quantity,
+        Math.round(event.amount * 100) / 100,
+      ]);
+    }
+    if (!orderedEvents.length) rows.push([localDateKey(start), "", "本期無交易事件", "", "", "", 0, 0]);
   }
   return rows;
 }

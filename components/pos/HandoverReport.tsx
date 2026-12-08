@@ -1,15 +1,17 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Platform, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
-import { sendHandoverEmail } from "@/lib/pos/handover-email";
+import { Alert, Modal, Platform, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { buildCurrentShiftReport, buildHandoverReport, formatRevenuePeriodLabel, getRevenuePeriodBounds, type RevenuePeriod } from "@/lib/pos/revenue";
 import { queryLocalOrders } from "@/lib/pos/database";
-import { money, type EmailRecipientGroups, type HandoverRecord, type MerchantProfile, type Order, type PrinterProfile } from "@/lib/pos/types";
+import { money, type AttendanceRecord, type EmailRecipientGroups, type Employee, type HandoverBackupMode, type HandoverRecord, type MerchantProfile, type Order, type PrinterProfile } from "@/lib/pos/types";
 import { buildShiftReport, type ShiftSettlementReport } from "@/lib/pos/shift-report-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
 import { selectPrinterForShiftReport } from "@/lib/pos/printer-routing";
 import { buildDailyRevenueCsvRows } from "@/lib/pos/revenue-csv";
 import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
+import { buildHandoverAttendanceDetails, collectHandoverAttendanceSnapshots, mergeHandoverAttendanceDetails, sanitizeHandoverAttendanceDetails, type HandoverAttendanceDetail } from "@/lib/pos/handover-attendance";
+import { buildHandoverBackupEmailBody, formatHandoverBackupSubject } from "@/lib/pos/handover-backup-email";
+import type { CsvCell } from "@/lib/pos/usb-csv";
 
 const C = {
   orange: "#F15A24",
@@ -36,7 +38,12 @@ type Props = {
   printerProfiles?: PrinterProfile[];
   merchantProfile?: MerchantProfile;
   currentEmployeeName?: string;
+  employees: Employee[];
+  attendanceRecords: AttendanceRecord[];
+  handoverBackupMode: HandoverBackupMode;
+  onHandoverBackupModeChange: (mode: HandoverBackupMode) => Promise<void>;
   onRecordHandover: (record: HandoverRecord) => Promise<void>;
+  onHandoverBackup: (request: { record: HandoverRecord; dailyCsvRows: CsvCell[][]; emailSubject: string; emailBody: string; recipients: string[]; sendEmail: boolean }) => Promise<string>;
   onEmailGroupsChange: (groups: EmailRecipientGroups) => void;
   onHandoverComplete?: () => void;
   onUsbBackup?: () => Promise<void>;
@@ -121,6 +128,7 @@ function liveShiftPrintData(
   merchantProfile?: MerchantProfile,
   employeeName?: string,
   closedAt = new Date(),
+  attendanceDetails: HandoverAttendanceDetail[] = [],
 ): ShiftSettlementReport {
   const salesEvents = report.events.filter((event) => event.kind === "銷售");
   const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
@@ -163,6 +171,7 @@ function liveShiftPrintData(
     productSales: report.productSales.map((item) => ({ name: item.productName, quantity: item.quantity })),
     totalProductQuantity: report.productSales.reduce((sum, item) => sum + item.quantity, 0),
     orderSources: [...sourceTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) })),
+    attendanceDetails,
     openingCash: null,
     cashSales: payments.length ? cashSales : null,
     cashRefunds: null,
@@ -174,6 +183,7 @@ function dailySettlementPrintData(
   report: ReturnType<typeof buildHandoverReport>,
   orders: Order[],
   merchantProfile?: MerchantProfile,
+  attendanceDetails: HandoverAttendanceDetail[] = [],
 ): ShiftSettlementReport {
   const salesEvents = report.events.filter((event) => event.kind === "銷售");
   const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
@@ -213,6 +223,7 @@ function dailySettlementPrintData(
     productSales: report.productSales.map((item) => ({ name: item.productName, quantity: item.quantity })),
     totalProductQuantity: report.productQuantity,
     orderSources: [...sourceTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) })),
+    attendanceDetails,
     openingCash: null,
     cashSales: payments.filter((payment) => payment.name.includes("現金")).reduce((sum, payment) => sum + payment.amount, 0),
     cashRefunds: null,
@@ -232,7 +243,7 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, onRecordHandover, onEmailGroupsChange, onHandoverComplete, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "" }: Props) {
+export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, employees, attendanceRecords, handoverBackupMode, onHandoverBackupModeChange, onRecordHandover, onHandoverBackup, onEmailGroupsChange, onHandoverComplete, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "" }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -248,6 +259,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   const [csvBusy, setCsvBusy] = useState(false);
   const [csvNotice, setCsvNotice] = useState("");
   const [handoverChoiceOpen, setHandoverChoiceOpen] = useState(false);
+  const [attendanceDraft, setAttendanceDraft] = useState<HandoverAttendanceDetail[]>([]);
   const recordGuard = useRef(false);
   const orderQueryRanges = useMemo(() => {
     const now = new Date();
@@ -284,6 +296,25 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   }, [orderQueryRanges, queryRetry]);
   const report = useMemo(() => buildHandoverReport(reportOrders, period, anchor, handoverRecords), [reportOrders, period, anchor, handoverRecords]);
   const shiftReport = useMemo(() => buildCurrentShiftReport(reportOrders, new Date(), handoverRecords), [reportOrders, handoverRecords]);
+  const autoShiftAttendance = useMemo(
+    () => buildHandoverAttendanceDetails(attendanceRecords, employees, shiftReport.startAt, shiftReport.endAt),
+    [attendanceRecords, employees, shiftReport.startAt, shiftReport.endAt],
+  );
+  const dailyAttendance = useMemo(() => {
+    const bounds = getRevenuePeriodBounds(anchor, "day");
+    const startAt = bounds.start.toISOString();
+    const endAt = bounds.end.toISOString();
+    const dailyDetails = buildHandoverAttendanceDetails(attendanceRecords, employees, startAt, endAt);
+    return mergeHandoverAttendanceDetails(dailyDetails, collectHandoverAttendanceSnapshots(handoverRecords, startAt, endAt));
+  }, [attendanceRecords, employees, handoverRecords, anchor]);
+  const reportAttendance = useMemo(
+    () => mergeHandoverAttendanceDetails(
+      buildHandoverAttendanceDetails(attendanceRecords, employees, report.startAt, report.endAt),
+      collectHandoverAttendanceSnapshots(handoverRecords, report.startAt, report.endAt),
+    ),
+    [attendanceRecords, employees, handoverRecords, report.startAt, report.endAt],
+  );
+  useEffect(() => setAttendanceDraft(autoShiftAttendance), [autoShiftAttendance]);
   const queryUnavailable = orderQueryLoading || Boolean(orderQueryError);
   const displayedMoney = (amount: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : money(amount);
   const displayedCount = (count: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : count.toLocaleString("zh-TW");
@@ -327,6 +358,22 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     setNotice("");
   };
 
+  const updateAttendanceDraft = (index: number, patch: Partial<HandoverAttendanceDetail>) => {
+    setAttendanceDraft((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+  };
+
+  const selectBackupMode = (mode: HandoverBackupMode) => {
+    void onHandoverBackupModeChange(mode).catch((error) => {
+      setNotice(`交班備份偏好未能保存：${error instanceof Error ? error.message : "未知錯誤"}`);
+    });
+  };
+
+  const addAttendanceRow = () => {
+    const now = new Date();
+    const workDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    setAttendanceDraft((current) => [...current, { employeeName: "", clockIn: "", clockOut: "", workDate }]);
+  };
+
   const printSettlementReport = async (settlement: ShiftSettlementReport): Promise<string> => {
     const profile = selectPrinterForShiftReport(printerProfiles);
     if (!profile) throw new Error("找不到符合條件的收據機：請至打印機管理編輯 ESC/POS 收據機，啟用「打印交接班報表」與設備本身開關，並確認連線設定。");
@@ -347,6 +394,8 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         ...settlement.paymentMethods.map((item) => [`${item.name} (${item.count})`, money(item.amount ?? 0)]),
         ["訂單來源", ""],
         ...settlement.orderSources.map((item) => [`${item.name} (${item.count})`, money(item.amount ?? 0)]),
+        ["[ 當班人員出勤紀錄 ]", ""],
+        ...(settlement.attendanceDetails?.length ? settlement.attendanceDetails.map((item) => [item.employeeName, `${item.clockIn} ~ ${item.clockOut}`]) : [["本期無打卡紀錄", ""]]),
       ];
       const reportTitle = settlement.reportTitle ?? "交接班報表";
       const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${paperWidth}mm auto;margin:2mm}body{width:${paperWidth - 4}mm;margin:0;font:11px/1.5 monospace;color:#111}h2{font-size:15px;text-align:center;margin:0 0 6px}table{width:100%;border-collapse:collapse}td{padding:1px 0;vertical-align:top}td:last-child{text-align:right;white-space:nowrap}.center{text-align:center}</style></head><body><h2>${esc(settlement.storeName)}<br>${esc(reportTitle)}</h2><table>${rows.slice(1).map(([left,right])=>`<tr><td>${esc(left)}</td><td>${esc(right)}</td></tr>`).join("")}</table><script>window.onload=()=>{window.focus();window.print()}</script></body></html>`;
@@ -372,7 +421,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     setPrinting(true);
     setNotice("");
     try {
-      const settlement = liveShiftPrintData(shiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName);
+      const settlement = liveShiftPrintData(shiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, new Date(), attendanceDraft);
       setNotice(await printSettlementReport(settlement));
     } catch (error) {
       setNotice(`交接班報表列印失敗：${error instanceof Error ? error.toString() : String(error)}`);
@@ -386,7 +435,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     setPrinting(true);
     setNotice("");
     try {
-      setNotice(await printSettlementReport(dailySettlementPrintData(report, reportOrders, merchantProfile)));
+      setNotice(await printSettlementReport(dailySettlementPrintData(report, reportOrders, merchantProfile, dailyAttendance)));
     } catch (error) {
       setNotice(`日結算報表列印失敗：${error instanceof Error ? error.toString() : String(error)}`);
     } finally {
@@ -402,7 +451,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       const suffix = period === "day"
         ? `${anchor.getFullYear()}${String(anchor.getMonth() + 1).padStart(2, "0")}${String(anchor.getDate()).padStart(2, "0")}`
         : `${anchor.getFullYear()}${String(anchor.getMonth() + 1).padStart(2, "0")}`;
-      const result = await saveCsvToUsb(`OrangePOS_Revenue_${suffix}.csv`, buildDailyRevenueCsvRows(report));
+      const result = await saveCsvToUsb(`OrangePOS_Revenue_${suffix}.csv`, buildDailyRevenueCsvRows(report, { attendanceDetails: reportAttendance, includeTransactionDetails: true }));
       setCsvNotice(result ?? "已取消，CSV 未寫入。");
     } catch (error) {
       setCsvNotice(`每日營收 CSV 匯出失敗：${error instanceof Error ? error.message : "未知錯誤"}`);
@@ -411,19 +460,25 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     }
   };
 
-  const completeHandover = async () => {
+  const completeHandover = async (skipBackup = false) => {
     if (recordGuard.current || busy || queryUnavailable) return;
     const parsedGroups = emailGroups.map(parseRecipients);
     const invalid = parsedGroups.flatMap((group, index) => group.invalid.map((email) => `收件組 ${index + 1}：${email}`));
     const recipients = [...new Set(parsedGroups.flatMap((group) => group.recipients.filter((email) => EMAIL_PATTERN.test(email))))];
+    const merchantEmail = merchantProfile?.email?.trim() ?? "";
+    if (merchantEmail && EMAIL_PATTERN.test(merchantEmail) && !recipients.includes(merchantEmail)) recipients.push(merchantEmail);
+    const sendEmail = !skipBackup && handoverBackupMode === "usb-email";
 
     recordGuard.current = true;
     setBusy(true);
     setNotice("");
     let handoverSaved = false;
+    let backupSuccessMessage = "";
     try {
       const recordedDate = new Date();
       const closingShiftReport = buildCurrentShiftReport(reportOrders, recordedDate, handoverRecords);
+      const workDate = `${recordedDate.getFullYear()}-${String(recordedDate.getMonth() + 1).padStart(2, "0")}-${String(recordedDate.getDate()).padStart(2, "0")}`;
+      const attendanceDetails = sanitizeHandoverAttendanceDetails(attendanceDraft.map((detail) => ({ ...detail, workDate: detail.workDate || workDate })));
       const record: HandoverRecord = {
         id: `handover-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
         recordedAt: recordedDate.toISOString(),
@@ -433,6 +488,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         posSalesAmount: closingShiftReport.posSalesAmount,
         totalSalesAmount: closingShiftReport.salesAmount,
         productSales: closingShiftReport.productSales,
+        attendanceDetails,
       };
       const emailReport = buildHandoverReport(reportOrders, period, anchor, [...handoverRecords, record]);
       emailReport.shiftQrSalesAmount = closingShiftReport.qrSalesAmount;
@@ -440,25 +496,45 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       emailReport.shiftSalesAmount = closingShiftReport.salesAmount;
       emailReport.shiftNetRevenue = closingShiftReport.netRevenue;
       emailReport.shiftProductSales = closingShiftReport.productSales;
-      await onRecordHandover(record);
+      const shiftPrintData = liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate, attendanceDetails);
+      if (skipBackup) {
+        await onRecordHandover(record);
+      } else {
+        if (sendEmail && recipients.length === 0) throw new Error("尚未設定有效的老闆 Email；請先填入收件地址，或切換為「僅 USB」。");
+        const dayBounds = getRevenuePeriodBounds(recordedDate, "day");
+        const dayResult = await queryLocalOrders({ startAt: dayBounds.start.toISOString(), endBefore: dayBounds.end.toISOString(), includeOpenQr: true });
+        const dailyReport = buildHandoverReport(dayResult.orders, "day", recordedDate, [...handoverRecords, record]);
+        const dailyAttendanceDetails = buildHandoverAttendanceDetails(
+          attendanceRecords,
+          employees,
+          dayBounds.start.toISOString(),
+          dayBounds.end.toISOString(),
+          { handoverAt: recordedDate.toISOString() },
+        );
+        const csvAttendanceDetails = mergeHandoverAttendanceDetails(dailyAttendanceDetails, attendanceDetails);
+        const dailyCsvRows = buildDailyRevenueCsvRows(dailyReport, { attendanceDetails: csvAttendanceDetails, includeTransactionDetails: true });
+        const emailSubject = formatHandoverBackupSubject(shiftPrintData.storeName, record.recordedAt, shiftPrintData.shiftNumber ?? record.id);
+        const emailBody = buildHandoverBackupEmailBody(emailReport, shiftPrintData, attendanceDetails);
+        backupSuccessMessage = await onHandoverBackup({ record, dailyCsvRows, emailSubject, emailBody, recipients: sendEmail ? recipients : [], sendEmail });
+      }
       handoverSaved = true;
-      setBusy(false);
-      recordGuard.current = false;
-      // Release the local session immediately after the handover is durable; printing/email must not block logout.
+      if (!skipBackup) {
+        if (Platform.OS === "web") {
+          if (typeof window !== "undefined") window.alert(backupSuccessMessage);
+        } else {
+          await new Promise<void>((resolve) => Alert.alert("交班備份完成", backupSuccessMessage, [{ text: "完成並登出", onPress: resolve }], { cancelable: false }));
+        }
+      }
+      setHandoverChoiceOpen(false);
+      void printSettlementReport(shiftPrintData).catch((error) => setNotice(`交班已保存；背景列印失敗：${error instanceof Error ? error.message : "未知錯誤"}`));
       onHandoverComplete?.();
-      void (async () => {
-        const printResult = await printSettlementReport(liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate));
-        const emailResult = recipients.length
-          ? await sendHandoverEmail(emailReport, recipients)
-          : "未設定有效 Email，已略過郵件通知。";
-        const invalidResult = invalid.length ? `忽略格式不正確的 Email：${invalid.join("、")}。` : "";
-        console.info(`交班報表背景工作完成：${printResult} ${emailResult} ${invalidResult}`);
-      })().catch((error) => console.warn("交接班已保存；背景列印或郵件流程失敗：", error));
+      const invalidResult = invalid.length ? `忽略格式不正確的 Email：${invalid.join("、")}。` : "";
+      if (invalidResult) setNotice(invalidResult);
     } catch (error) {
       const detail = error instanceof Error ? error.message : "未知錯誤";
       setNotice(handoverSaved
-        ? `交班已完成、新班已開始，但郵件未能開啟：${detail}。請確認收件地址與裝置的郵件 App。`
-        : `交班未能保存，本班營收未重置：${detail}`);
+        ? `交班已記錄，但後續流程未完成：${detail}`
+        : `交班尚未完成：${detail}。可重試備份，或選擇略過備份直接登出。`);
     } finally {
       if (!handoverSaved) {
         setBusy(false);
@@ -545,6 +621,25 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {displayedMoney(shiftReport.salesAmount)}</Text>
         </View>
         <Text style={styles.shiftNetLine}>本班淨營收：{displayedMoney(shiftReport.netRevenue)}</Text>
+        <View style={styles.attendanceEditor}>
+          <View style={styles.attendanceHeading}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.productSalesTitle}>當班人員出勤紀錄</Text>
+              <Text style={styles.attendanceHint}>自員工打卡自動帶入；交班時尚未下班者會帶入交班時間，可直接修改或補登。</Text>
+            </View>
+            <FeedbackPressable accessibilityRole="button" onPress={addAttendanceRow} style={styles.attendanceAddButton}><Text style={styles.attendanceAddText}>＋ 補登</Text></FeedbackPressable>
+          </View>
+          {attendanceDraft.length === 0 && <Text style={styles.productSalesEmpty}>本班尚無打卡紀錄，可按「補登」手動新增。</Text>}
+          {attendanceDraft.map((attendance, index) => (
+            <View key={`${attendance.employeeId ?? "manual"}-${index}`} style={styles.attendanceRow}>
+              <TextInput accessibilityLabel={`出勤員工 ${index + 1} 姓名`} value={attendance.employeeName} onChangeText={(value) => updateAttendanceDraft(index, { employeeName: value })} placeholder="員工姓名" placeholderTextColor="#9B958E" style={[styles.attendanceInput, styles.attendanceNameInput]} />
+              <TextInput accessibilityLabel={`出勤員工 ${index + 1} 上班時間`} value={attendance.clockIn} onChangeText={(value) => updateAttendanceDraft(index, { clockIn: value })} placeholder="上班 HH:mm" placeholderTextColor="#9B958E" keyboardType="numbers-and-punctuation" maxLength={16} style={styles.attendanceInput} />
+              <Text style={styles.attendanceTilde}>～</Text>
+              <TextInput accessibilityLabel={`出勤員工 ${index + 1} 下班時間`} value={attendance.clockOut} onChangeText={(value) => updateAttendanceDraft(index, { clockOut: value })} placeholder="下班 HH:mm" placeholderTextColor="#9B958E" keyboardType="numbers-and-punctuation" maxLength={16} style={styles.attendanceInput} />
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除出勤員工 ${index + 1}`} onPress={() => setAttendanceDraft((current) => current.filter((_, itemIndex) => itemIndex !== index))} style={styles.attendanceRemoveButton}><Text style={styles.attendanceRemoveText}>移除</Text></FeedbackPressable>
+            </View>
+          ))}
+        </View>
         <FeedbackPressable accessibilityRole="button" disabled={printing || busy || queryUnavailable} onPress={() => void printCurrentShift()} style={[styles.recordButton, (printing || busy || queryUnavailable) && styles.disabledButton]}>
           <Text style={styles.recordButtonText}>{printing ? "正在列印…" : "列印交接班結算報表（80mm）"}</Text>
         </FeedbackPressable>
@@ -610,18 +705,30 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           </View>
         ))}
         {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-        <Text style={styles.emailFootnote}>上方按鈕會一次記錄交班、產生 Excel 並開啟郵件流程。手機郵件 App 仍需按「寄出」；Web 若不支援檔案分享，會下載 Excel 並開啟郵件草稿，需手動附加檔案。</Text>
+        <Text style={styles.emailFootnote}>交班備份會一次保存完整 JSON 與 UTF-8 BOM 日報 CSV 至所選 USB 資料夾；若選擇 Email，會附上兩檔並開啟郵件草稿供核對寄出。</Text>
       </View>
       <Modal transparent visible={handoverChoiceOpen} animationType="fade" onRequestClose={() => setHandoverChoiceOpen(false)}>
         <View style={styles.choiceBackdrop}>
           <View style={styles.choiceCard}>
             <Text style={styles.choiceTitle}>要如何處理本班？</Text>
-            <Text style={styles.choiceDescription}>選「繼續營業」不會保存交班或登出；選「交接並登出」會保存本班結算，完成後登出目前員工。</Text>
+            <Text style={styles.choiceDescription}>選擇一種交班備份模式；偏好會記憶於本機。檔案寫入同一個 USB 目錄後才完成交班登出。</Text>
+            <View style={styles.backupOption}>
+              <View style={{ flex: 1 }}><Text style={styles.backupOptionTitle}>存入 USB 與發送 Email</Text><Text style={styles.backupOptionHint}>保存 JSON＋日報 CSV，開啟附兩檔郵件草稿。</Text></View>
+              <Switch accessibilityLabel="存入 USB 與發送 Email" value={handoverBackupMode === "usb-email"} onValueChange={(value) => { if (value) selectBackupMode("usb-email"); }} trackColor={{ false: "#C9C4BC", true: "#F7A27D" }} thumbColor={handoverBackupMode === "usb-email" ? C.orange : "#FFFFFF"} />
+            </View>
+            <View style={styles.backupOption}>
+              <View style={{ flex: 1 }}><Text style={styles.backupOptionTitle}>僅存入 USB（不發送 Email）</Text><Text style={styles.backupOptionHint}>只保存 JSON＋日報 CSV，不開啟郵件或分享視窗。</Text></View>
+              <Switch accessibilityLabel="僅存入 USB，不發送 Email" value={handoverBackupMode === "usb-only"} onValueChange={(value) => { if (value) selectBackupMode("usb-only"); }} trackColor={{ false: "#C9C4BC", true: "#F7A27D" }} thumbColor={handoverBackupMode === "usb-only" ? C.orange : "#FFFFFF"} />
+            </View>
+            {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
             <FeedbackPressable accessibilityRole="button" onPress={() => setHandoverChoiceOpen(false)} style={styles.continueButton}>
               <Text style={styles.continueButtonText}>繼續營業</Text>
             </FeedbackPressable>
-            <FeedbackPressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => { setHandoverChoiceOpen(false); void completeHandover(); }} style={[styles.confirmHandoverButton, (busy || queryUnavailable) && styles.disabledButton]}>
-              <Text style={styles.confirmHandoverButtonText}>{busy ? "正在交班…" : "交接並登出"}</Text>
+            <FeedbackPressable accessibilityRole="button" disabled={busy || usbBackupBusy || queryUnavailable} onPress={() => void completeHandover(false)} style={[styles.confirmHandoverButton, (busy || usbBackupBusy || queryUnavailable) && styles.disabledButton]}>
+              <Text style={styles.confirmHandoverButtonText}>{busy || usbBackupBusy ? "正在備份並交班…" : "執行備份並登出"}</Text>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityRole="button" disabled={busy || queryUnavailable} onPress={() => void completeHandover(true)} style={styles.skipBackupButton}>
+              <Text style={styles.skipBackupButtonText}>略過備份，直接登出</Text>
             </FeedbackPressable>
           </View>
         </View>
@@ -674,6 +781,17 @@ const styles = StyleSheet.create({
   shiftBreakdownItem: { color: C.ink, fontSize: 12, fontWeight: "800" },
   shiftTotal: { color: C.green, fontWeight: "900" },
   shiftNetLine: { color: C.green, fontSize: 12, fontWeight: "900", marginTop: 2 },
+  attendanceEditor: { marginTop: 8, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 7 },
+  attendanceHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
+  attendanceHint: { color: C.muted, fontSize: 9, lineHeight: 14, marginTop: 2 },
+  attendanceAddButton: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: C.pale },
+  attendanceAddText: { color: C.orangeDark, fontSize: 10, fontWeight: "900" },
+  attendanceRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 5, paddingVertical: 3 },
+  attendanceInput: { minWidth: 72, minHeight: 36, borderWidth: 1, borderColor: C.line, borderRadius: 7, backgroundColor: "white", paddingHorizontal: 6, color: C.ink, fontSize: 10 },
+  attendanceNameInput: { flex: 1, minWidth: 95 },
+  attendanceTilde: { color: C.muted, fontSize: 10 },
+  attendanceRemoveButton: { paddingHorizontal: 7, paddingVertical: 8, borderRadius: 6, backgroundColor: "#FFF5F1" },
+  attendanceRemoveText: { color: C.danger, fontSize: 9, fontWeight: "800" },
   shiftHint: { color: C.muted, fontSize: 10, lineHeight: 15 },
   productSalesBox: { borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "white", padding: 9, gap: 5 },
   productSalesTitle: { color: C.ink, fontSize: 11, fontWeight: "900" },
@@ -720,8 +838,13 @@ const styles = StyleSheet.create({
   choiceCard: { width: "100%", maxWidth: 420, borderRadius: 16, padding: 20, gap: 12, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC" },
   choiceTitle: { color: C.ink, fontSize: 18, fontWeight: "900" },
   choiceDescription: { color: C.muted, fontSize: 12, lineHeight: 19 },
+  backupOption: { flexDirection: "row", alignItems: "center", gap: 12, padding: 11, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white" },
+  backupOptionTitle: { color: C.ink, fontSize: 12, fontWeight: "900" },
+  backupOptionHint: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
   continueButton: { minHeight: 46, alignItems: "center", justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white" },
   continueButtonText: { color: C.ink, fontSize: 13, fontWeight: "800" },
   confirmHandoverButton: { minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: C.orange },
   confirmHandoverButtonText: { color: "white", fontSize: 13, fontWeight: "900" },
+  skipBackupButton: { minHeight: 36, alignItems: "center", justifyContent: "center", borderRadius: 8 },
+  skipBackupButtonText: { color: C.muted, fontSize: 10, fontWeight: "700", textDecorationLine: "underline" },
 });

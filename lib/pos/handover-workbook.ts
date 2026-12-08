@@ -46,11 +46,15 @@ export function getHandoverEmailBody(report: HandoverReport): string {
         ? report.shiftProductSales.map((product) => `${product.productName}：${product.quantity} 件，總金額 NT$ ${product.totalAmount.toLocaleString("zh-TW")}`)
         : ["（本班無商品銷售）"]),
     ]),
+    "當班人員出勤紀錄：",
+    ...report.handoverRecords.flatMap((record) => (record.attendanceDetails ?? []).map((attendance) =>
+      `${formatLocalDateTime(record.recordedAt)} · ${attendance.employeeName}：${attendance.clockIn} ~ ${attendance.clockOut}`,
+    )),
     `反結帳金額：NT$ ${report.reversalAmount.toLocaleString("zh-TW")}`,
     `品項退貨金額：NT$ ${report.itemReturnAmount.toLocaleString("zh-TW")}`,
     `淨營收：NT$ ${report.netRevenue.toLocaleString("zh-TW")}`,
     "",
-    "逐商品銷售彙總及每次交班商品明細請參閱附件 Excel 活頁簿。",
+    "逐商品銷售彙總、交班商品及出勤明細請參閱附件 Excel 活頁簿。",
   ].join("\n");
 }
 
@@ -179,6 +183,20 @@ export function buildHandoverWorkbook(report: HandoverReport): Uint8Array {
     if (amountCell && typeof amountCell.v === "number") amountCell.z = "#,##0.00;[Red]-#,##0.00";
   }
   XLSX.utils.book_append_sheet(workbook, handoverProductSheet, "交班商品明細");
+
+  const attendanceRows: (string | number)[][] = [
+    ["交班序號", "交班時間（本機）", "員工姓名", "上班時間", "下班時間"],
+  ];
+  report.handoverRecords.forEach((record, index) => {
+    for (const attendance of record.attendanceDetails ?? []) {
+      attendanceRows.push([index + 1, formatLocalDateTime(record.recordedAt), attendance.employeeName, attendance.clockIn, attendance.clockOut]);
+    }
+  });
+  if (attendanceRows.length === 1) attendanceRows.push(["", "本期間尚無出勤快照", "", "", ""]);
+  const attendanceSheet = XLSX.utils.aoa_to_sheet(attendanceRows);
+  attendanceSheet["!cols"] = [{ wch: 12 }, { wch: 26 }, { wch: 24 }, { wch: 16 }, { wch: 16 }];
+  attendanceSheet["!autofilter"] = { ref: `A1:E${attendanceRows.length}` };
+  XLSX.utils.book_append_sheet(workbook, attendanceSheet, "交班人員出勤");
 
   const output = XLSX.write(workbook, { bookType: "xlsx", type: "array", compression: true });
   return output instanceof ArrayBuffer ? new Uint8Array(output) : new Uint8Array(output as Uint8Array);
