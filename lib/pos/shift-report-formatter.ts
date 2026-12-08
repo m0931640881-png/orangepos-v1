@@ -243,7 +243,7 @@ export function buildShiftReport(
   const productSales = [...(report.productSales ?? [])].sort((a, b) => b.quantity - a.quantity);
   for (const product of productSales) pair(product.name, `x ${Math.trunc(product.quantity)}`);
   const totalProductQuantity = report.totalProductQuantity ?? productSales.reduce((sum, product) => sum + product.quantity, 0);
-  pair("商品總銷售數", `${Math.trunc(totalProductQuantity)} 份`);
+  pair("商品總銷售數", `${Math.trunc(totalProductQuantity)}份`);
 
   section("訂單來源統計");
   for (const source of report.orderSources) {

@@ -7,7 +7,7 @@ import {
 } from "../lib/pos/printer-formatter";
 import { decodeBig5 } from "../lib/pos/big5-codec";
 import { decodeGBK } from "../lib/pos/gbk-codec";
-import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, type PrinterBatchJob } from "../lib/pos/types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, createDefaultReceiptColumnOffsets, type PrinterBatchJob } from "../lib/pos/types";
 
 const baseJob: PrinterBatchJob = {
   id: "job-1",
@@ -84,6 +84,40 @@ describe("共用印表機 formatter", () => {
     expect(receipt).toMatch(/\x1bM\x01\x1b!\x00\x1d!\x11\x1bE\x01[^\n]*應收：310/);
     expect(receipt.startsWith("\x1b@\x1c&")).toBe(true);
     expect(receipt.endsWith("\x1b\x64\x05\x1d\x56\x42\x00")).toBe(true);
+  });
+
+  it("大字絕對欄位完整輸出 180／120，長品名續行不推擠數量或小計", () => {
+    const defaults = createDefaultPrinterLineFontSizes(80);
+    const profile = {
+      ...baseJob.profile,
+      paperWidth: 80 as const,
+      fontMode: "utf8" as const,
+      receiptColumnOffsets: createDefaultReceiptColumnOffsets(80),
+      receiptColumnOffsetsVersion: 2 as const,
+      lineVisibility: createDefaultPrinterLineVisibility(),
+      lineFontSizes: {
+        ...defaults,
+        receipt: { ...defaults.receipt, header: "doubleWidthHeight" as const, items: "doubleWidthHeight" as const },
+      },
+    };
+    const receipt = formatPrinterJob({
+      ...baseJob,
+      profile,
+      order: { ...baseJob.order, received: 500, change: 200, totalAmount: 300 },
+      lines: [
+        { ...baseJob.lines[0]!, name: "超級長商品名稱測試款", unitPrice: 180, quantity: 1, choices: [] },
+        { ...baseJob.lines[0]!, id: "line-2", name: "青茶", unitPrice: 120, quantity: 1, choices: [] },
+      ],
+    });
+    const visibleRows = receipt.split("\n").map((row) => row.replace(/\x1b(?:3.|a.|M.|!.|E.|2)|\x1d!./g, "").replace(/\x1c&/g, "")).filter(Boolean);
+    for (const amount of ["180", "120"]) {
+      const rows = visibleRows.filter((row) => row.includes(amount));
+      expect(rows).toHaveLength(1);
+      expect(getPrinterDisplayWidth(rows[0]!.slice(0, rows[0]!.indexOf(amount)))).toBe(18);
+    }
+    expect(visibleRows.some((row) => row.includes("超級長商品") && row.includes("180"))).toBe(true);
+    expect(visibleRows.some((row) => row.includes("稱測試款") && !row.includes("180"))).toBe(true);
+    expect(receipt).toContain("\x1d!\x10");
   });
 
   it("80 mm 結帳收據與叫號單維持 42 格原生文字指令，不含 GS v 0 圖片資料", () => {

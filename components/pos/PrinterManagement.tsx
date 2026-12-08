@@ -16,7 +16,7 @@ import type {
   PrinterProfile,
   TsplFontScale,
 } from "@/lib/pos/types";
-import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, createDefaultReceiptColumnOffsets } from "@/lib/pos/types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, createDefaultReceiptColumnOffsets, getReceiptColumnPositionBounds } from "@/lib/pos/types";
 import {
   getPrinterRole,
   getPrinterRoleSettings,
@@ -166,7 +166,8 @@ const initial = (): PrinterProfile => ({
   lineVisibility: createDefaultPrinterLineVisibility(),
   lineFontSizes: createDefaultPrinterLineFontSizes(),
   lineFontWeights: createDefaultPrinterLineFontWeights(),
-  receiptColumnOffsets: createDefaultReceiptColumnOffsets(),
+  receiptColumnOffsets: createDefaultReceiptColumnOffsets(80),
+  receiptColumnOffsetsVersion: 2,
   labelWidthMm: 35,
   labelHeightMm: 25,
   labelGapMm: 2,
@@ -280,7 +281,22 @@ export function PrinterManagement({
     (profile) => profile.id === pickupTicketProfileId,
   );
   const patch = (p: Partial<PrinterProfile>) =>
-    setDraft((d) => (d ? { ...d, ...p } : d));
+    setDraft((d) => {
+      if (!d) return d;
+      const next = { ...d, ...p };
+      if (p.paperWidth !== undefined && p.paperWidth !== d.paperWidth) {
+        const width = p.paperWidth;
+        const positions = d.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(width);
+        next.receiptColumnOffsets = Object.fromEntries((Object.keys(positions) as EscPosFontSize[]).map((size) => [size,
+          Object.fromEntries((Object.keys(positions[size]) as (keyof ReceiptColumnOffsetSet)[]).map((key) => {
+            const bounds = getReceiptColumnPositionBounds(size, key, width);
+            return [key, Math.max(bounds.min, Math.min(bounds.max, positions[size][key]))];
+          })),
+        ])) as PrinterProfile["receiptColumnOffsets"];
+        next.receiptColumnOffsetsVersion = 2;
+      }
+      return next;
+    });
   const updateLineVisibility = <Section extends keyof PrinterLineVisibility,>(
     section: Section,
     key: keyof PrinterLineVisibility[Section],
@@ -313,13 +329,13 @@ export function PrinterManagement({
     });
   };
   const updateReceiptColumnOffset = (key: keyof ReceiptColumnOffsetSet, value: number) => {
-    const all = draft?.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets();
-    const minimum = key === "itemName" || key === "customization" ? 0 : -12;
-    patch({ receiptColumnOffsets: { ...all, [columnPreset]: { ...all[columnPreset], [key]: Math.max(minimum, Math.min(12, value)) } } });
+    const all = draft?.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(draft?.paperWidth === 58 ? 58 : 80);
+    const bounds = getReceiptColumnPositionBounds(columnPreset, key, draft?.paperWidth === 58 ? 58 : 80);
+    patch({ receiptColumnOffsets: { ...all, [columnPreset]: { ...all[columnPreset], [key]: Math.max(bounds.min, Math.min(bounds.max, value)) } }, receiptColumnOffsetsVersion: 2 });
   };
   const resetReceiptColumnOffsets = () => {
-    const all = draft?.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets();
-    patch({ receiptColumnOffsets: { ...all, [columnPreset]: createDefaultReceiptColumnOffsets()[columnPreset] } });
+    const all = draft?.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(draft?.paperWidth === 58 ? 58 : 80);
+    patch({ receiptColumnOffsets: { ...all, [columnPreset]: createDefaultReceiptColumnOffsets(draft?.paperWidth === 58 ? 58 : 80)[columnPreset] }, receiptColumnOffsetsVersion: 2 });
   };
   const fail = (e: unknown) =>
     setNotice(e instanceof Error ? e.message : String(e));
@@ -673,7 +689,8 @@ export function PrinterManagement({
               lineVisibility: draft.lineVisibility ?? createDefaultPrinterLineVisibility(),
               lineFontSizes: draft.lineFontSizes ?? createDefaultPrinterLineFontSizes(),
               lineFontWeights: draft.lineFontWeights ?? createDefaultPrinterLineFontWeights(draft.receiptTitleWeight ?? "bold", draft.receiptItemWeight ?? "bold"),
-              receiptColumnOffsets: draft.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(),
+              receiptColumnOffsets: draft.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(draft.paperWidth ?? 80),
+              receiptColumnOffsetsVersion: 2,
             }
           : {
               labelWidthMm: draft.labelWidthMm ?? 35,
@@ -1617,7 +1634,7 @@ export function PrinterManagement({
                     {getPrinterRole(draft) === "receipt" ? (
                       <View style={{ gap: 8, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
                         <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>商品、客製、數量與小計左右位置</Text>
-                        <Text style={{ color: C.muted, fontSize: 9 }}>小字／中字／大字分別記憶；預覽與實際 ESC/POS 收據共用相同位置設定。</Text>
+                        <Text style={{ color: C.muted, fontSize: 9 }}>從紙張左側第 0 格起算；大字品名超寬會續行，不推擠數量／小計。小字、中字、大字分別記憶，預覽與實印共用此座標。</Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                           {([
                             ["standard", "小字"],
@@ -1635,14 +1652,15 @@ export function PrinterManagement({
                           ["quantity", "數量欄位左右位置"],
                           ["subtotal", "小計欄位左右位置"],
                         ] as const).map(([key, label]) => {
-                          const offsets = draft.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets();
+                          const offsets = draft.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(draft.paperWidth ?? 80);
                           const value = offsets[columnPreset][key];
+                          const bounds = getReceiptColumnPositionBounds(columnPreset, key, draft.paperWidth === 58 ? 58 : 80);
                           return (
                             <View key={key} style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 7, borderWidth: 1, borderColor: C.line, borderRadius: 8, backgroundColor: "white" }}>
                               <Text style={{ flex: 1, color: C.ink, fontSize: 9, fontWeight: "700" }}>{label}</Text>
-                              <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label}往左移一格`} onPress={() => updateReceiptColumnOffset(key, value - 1)} style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: C.line }}><Text style={{ color: C.ink, fontSize: 16, fontWeight: "900" }}>−</Text></FeedbackPressable>
-                              <Text style={{ minWidth: 54, textAlign: "center", color: C.orange, fontSize: 9, fontWeight: "900" }}>目前 {value >= 0 ? "+" : ""}{value} 格</Text>
-                              <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label}往右移一格`} onPress={() => updateReceiptColumnOffset(key, value + 1)} style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: C.line }}><Text style={{ color: C.ink, fontSize: 16, fontWeight: "900" }}>＋</Text></FeedbackPressable>
+                              <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label}往左一格`} disabled={value <= bounds.min} onPress={() => updateReceiptColumnOffset(key, value - 1)} style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: C.line, opacity: value <= bounds.min ? 0.45 : 1 }}><Text style={{ color: C.ink, fontSize: 16, fontWeight: "900" }}>−</Text></FeedbackPressable>
+                              <Text style={{ minWidth: 70, textAlign: "center", color: C.orange, fontSize: 9, fontWeight: "900" }}>{key === "subtotal" ? `右緣第 ${value} 格` : `第 ${value} 格`}</Text>
+                              <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label}往右一格`} disabled={value >= bounds.max} onPress={() => updateReceiptColumnOffset(key, value + 1)} style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: C.line, opacity: value >= bounds.max ? 0.45 : 1 }}><Text style={{ color: C.ink, fontSize: 16, fontWeight: "900" }}>＋</Text></FeedbackPressable>
                             </View>
                           );
                         })}

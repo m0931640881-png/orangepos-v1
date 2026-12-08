@@ -50,7 +50,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       "當日銷售商品數量統計",
       "珍珠奶茶",
       "商品總銷售數",
-      "36 份",
+      "36份",
       "現場點餐",
       "線上點餐",
       "12,850",
@@ -61,6 +61,15 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     ]) {
       expect(decoded).toContain(text);
     }
+  });
+
+  it("商品總銷售數將數字與份單位緊貼輸出在同一行", () => {
+    const report = { ...createShiftReportSample(), totalProductQuantity: 4 };
+    const decoded = decodeBig5(buildShiftReport(report));
+    const totalLine = decoded.split("\n").find((line) => line.includes("商品總銷售數"));
+    expect(totalLine).toBeTruthy();
+    expect(visibleText(totalLine!)).toContain("4份");
+    expect(visibleText(totalLine!)).not.toContain("4 份");
   });
 
   it("80 mm 所有列不逾 42 格，店名為 2x2 粗體，報表標題為等比例放大粗體置中", () => {

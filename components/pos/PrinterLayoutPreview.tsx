@@ -42,14 +42,14 @@ export const createPrinterSandboxJob = (
   };
 };
 
-type EscRun = { text: string; size: EscPosFontSize; bold: boolean };
+type EscRun = { text: string; size: EscPosFontSize | "doubleWidth"; bold: boolean };
 type EscLine = { runs: EscRun[]; alignment: "left" | "center" | "right"; lineSpacingDots: number };
-function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
+function parseEscPos(payload: string): EscLine[] {
   const output: EscLine[] = [];
   let runs: EscRun[] = [];
   let text = "";
   let alignment: EscLine["alignment"] = "left";
-  let size: EscPosFontSize = "standard";
+  let size: EscRun["size"] = "standard";
   let bold = false;
   let lineSpacingDots = 34;
   const flushText = () => {
@@ -90,7 +90,7 @@ function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
     if (char === "\x1d" && payload[i + 1] === "!") {
       flushText();
       const mode = payload.charCodeAt(i + 2);
-      size = mode === 0x11 ? "doubleWidthHeight" : mode === 0x01 ? "doubleHeight" : mode === 0x10 ? "doubleWidthHeight" : "standard";
+      size = mode === 0x11 ? "doubleWidthHeight" : mode === 0x10 ? "doubleHeight" : mode === 0x01 ? "doubleWidth" : "standard";
       i += 2;
       continue;
     }
@@ -103,13 +103,7 @@ function parseEscPos(payload: string, marginSpaces: number): EscLine[] {
   const isBlank = (line: EscLine) => !line.runs.map((run) => run.text).join("").trim();
   while (output.length && isBlank(output[output.length - 1]!)) output.pop();
   while (output.length && isBlank(output[0]!)) output.shift();
-  return output.map((line) => {
-    const runs = line.runs.map((run, index) => ({
-      ...run,
-      text: index === 0 && run.text.startsWith(" ".repeat(marginSpaces)) ? run.text.slice(marginSpaces) : run.text,
-    })).filter((run) => run.text.length > 0);
-    return { ...line, runs };
-  });
+  return output;
 }
 
 function EscPosSlipPreview({
@@ -128,7 +122,6 @@ function EscPosSlipPreview({
   const panelWidth = Math.max(110, availableWidth);
   const displayedPaperWidth = Math.min(maxPaperWidth, panelWidth);
   const paperScale = displayedPaperWidth / maxPaperWidth;
-  const marginSpaces = Math.max(0, Math.min(6, job.profile.receiptLeftMarginSpaces ?? 0));
   const feedLines = Math.max(0, Math.min(5, job.profile.receiptTopFeedLines ?? 0));
   const columns = paper === 58 ? 32 : 42;
   const columnWidth = ((maxPaperWidth - 24) / columns) * paperScale;
@@ -137,10 +130,10 @@ function EscPosSlipPreview({
     () => job.profile.fontMode === "simplified-gbk" ? decodeGBK(textBytes) : decodeBig5(textBytes),
     [job.profile.fontMode, textBytes],
   );
-  const lines = useMemo(() => parseEscPos(decoded, marginSpaces), [decoded, marginSpaces]);
+  const lines = useMemo(() => parseEscPos(decoded), [decoded]);
   return <View style={{ width: stacked ? "100%" : "50%", minWidth: 0, alignItems: "center", gap: 5 }}>
     <Text allowFontScaling={false} style={{ alignSelf: "stretch", color: ink, textAlign: "center", fontSize: 10, fontWeight: "900" }}>{title}</Text>
-    <View style={{ width: displayedPaperWidth, maxWidth: "100%", minHeight: 210, borderWidth: 1, borderColor: "#DED9D1", borderRadius: 4, backgroundColor: "#FFF", paddingTop: 10 * paperScale + feedLines * 14 * paperScale, paddingBottom: 42 * paperScale, paddingLeft: 12 * paperScale + marginSpaces * columnWidth, paddingRight: 12 * paperScale, overflow: "hidden", elevation: 1 }}>
+    <View style={{ width: displayedPaperWidth, maxWidth: "100%", minHeight: 210, borderWidth: 1, borderColor: "#DED9D1", borderRadius: 4, backgroundColor: "#FFF", paddingTop: 10 * paperScale + feedLines * 14 * paperScale, paddingBottom: 42 * paperScale, paddingLeft: 12 * paperScale, paddingRight: 12 * paperScale, overflow: "hidden", elevation: 1 }}>
       {lines.map((line, index) => {
         const lineScaleY = Math.max(1, ...line.runs.map((run) => getEscPosPreviewMetrics(run.size).rowHeightScale));
         const lineScaleX = Math.max(1, ...line.runs.map((run) => getEscPosPreviewMetrics(run.size).fontScaleX));

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePosState, type PosState } from "./types";
 
 export const POS_BACKUP_FORMAT = "orangepos-local-backup";
-export const POS_BACKUP_VERSION = 36;
+export const POS_BACKUP_VERSION = 37;
 export const MAX_BACKUP_CHARACTERS = 64 * 1024 * 1024;
 
 export function isDeviceLocalBackupTreeUri(uri: string): boolean {
@@ -170,10 +170,11 @@ const printerProfileSchema = z.object({
     }).strict(),
   }).strict().optional(),
   receiptColumnOffsets: z.object({
-    standard: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
-    doubleHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
-    doubleWidthHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+    standard: z.object({ itemName: z.number().int().min(-12).max(42), customization: z.number().int().min(-12).max(42), quantity: z.number().int().min(-12).max(42), subtotal: z.number().int().min(-12).max(42) }).strict(),
+    doubleHeight: z.object({ itemName: z.number().int().min(-12).max(42), customization: z.number().int().min(-12).max(42), quantity: z.number().int().min(-12).max(42), subtotal: z.number().int().min(-12).max(42) }).strict(),
+    doubleWidthHeight: z.object({ itemName: z.number().int().min(-12).max(42), customization: z.number().int().min(-12).max(42), quantity: z.number().int().min(-12).max(42), subtotal: z.number().int().min(-12).max(42) }).strict(),
   }).strict().optional(),
+  receiptColumnOffsetsVersion: z.literal(2).optional(),
   labelWidthMm: z.number().int().min(1).max(250).optional(),
   labelHeightMm: z.number().int().min(1).max(500).optional(),
   labelGapMm: z.number().int().min(0).max(50).optional(),
@@ -397,7 +398,7 @@ function hasImageSignature(dataUri: string): boolean {
 }
 const backupSchema = z.object({
   format: z.literal(POS_BACKUP_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(27), z.literal(28), z.literal(29), z.literal(30), z.literal(31), z.literal(32), z.literal(33), z.literal(34), z.literal(35), z.literal(POS_BACKUP_VERSION)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24), z.literal(25), z.literal(26), z.literal(27), z.literal(28), z.literal(29), z.literal(30), z.literal(31), z.literal(32), z.literal(33), z.literal(34), z.literal(35), z.literal(36), z.literal(POS_BACKUP_VERSION)]),
   exportedAt: z.string().datetime(),
   state: stateSchema,
   images: z.record(z.string(), dataImage),

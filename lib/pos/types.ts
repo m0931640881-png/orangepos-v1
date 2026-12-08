@@ -204,11 +204,28 @@ export type ReceiptColumnOffsetSet = {
   subtotal: number;
 };
 export type ReceiptColumnOffsets = Record<EscPosFontSize, ReceiptColumnOffsetSet>;
-export const createDefaultReceiptColumnOffsets = (): ReceiptColumnOffsets => ({
-  standard: { itemName: 0, customization: 2, quantity: 0, subtotal: 0 },
-  doubleHeight: { itemName: 0, customization: 2, quantity: 0, subtotal: 0 },
-  doubleWidthHeight: { itemName: 0, customization: 2, quantity: 0, subtotal: -2 },
-});
+export const RECEIPT_COLUMN_POSITION_VERSION = 2 as const;
+export function getReceiptColumnPositionBounds(
+  size: EscPosFontSize,
+  key: keyof ReceiptColumnOffsetSet,
+  paperWidth: 58 | 80 = 80,
+): { min: number; max: number } {
+  const columns = paperWidth === 58 ? 32 : 42;
+  if (size !== "doubleWidthHeight") return { min: 0, max: columns };
+  const maxCell = Math.floor(columns / 2);
+  if (key === "itemName" || key === "customization") return { min: 0, max: Math.min(8, maxCell - 1) };
+  if (key === "quantity") return { min: 6, max: Math.min(17, maxCell - 4) };
+  return { min: Math.min(12, maxCell - 3), max: maxCell };
+}
+export const createDefaultReceiptColumnOffsets = (paperWidth: 58 | 80 = 80): ReceiptColumnOffsets => {
+  const columns = paperWidth === 58 ? 32 : 42;
+  const bigMax = Math.floor(columns / 2);
+  return {
+    standard: { itemName: 0, customization: 2, quantity: paperWidth === 58 ? 18 : 24, subtotal: paperWidth === 58 ? 29 : 37 },
+    doubleHeight: { itemName: 0, customization: 2, quantity: paperWidth === 58 ? 18 : 24, subtotal: paperWidth === 58 ? 27 : 36 },
+    doubleWidthHeight: { itemName: 0, customization: 1, quantity: Math.min(13, bigMax - 4), subtotal: Math.min(20, bigMax - 1) },
+  };
+};
 export const createDefaultPrinterLineFontSizes = (paperWidth: 58 | 80 = 80): PrinterLineFontSizes => ({
   receipt: {
     storeName: "doubleWidthHeight", orderContext: "doubleHeight", source: "standard", time: "standard", phone: "standard",
@@ -270,6 +287,7 @@ export type PrinterProfile = {
   lineFontSizes?: PrinterLineFontSizes;
   lineFontWeights?: PrinterLineFontWeights;
   receiptColumnOffsets?: ReceiptColumnOffsets;
+  receiptColumnOffsetsVersion?: typeof RECEIPT_COLUMN_POSITION_VERSION;
   labelWidthMm?: number;
   labelHeightMm?: number;
   labelGapMm?: number;
@@ -448,6 +466,82 @@ function normalizePrinterLineFontWeights(
   };
 }
 
+function normalizeReceiptColumnOffsets(
+  value: unknown,
+  version: unknown,
+  paperWidth: 58 | 80,
+): ReceiptColumnOffsets {
+  const defaults = createDefaultReceiptColumnOffsets(paperWidth);
+  const saved = asRecord(value);
+  if (!value || typeof value !== "object") return defaults;
+
+  const legacyDefaults: ReceiptColumnOffsets = {
+    standard: { itemName: 0, customization: 2, quantity: 0, subtotal: 0 },
+    doubleHeight: { itemName: 0, customization: 2, quantity: 0, subtotal: 0 },
+    doubleWidthHeight: { itemName: 0, customization: 2, quantity: 0, subtotal: -2 },
+  };
+  const keys: EscPosFontSize[] = ["standard", "doubleHeight", "doubleWidthHeight"];
+  const fieldKeys: (keyof ReceiptColumnOffsetSet)[] = ["itemName", "customization", "quantity", "subtotal"];
+  const savedSet = (size: EscPosFontSize) => asRecord(saved[size]);
+  const boundedRaw = (record: Record<string, unknown>, key: keyof ReceiptColumnOffsetSet, fallback: number) => {
+    const candidate = record[key];
+    return typeof candidate === "number" && Number.isInteger(candidate)
+      ? Math.max(-12, Math.min(42, candidate))
+      : fallback;
+  };
+  const isLegacyDefault = keys.every((size) => fieldKeys.every((key) =>
+    boundedRaw(savedSet(size), key, legacyDefaults[size][key]) === legacyDefaults[size][key],
+  ));
+
+  if (version === RECEIPT_COLUMN_POSITION_VERSION || isLegacyDefault) {
+    return Object.fromEntries(keys.map((size) => {
+      const values = savedSet(size);
+      const normalized = Object.fromEntries(fieldKeys.map((key) => {
+        const bounds = getReceiptColumnPositionBounds(size, key, paperWidth);
+        const raw = version === RECEIPT_COLUMN_POSITION_VERSION
+          ? boundedRaw(values, key, defaults[size][key])
+          : defaults[size][key];
+        return [key, Math.max(bounds.min, Math.min(bounds.max, raw))];
+      })) as ReceiptColumnOffsetSet;
+      return [size, normalized];
+    })) as ReceiptColumnOffsets;
+  }
+
+  const columns = paperWidth === 58 ? 32 : 42;
+  return Object.fromEntries(keys.map((size) => {
+    const oldScale = size === "doubleWidthHeight" ? 2 : size === "doubleHeight" ? 1.5 : 1;
+    const available = Math.max(1, Math.floor(columns / oldScale));
+    const baseWidths = paperWidth === 58 ? [18, 5, 7] : [24, 6, 8];
+    const [nameWidth, quantityWidth, subtotalWidth] = baseWidths.map((width) => Math.max(1, Math.floor(width / oldScale)));
+    const values = savedSet(size);
+    const old = {
+      itemName: boundedRaw(values, "itemName", legacyDefaults[size].itemName),
+      customization: boundedRaw(values, "customization", legacyDefaults[size].customization),
+      quantity: boundedRaw(values, "quantity", legacyDefaults[size].quantity),
+      subtotal: boundedRaw(values, "subtotal", legacyDefaults[size].subtotal),
+    };
+    const nameStart = Math.max(0, Math.min(available - 1, old.itemName));
+    const quantityBase = size === "doubleWidthHeight" ? Math.max(0, nameWidth - 2) : nameWidth;
+    const quantityStart = Math.max(nameStart + 1, Math.min(available - quantityWidth - subtotalWidth, quantityBase + old.quantity));
+    const subtotalBase = nameWidth + quantityWidth;
+    const subtotalStart = Math.max(quantityStart + quantityWidth, Math.min(available - subtotalWidth, subtotalBase + old.subtotal));
+    const newUnitScale = size === "doubleHeight" ? 1.5 : 1;
+    const migrated: ReceiptColumnOffsetSet = {
+      itemName: Math.round(nameStart * newUnitScale),
+      customization: Math.round(Math.max(0, old.customization) * newUnitScale),
+      quantity: Math.round(quantityStart * newUnitScale),
+      subtotal: Math.round((subtotalStart + subtotalWidth - 1) * newUnitScale),
+    };
+    for (const key of fieldKeys) {
+      if (old[key] === legacyDefaults[size][key]) migrated[key] = defaults[size][key];
+    }
+    return [size, Object.fromEntries(fieldKeys.map((key) => {
+      const bounds = getReceiptColumnPositionBounds(size, key, paperWidth);
+      return [key, Math.max(bounds.min, Math.min(bounds.max, migrated[key]))];
+    })) as ReceiptColumnOffsetSet];
+  })) as ReceiptColumnOffsets;
+}
+
 function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSettings {
   const source = asRecord(value);
   const seenCodes = new Set<string>();
@@ -486,7 +580,7 @@ export function normalizePeerOrderingSettings(value: unknown): PeerOrderingSetti
   };
 }
 
-function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
+export function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item): PrinterProfile[] => {
     const source = asRecord(item);
@@ -525,28 +619,8 @@ function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       lineVisibility: normalizePrinterLineVisibility(source.lineVisibility),
       lineFontSizes: normalizePrinterLineFontSizes(source.lineFontSizes, legacyTitleSize, legacyItemSize, paperWidth),
       lineFontWeights: normalizePrinterLineFontWeights(source.lineFontWeights, legacyTitleWeight, legacyItemWeight),
-      receiptColumnOffsets: (() => {
-        const fallback = createDefaultReceiptColumnOffsets();
-        const saved = asRecord(source.receiptColumnOffsets);
-        const normalizeOffsetSet = (key: EscPosFontSize) => {
-          const values = asRecord(saved[key]);
-          const bounded = (name: keyof ReceiptColumnOffsetSet, defaultValue: number) =>
-            typeof values[name] === "number" && Number.isInteger(values[name])
-              ? Math.max(-12, Math.min(12, values[name] as number))
-              : defaultValue;
-          return {
-            itemName: bounded("itemName", fallback[key].itemName),
-            customization: bounded("customization", fallback[key].customization),
-            quantity: bounded("quantity", fallback[key].quantity),
-            subtotal: bounded("subtotal", fallback[key].subtotal),
-          };
-        };
-        return {
-          standard: normalizeOffsetSet("standard"),
-          doubleHeight: normalizeOffsetSet("doubleHeight"),
-          doubleWidthHeight: normalizeOffsetSet("doubleWidthHeight"),
-        };
-      })(),
+      receiptColumnOffsets: normalizeReceiptColumnOffsets(source.receiptColumnOffsets, source.receiptColumnOffsetsVersion, paperWidth),
+      receiptColumnOffsetsVersion: RECEIPT_COLUMN_POSITION_VERSION,
       ...(typeof source.host === "string" ? { host: source.host.slice(0, 100) } : {}),
       ...(port === undefined ? {} : { port }),
       ...(typeof source.bluetoothName === "string" ? { bluetoothName: source.bluetoothName.slice(0, 200) } : {}),

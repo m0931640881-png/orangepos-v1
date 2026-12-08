@@ -1,9 +1,9 @@
 import * as XLSX from "xlsx";
 import { z } from "zod";
-import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, type Category, type PrinterProfile } from "./types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, normalizePrinterProfiles, type Category, type PrinterProfile } from "./types";
 
 const FORMAT_ID = "orangepos-printer-profiles";
-const FORMAT_VERSION = 7;
+const FORMAT_VERSION = 8;
 const SHEET = "出單機設定";
 const LEGACY_HEADERS = [
   "ID",
@@ -69,9 +69,9 @@ const lineFontWeightsSchema = z.object({
   }).strict(),
 }).strict();
 const columnOffsetsSchema = z.object({
-  standard: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
-  doubleHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
-  doubleWidthHeight: z.object({ itemName: z.number().int().min(-12).max(12), customization: z.number().int().min(-12).max(12), quantity: z.number().int().min(-12).max(12), subtotal: z.number().int().min(-12).max(12) }).strict(),
+  standard: z.object({ itemName: z.number().int().min(-12).max(42), customization: z.number().int().min(-12).max(42), quantity: z.number().int().min(-12).max(42), subtotal: z.number().int().min(-12).max(42) }).strict(),
+  doubleHeight: z.object({ itemName: z.number().int().min(-12).max(42), customization: z.number().int().min(-12).max(42), quantity: z.number().int().min(-12).max(42), subtotal: z.number().int().min(-12).max(42) }).strict(),
+  doubleWidthHeight: z.object({ itemName: z.number().int().min(-12).max(42), customization: z.number().int().min(-12).max(42), quantity: z.number().int().min(-12).max(42), subtotal: z.number().int().min(-12).max(42) }).strict(),
 }).strict();
 const profileSchema = z
   .object({
@@ -116,6 +116,7 @@ const profileSchema = z
     lineFontSizes: lineFontSizesSchema.optional(),
     lineFontWeights: lineFontWeightsSchema.optional(),
     receiptColumnOffsets: columnOffsetsSchema.optional(),
+    receiptColumnOffsetsVersion: z.literal(2).optional(),
     labelWidthMm: z.number().int().min(1).max(250).optional(),
     labelHeightMm: z.number().int().min(1).max(500).optional(),
     labelGapMm: z.number().int().min(0).max(50).optional(),
@@ -203,7 +204,7 @@ export function buildPrinterProfilesWorkbook(
       p.receiptTitleWeight ?? "",
       p.receiptItemWeight ?? "",
       p.temporaryDelegateToId ?? "",
-      JSON.stringify({ visibility: p.lineVisibility, fontSizes: p.lineFontSizes, fontWeights: p.lineFontWeights, columnOffsets: p.receiptColumnOffsets }),
+      JSON.stringify({ visibility: p.lineVisibility, fontSizes: p.lineFontSizes, fontWeights: p.lineFontWeights, columnOffsets: p.receiptColumnOffsets, columnOffsetsVersion: p.receiptColumnOffsetsVersion ?? 2 }),
       p.mode === "escpos" ? p.lineSpacingDots ?? "" : "",
       p.printHandoverReport ? "是" : "否",
     ]),
@@ -269,6 +270,7 @@ export function parsePrinterProfilesWorkbook(
       version !== 4 &&
       version !== 5 &&
       version !== 6 &&
+      version !== 7 &&
       version !== FORMAT_VERSION)
   )
     throw new Error("設定檔格式或版本不支援。");
@@ -359,6 +361,7 @@ export function parsePrinterProfilesWorkbook(
       let lineFontSizes: unknown;
       let lineFontWeights: unknown;
       let receiptColumnOffsets: unknown;
+      let receiptColumnOffsetsVersion: unknown;
       if (typeof rawLineVisibility === "string" && rawLineVisibility.trim()) {
         try {
           const savedPreferences = JSON.parse(rawLineVisibility);
@@ -367,6 +370,7 @@ export function parsePrinterProfilesWorkbook(
             lineFontSizes = savedPreferences.fontSizes;
             lineFontWeights = savedPreferences.fontWeights;
             receiptColumnOffsets = savedPreferences.columnOffsets;
+            receiptColumnOffsetsVersion = savedPreferences.columnOffsetsVersion;
           } else {
             // Earlier Excel v5 files stored lineVisibility directly in this cell.
             lineVisibility = savedPreferences;
@@ -401,6 +405,7 @@ export function parsePrinterProfilesWorkbook(
         ...(lineFontSizes ? { lineFontSizes } : {}),
         ...(lineFontWeights ? { lineFontWeights } : {}),
         ...(receiptColumnOffsets ? { receiptColumnOffsets } : {}),
+        ...(receiptColumnOffsetsVersion === 2 ? { receiptColumnOffsetsVersion: 2 as const } : {}),
         ...(rawMode === "escpos" && parseOptionalNumber(rawLineSpacingDots, "ESC/POS 行距") !== undefined
           ? { lineSpacingDots: parseOptionalNumber(rawLineSpacingDots, "ESC/POS 行距") }
           : {}),
@@ -502,5 +507,5 @@ export function parsePrinterProfilesWorkbook(
   }
   if (output.length > 100)
     throw new Error("單一設定檔最多匯入 100 台出單機；目前設定未變更。");
-  return output;
+  return normalizePrinterProfiles(output);
 }

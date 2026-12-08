@@ -1,4 +1,5 @@
 import type { EscPosFontSize } from "./types";
+export type EscPosPreviewFontSize = EscPosFontSize | "doubleWidth";
 
 export type EscPosPreviewMetrics = {
   /** Horizontal font scale; ESC/POS double-height does not widen glyphs. */
@@ -25,9 +26,12 @@ export function getEscPosPreviewLineHeight(lineSpacingPixels: number, baseFontSi
  * React Native and React Native Web; transforms on nested inline Text are not
  * consistently painted by those renderers.
  */
-export function getEscPosPreviewMetrics(size: EscPosFontSize): EscPosPreviewMetrics {
+export function getEscPosPreviewMetrics(size: EscPosPreviewFontSize): EscPosPreviewMetrics {
   if (size === "doubleWidthHeight") {
     return { fontScaleX: 2, blockScaleY: 1, rowHeightScale: 2 };
+  }
+  if (size === "doubleWidth") {
+    return { fontScaleX: 2, blockScaleY: 1, rowHeightScale: 1 };
   }
   if (size === "doubleHeight") {
     return { fontScaleX: 1, blockScaleY: 2, rowHeightScale: 2 };

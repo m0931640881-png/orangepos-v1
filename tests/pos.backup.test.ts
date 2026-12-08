@@ -25,6 +25,13 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
+  it("仍可讀取含舊收據相對座標的 v36 備份", () => {
+    const legacy = createBackup();
+    legacy.version = 36;
+    const parsed = parsePosBackup(JSON.stringify(legacy));
+    expect(parsed.version).toBe(36);
+  });
+
   it("round-trips a complete POS backup through an Excel workbook", () => {
     const state = structuredClone(seedState);
     state.products[0].imageUri = "file:///local/photo.png";
