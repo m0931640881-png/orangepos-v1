@@ -4,6 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { calculatePayroll, createManualPayrollTestRecord, formatPayrollEmail, formatPayrollSlip } from "@/lib/pos/payroll";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
+import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 import type { AttendanceRecord, Employee, PrinterProfile } from "@/lib/pos/types";
 
 const orange = "#F15A24";
@@ -37,6 +38,7 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
   const [recipient, setRecipient] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [csvBusy, setCsvBusy] = useState(false);
   const [printerId, setPrinterId] = useState(printerProfiles.find((profile) => profile.enabled !== false && profile.mode === "escpos" && profile.paperWidth === 80)?.id ?? "");
 
   const employee = employees.find((item) => item.id === employeeId && item.active !== false);
@@ -104,6 +106,49 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
     }
   };
 
+  const exportPayrollCsv = async () => {
+    if (csvBusy) return;
+    if (!startDate || !endDate || endDate < startDate) {
+      setNotice("請輸入有效的薪資結算日期區間。");
+      return;
+    }
+    setCsvBusy(true);
+    setNotice("");
+    try {
+      const activeEmployees = employees.filter((item) => item.active !== false);
+      const rows: (string | number)[][] = [["工號", "姓名", "出勤天數", "正常工時", "加班工時", "基本薪資", "加班費", "獎金／津貼", "請假／扣款", "實發總額"]];
+      for (const item of activeEmployees) {
+        const selectedAdjustment = item.id === employeeId;
+        const result = calculatePayroll(item, attendanceRecords, startDate, endDate, {
+          bonus: selectedAdjustment ? Number(bonus) || 0 : 0,
+          deduction: selectedAdjustment ? Number(deduction) || 0 : 0,
+          note: selectedAdjustment ? note : "",
+        });
+        rows.push([
+          item.employeeNumber,
+          item.name,
+          result.attendanceDays,
+          result.normalHours,
+          result.overtimeHours,
+          result.basePay,
+          result.overtimePay,
+          result.bonus,
+          result.deduction,
+          result.netPay,
+        ]);
+      }
+      const rangeStart = iso(startDate).replace(/-/g, "");
+      const rangeEnd = iso(endDate).replace(/-/g, "");
+      const saved = await saveCsvToUsb(`OrangePOS_Payroll_${rangeStart}_${rangeEnd}.csv`, rows);
+      setNotice(saved ?? "已取消，CSV 未寫入。");
+      if (saved) setNotice(`${saved}。CSV 匯出所有在職員工；目前畫面輸入的獎金／扣款僅套用於所選員工，其他員工以 0 計。`);
+    } catch (error) {
+      setNotice(`薪資 CSV 匯出失敗：${error instanceof Error ? error.message : "未知錯誤"}`);
+    } finally {
+      setCsvBusy(false);
+    }
+  };
+
   const escposPrinters = printerProfiles.filter((profile) => profile.enabled !== false && profile.mode === "escpos" && profile.paperWidth === 80);
   return <View style={{ gap: 10, padding: 12, borderWidth: 1, borderColor: line, borderRadius: 11, backgroundColor: "white" }}>
     <Text style={{ fontWeight: "900", color: ink, fontSize: 16 }}>薪資結算</Text>
@@ -150,6 +195,7 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
       <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void print()} style={{ padding: 12, alignItems: "center", backgroundColor: orange, borderRadius: 8, opacity: busy ? 0.6 : 1 }}><Text style={{ color: "white", fontWeight: "900" }}>{busy ? "列印中…" : "80mm 列印薪資單"}</Text></FeedbackPressable>
       <TextInput accessibilityLabel="薪資單收件人 Email" value={recipient ?? employee?.email ?? ""} onChangeText={setRecipient} keyboardType="email-address" autoCapitalize="none" placeholder="員工 Email／收件人" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
       <FeedbackPressable accessibilityRole="button" onPress={() => void email()} style={{ padding: 12, alignItems: "center", backgroundColor: "#EAF5EF", borderRadius: 8 }}><Text style={{ fontWeight: "900", color: "#3B8D65" }}>發送 Email</Text></FeedbackPressable>
+      <FeedbackPressable accessibilityRole="button" disabled={csvBusy || !startDate || !endDate || endDate < startDate} onPress={() => void exportPayrollCsv()} style={{ padding: 12, alignItems: "center", backgroundColor: "#FFF0E8", borderRadius: 8, opacity: csvBusy || !startDate || !endDate || endDate < startDate ? 0.55 : 1 }}><Text style={{ fontWeight: "900", color: orange }}>{csvBusy ? "匯出中…" : "匯出薪資表 Excel（.csv）"}</Text></FeedbackPressable>
     </>}
     {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: orange, fontSize: 12 }}>{notice}</Text>}
   </View>;

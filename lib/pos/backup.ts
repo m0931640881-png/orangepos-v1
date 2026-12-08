@@ -123,6 +123,8 @@ const printerProfileSchema = z.object({
   paperWidth: z.union([z.literal(58), z.literal(80)]).optional(),
   receiptTitleSize: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]).optional(),
   receiptItemSize: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]).optional(),
+  pickupTicketFontSize: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]).optional(),
+  handoverReportFontSize: z.enum(["standard", "doubleHeight", "doubleWidthHeight"]).optional(),
   receiptTitleWeight: z.enum(["bold", "regular"]).optional(),
   receiptItemWeight: z.enum(["bold", "regular"]).optional(),
   receiptLeftMarginSpaces: z.number().int().min(0).max(6).optional(),

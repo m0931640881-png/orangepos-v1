@@ -8,6 +8,7 @@ import { emailSalesDocuments } from "@/lib/pos/sales-documents-email";
 import { getDefaultSalesDocumentDateRange, getMaximumSalesDocumentEndDate, localDateStart } from "@/lib/pos/sales-documents-query";
 import { buildSalesDocumentWorkbook, getSalesDocumentEmailBody, getSalesDocumentEmailSubject, getSalesDocumentFileName } from "@/lib/pos/sales-documents-workbook";
 import { lineTotal, money } from "@/lib/pos/types";
+import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
 
@@ -169,6 +170,52 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
       setExportNotice(`${result}${recipientNotice ? ` ${recipientNotice}，未開啟郵件流程。` : ""} 本次依日期與單據狀態篩選 ${exportOrders.length} 筆。`);
     } catch (cause) {
       setExportNotice(`Excel 產生、保存或郵件流程未完成：${cause instanceof Error ? cause.message : "未知錯誤"}`);
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const exportSalesCsvToUsb = async () => {
+    if (exportBusy || queryLoading || queryError || dateRange.endDate < dateRange.startDate) return;
+    setExportBusy(true);
+    setExportNotice("");
+    try {
+      const startAt = localDateStart(dateRange.startDate);
+      const endBefore = localDateStart(dateRange.endDate);
+      endBefore.setDate(endBefore.getDate() + 1);
+      const exportOrders: Order[] = [];
+      let offset = 0;
+      let exportTotal = 0;
+      do {
+        const page = await queryLocalOrders({ startAt: startAt.toISOString(), endBefore: endBefore.toISOString(), status: filter, offset, limit: 200 });
+        exportOrders.push(...page.orders);
+        exportTotal = page.total;
+        offset += page.orders.length;
+        if (!page.orders.length) break;
+      } while (offset < exportTotal);
+
+      const rows: (string | number)[][] = [["交易時間", "訂單編號", "訂單狀態", "用餐方式", "桌號", "電話", "取餐號", "來源", "商品名稱", "數量", "商品單價", "客製內容", "品項小計", "訂單總額", "付款方式與金額", "備註"]];
+      for (const order of exportOrders) {
+        const created = new Date(order.createdAt);
+        const createdLabel = Number.isFinite(created.getTime()) ? created.toLocaleString("zh-TW", { hour12: false }) : order.createdAt;
+        const status = getOrderStatus(order);
+        const payments = order.payments.map((payment) => `${payment.method} ${payment.amount}`).join("；");
+        if (!order.lines.length) {
+          rows.push([createdLabel, order.number, status, order.mode, order.tableName ?? "", order.phoneNumber ?? "", order.pickupNumber ?? "", order.source === "qr" ? "掃碼" : "前台", "", 0, "", "", 0, order.subtotal, payments, order.note]);
+          continue;
+        }
+        for (const line of order.lines) {
+          const choices = line.choices.map((choice) => `${choice.groupName}：${choice.optionName}${choice.quantity > 1 ? ` ×${choice.quantity}` : ""}`).join("；");
+          rows.push([createdLabel, order.number, status, order.mode, order.tableName ?? "", order.phoneNumber ?? "", order.pickupNumber ?? "", order.source === "qr" ? "掃碼" : "前台", line.name, line.quantity, line.unitPrice, choices, lineTotal(line), order.subtotal, payments, order.note]);
+        }
+      }
+      const dateStamp = (date: Date) => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
+      const startName = dateStamp(dateRange.startDate);
+      const endName = dateStamp(dateRange.endDate);
+      const saved = await saveCsvToUsb(`OrangePOS_Sales_${startName}_${endName}.csv`, rows);
+      setExportNotice(saved ? `${saved}。包含所選日期及狀態的 ${exportOrders.length} 筆訂單、逐筆商品明細。` : "已取消，CSV 未寫入。");
+    } catch (cause) {
+      setExportNotice(`銷售明細 CSV 匯出失敗：${cause instanceof Error ? cause.message : "未知錯誤"}`);
     } finally {
       setExportBusy(false);
     }
@@ -356,6 +403,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
       <Text style={styles.exportTitle}>匯出目前篩選結果</Text>
       <View style={styles.recipientChoices}>{([0, 1] as const).map((index) => <FeedbackPressable key={index} accessibilityRole="button" accessibilityState={{ selected: emailGroup === index }} onPress={() => { setEmailGroup(index); setExportNotice(""); }} style={[styles.recipientChip, emailGroup === index && styles.recipientChipActive]}><Text style={[styles.recipientChipText, emailGroup === index && styles.recipientChipTextActive]}>收件組 {index + 1}</Text></FeedbackPressable>)}</View>
       <FeedbackPressable accessibilityRole="button" disabled={exportBusy || queryLoading} onPress={() => void createWorkbookAndEmail()} style={[styles.exportButton, (exportBusy || queryLoading) && styles.disabled]}><Text style={styles.exportButtonText}>{exportBusy ? "正在讀取查詢資料並產生 Excel…" : "產生 Excel、保存本機並寄送 Email"}</Text></FeedbackPressable>
+      <FeedbackPressable accessibilityRole="button" disabled={exportBusy || queryLoading || Boolean(queryError)} onPress={() => void exportSalesCsvToUsb()} style={[styles.exportButton, (exportBusy || queryLoading || queryError) && styles.disabled]}><Text style={styles.exportButtonText}>{exportBusy ? "正在匯出 CSV…" : "匯出銷售明細 Excel（.csv）至 USB"}</Text></FeedbackPressable>
       {!!exportNotice && <Text accessibilityLiveRegion="polite" style={styles.exportNotice}>{exportNotice}</Text>}
       <Text style={styles.exportHint}>原生檔案保存於 App 文件區；Web 會下載到裝置。郵件由郵件 App／系統分享開啟；系統分享需手動填入收件人，Web 郵件草稿需手動附加檔案，請核對後自行寄出。</Text>
     </View>

@@ -8,6 +8,8 @@ import { money, type EmailRecipientGroups, type HandoverRecord, type MerchantPro
 import { buildShiftReport, type ShiftSettlementReport } from "@/lib/pos/shift-report-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
 import { selectPrinterForShiftReport } from "@/lib/pos/printer-routing";
+import { buildDailyRevenueCsvRows } from "@/lib/pos/revenue-csv";
+import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 
 const C = {
   orange: "#F15A24",
@@ -38,6 +40,8 @@ type Props = {
   onEmailGroupsChange: (groups: EmailRecipientGroups) => void;
   onHandoverComplete?: () => void;
   onUsbBackup?: () => Promise<void>;
+  usbBackupBusy?: boolean;
+  usbBackupNotice?: string;
 };
 
 function dateLabel(date: Date, period: RevenuePeriod): string {
@@ -228,7 +232,7 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, onRecordHandover, onEmailGroupsChange, onHandoverComplete, onUsbBackup }: Props) {
+export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, onRecordHandover, onEmailGroupsChange, onHandoverComplete, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "" }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -241,6 +245,8 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   const [busy, setBusy] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [notice, setNotice] = useState("");
+  const [csvBusy, setCsvBusy] = useState(false);
+  const [csvNotice, setCsvNotice] = useState("");
   const [handoverChoiceOpen, setHandoverChoiceOpen] = useState(false);
   const recordGuard = useRef(false);
   const orderQueryRanges = useMemo(() => {
@@ -388,6 +394,23 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     }
   };
 
+  const exportDailyRevenueCsv = async () => {
+    if (csvBusy || queryUnavailable || (period !== "day" && period !== "month")) return;
+    setCsvBusy(true);
+    setCsvNotice("");
+    try {
+      const suffix = period === "day"
+        ? `${anchor.getFullYear()}${String(anchor.getMonth() + 1).padStart(2, "0")}${String(anchor.getDate()).padStart(2, "0")}`
+        : `${anchor.getFullYear()}${String(anchor.getMonth() + 1).padStart(2, "0")}`;
+      const result = await saveCsvToUsb(`OrangePOS_Revenue_${suffix}.csv`, buildDailyRevenueCsvRows(report));
+      setCsvNotice(result ?? "已取消，CSV 未寫入。");
+    } catch (error) {
+      setCsvNotice(`每日營收 CSV 匯出失敗：${error instanceof Error ? error.message : "未知錯誤"}`);
+    } finally {
+      setCsvBusy(false);
+    }
+  };
+
   const completeHandover = async () => {
     if (recordGuard.current || busy || queryUnavailable) return;
     const parsedGroups = emailGroups.map(parseRecipients);
@@ -449,7 +472,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       <View style={styles.intro}>
         <Text style={styles.title}>交接班營收</Text>
         <Text style={styles.caption}>依本機訂單與退貨／反結帳歷程計算；不讀取雲端資料。</Text>
-        {onUsbBackup && <FeedbackPressable accessibilityRole="button" onPress={() => void onUsbBackup()} style={styles.recordButton}><Text style={styles.recordButtonText}>USB JSON 備份</Text></FeedbackPressable>}
+        {onUsbBackup && <FeedbackPressable accessibilityRole="button" disabled={usbBackupBusy} onPress={() => void onUsbBackup()} style={[styles.recordButton, usbBackupBusy && styles.disabledButton]}><Text style={styles.recordButtonText}>{usbBackupBusy ? "整機備份中…" : "備份整機資料至 USB（.json）"}</Text></FeedbackPressable>}{!!usbBackupNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{usbBackupNotice}</Text>}
       </View>
       {orderQueryLoading && <Text accessibilityLiveRegion="polite" style={styles.notice}>正在讀取所選報表期間與本班所需的本機訂單；查詢完成前不會顯示或列印營收數字。</Text>}
       {!!orderQueryError && <View style={styles.queryErrorBox}><Text accessibilityLiveRegion="polite" style={styles.notice}>本機訂單查詢失敗，營收資料目前不可用（不會以 NT$ 0 代替）：{orderQueryError}</Text><FeedbackPressable accessibilityRole="button" onPress={() => setQueryRetry((retry) => retry + 1)} style={styles.recordButton}><Text style={styles.recordButtonText}>重新查詢</Text></FeedbackPressable></View>}
@@ -528,6 +551,10 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         {period === "day" && <FeedbackPressable accessibilityRole="button" disabled={printing || busy || queryUnavailable} onPress={() => void printDailySettlement()} style={[styles.recordButton, (printing || busy || queryUnavailable) && styles.disabledButton]}>
           <Text style={styles.recordButtonText}>{printing ? "正在列印…" : "列印日結算報表（80mm）"}</Text>
         </FeedbackPressable>}
+        {(period === "day" || period === "month") && <FeedbackPressable accessibilityRole="button" disabled={csvBusy || queryUnavailable} onPress={() => void exportDailyRevenueCsv()} style={[styles.recordButton, (csvBusy || queryUnavailable) && styles.disabledButton]}>
+          <Text style={styles.recordButtonText}>{csvBusy ? "正在匯出 CSV…" : "匯出日結／月結每日營收 CSV 至 USB"}</Text>
+        </FeedbackPressable>}
+        {!!csvNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{csvNotice}</Text>}
         <ProductSalesTable title="本班各商品銷售明細" products={queryUnavailable ? [] : shiftReport.productSales} emptyMessage={orderQueryError ? "訂單查詢失敗，商品營收明細不可用。" : orderQueryLoading ? "正在讀取本機訂單…" : "本班尚無商品銷售"} />
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
       </View>
