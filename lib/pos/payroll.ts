@@ -1,5 +1,6 @@
 import type { AttendanceRecord, Employee } from "./types";
 import { encodeBig5 } from "./big5-codec";
+import { MAX_OVERTIME_MINUTES_PER_DAY, MAX_WORK_MINUTES_PER_DAY, NORMAL_WORK_MINUTES_PER_DAY } from "./attendance-pay";
 
 export type PayrollAdjustment = { bonus: number; deduction: number; note: string };
 export type PayrollDay = {
@@ -58,7 +59,7 @@ function overtimePay(employee: Employee, overtimeMinutes: number): number {
 
 /** Creates an in-memory-only attendance pair for payroll previews; callers must not persist it. */
 export function createManualPayrollTestRecord(employee: Employee, workDate: Date, workHours: number): AttendanceRecord {
-  const hours = Math.max(0, Math.min(24, Number.isFinite(workHours) ? workHours : 0));
+  const hours = Math.max(0, Math.min(48, Number.isFinite(workHours) ? workHours : 0));
   const clockIn = new Date(workDate.getFullYear(), workDate.getMonth(), workDate.getDate(), 9, 0, 0, 0);
   const breakMinutes = Math.floor(nonNegative(employee.breakMinutesPerShift, 0));
   const clockOut = new Date(clockIn.getTime() + (hours * 60 + breakMinutes) * 60_000);
@@ -82,35 +83,51 @@ export function calculatePayroll(
   const byDay = new Map<string, PayrollDay>();
   const breakPerShift = Math.floor(nonNegative(employee.breakMinutesPerShift, 0));
 
-  for (const record of records) {
+  for (const record of [...records].sort((a, b) => Date.parse(a.clockIn) - Date.parse(b.clockIn))) {
     if (record.employeeId !== employee.id) continue;
     const inAt = new Date(record.clockIn);
     const outAt = record.clockOut ? new Date(record.clockOut) : null;
     if (!Number.isFinite(inAt.getTime()) || inAt < start || inAt > end || !outAt || !Number.isFinite(outAt.getTime()) || outAt <= inAt) continue;
 
-    const key = dayKey(inAt);
-    const item: PayrollDay = byDay.get(key) ?? {
-      date: key, shifts: 0, minutes: 0, hours: 0, normalHours: 0, overtimeHours: 0, normalMinutes: 0, overtimeMinutes: 0, overtimePay: 0, clockIns: [], clockOuts: [],
-    };
     const elapsedMinutes = Math.floor((outAt.getTime() - inAt.getTime()) / 60_000);
-    item.minutes += Math.max(0, elapsedMinutes - Math.min(elapsedMinutes, breakPerShift));
-    item.shifts += 1;
-    item.clockIns.push(inAt.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false }));
-    item.clockOuts.push(outAt.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false }));
-    byDay.set(key, item);
+    let remainingMinutes = Math.max(0, elapsedMinutes - Math.min(elapsedMinutes, breakPerShift));
+    let workDate = new Date(inAt.getFullYear(), inAt.getMonth(), inAt.getDate());
+    let firstSegment = true;
+    while (remainingMinutes > 0) {
+      const key = dayKey(workDate);
+      const item: PayrollDay = byDay.get(key) ?? {
+        date: key, shifts: 0, minutes: 0, hours: 0, normalHours: 0, overtimeHours: 0, normalMinutes: 0, overtimeMinutes: 0, overtimePay: 0, clockIns: [], clockOuts: [],
+      };
+      const usedMinutes = item.normalMinutes + item.overtimeMinutes;
+      const dailyCapacity = Math.max(0, MAX_WORK_MINUTES_PER_DAY - usedMinutes);
+      if (dailyCapacity === 0) {
+        workDate = new Date(workDate.getFullYear(), workDate.getMonth(), workDate.getDate() + 1);
+        continue;
+      }
+      const segmentMinutes = Math.min(remainingMinutes, dailyCapacity);
+      const normalCapacity = Math.max(0, NORMAL_WORK_MINUTES_PER_DAY - item.normalMinutes);
+      const segmentNormalMinutes = Math.min(segmentMinutes, normalCapacity);
+      const segmentOvertimeMinutes = Math.min(MAX_OVERTIME_MINUTES_PER_DAY - item.overtimeMinutes, segmentMinutes - segmentNormalMinutes);
+      item.minutes += segmentNormalMinutes + segmentOvertimeMinutes;
+      item.normalMinutes += segmentNormalMinutes;
+      item.overtimeMinutes += segmentOvertimeMinutes;
+      item.shifts += 1;
+      item.clockIns.push(firstSegment ? inAt.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false }) : "跨日續班");
+      item.clockOuts.push(remainingMinutes === segmentMinutes ? outAt.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false }) : "跨日續班");
+      byDay.set(key, item);
+      remainingMinutes -= segmentMinutes;
+      firstSegment = false;
+      if (remainingMinutes > 0) workDate = new Date(workDate.getFullYear(), workDate.getMonth(), workDate.getDate() + 1);
+    }
   }
 
   const days = [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)).map((day) => {
-    const normalMinutes = Math.min(480, day.minutes);
-    const overtimeMinutes = Math.max(0, day.minutes - 480);
     return {
       ...day,
       hours: roundHours(day.minutes),
-      normalHours: roundHours(normalMinutes),
-      overtimeHours: roundHours(overtimeMinutes),
-      normalMinutes,
-      overtimeMinutes,
-      overtimePay: overtimePay(employee, overtimeMinutes),
+      normalHours: roundHours(day.normalMinutes),
+      overtimeHours: roundHours(day.overtimeMinutes),
+      overtimePay: overtimePay(employee, day.overtimeMinutes),
     };
   });
   const allMinutes = days.reduce((sum, day) => sum + day.minutes, 0);

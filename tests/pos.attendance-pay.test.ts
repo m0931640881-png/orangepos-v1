@@ -27,4 +27,13 @@ describe("branch-local attendance payroll calculation", () => {
     expect(calculateAttendancePay(employee({ hourlyOvertimeEnabled: false }), shiftPay).overtimePay).toBe(300);
     expect(calculateAttendancePay(employee({ hourlyOvertimeEnabled: true, customOvertimeHourlyRate: 200 }), shiftPay).overtimePay).toBe(600);
   });
+  it("caps each workday at 16 overtime hours and rolls later hours into next-day normal time", () => {
+    const pay = calculateAttendancePay(employee({ hourlyOvertimeEnabled: true }), shift(30));
+    expect(pay.effectiveMinutes).toBe(30 * 60);
+    expect(pay.normalMinutes).toBe(14 * 60);
+    expect(pay.overtimeMinutes).toBe(16 * 60);
+    expect(pay.normalPay).toBe(1400);
+    expect(pay.overtimePay).toBeCloseTo(2606);
+    expect(pay.grossPay).toBeCloseTo(4006);
+  });
 });

@@ -39,6 +39,32 @@ describe("payroll period calculation",()=>{
     expect(result.netPay).toBe(2260);
     expect(result.days[0]).toMatchObject({normalMinutes:480,overtimeMinutes:180});
   });
+  it("rolls work after 16 daily overtime hours into the next day's regular hours",()=>{
+    const testEmployee={...employee,hourlyRate:100};
+    const longTestRecord=createManualPayrollTestRecord(testEmployee,new Date(2026,11,4),30);
+    const result=calculatePayroll(testEmployee,[longTestRecord],new Date(2026,11,4),new Date(2026,11,4));
+    expect(result.attendanceDays).toBe(2);
+    expect(result.totalHours).toBe(30);
+    expect(result.normalHours).toBe(14);
+    expect(result.overtimeHours).toBe(16);
+    expect(result.basePay).toBe(1400);
+    expect(result.overtimePay).toBe(2606);
+    expect(result.netPay).toBe(4006);
+    expect(result.days[0]).toMatchObject({date:"2026-12-04",minutes:1440,normalMinutes:480,overtimeMinutes:960});
+    expect(result.days[1]).toMatchObject({date:"2026-12-05",minutes:360,normalMinutes:360,overtimeMinutes:0});
+    expect(result.days[1].clockIns).toContain("跨日續班");
+  });
+  it("enforces the daily overtime cap across multiple shifts starting on the same date",()=>{
+    const result=calculatePayroll({...employee,hourlyRate:100},[
+      {id:"first",employeeId:"e1",clockIn:"2026-12-04T00:00:00",clockOut:"2026-12-04T14:00:00"},
+      {id:"second",employeeId:"e1",clockIn:"2026-12-04T14:00:00",clockOut:"2026-12-05T04:00:00"},
+    ],new Date(2026,11,4),new Date(2026,11,4));
+    expect(result.totalHours).toBe(28);
+    expect(result.normalHours).toBe(12);
+    expect(result.overtimeHours).toBe(16);
+    expect(result.days[0]).toMatchObject({date:"2026-12-04",minutes:1440,normalMinutes:480,overtimeMinutes:960});
+    expect(result.days[1]).toMatchObject({date:"2026-12-05",minutes:240,normalMinutes:240,overtimeMinutes:0});
+  });
   it("試算手動測試工時時只建立記憶體紀錄並計入休息扣除與實發金額",()=>{
     const testEmployee={...employee,breakMinutesPerShift:30};
     const testRecord=createManualPayrollTestRecord(testEmployee,new Date(2026,11,5),9);

@@ -134,11 +134,19 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
     setOvertimeFirst(String(item.overtimeFirstTwoMultiplier ?? 1.34)); setOvertimeAfter(String(item.overtimeAfterTwoMultiplier ?? 1.67));
     setCustomOvertimeRate(item.customOvertimeHourlyRate === undefined ? "" : String(item.customOvertimeHourlyRate));
   };
+  useEffect(() => {
+    if (activeTab !== "settings" || editingPayEmployeeId) return;
+    const firstActiveEmployee = employees.find((item) => item.active !== false);
+    if (firstActiveEmployee) editPayroll(firstActiveEmployee);
+  }, [activeTab, editingPayEmployeeId, employees]);
   const savePayroll = async () => {
-    if (!editingPayEmployeeId) return;
+    if (!editingPayEmployeeId) {
+      setNotice(employees.some((item) => item.active !== false) ? "請先選擇要設定的員工。" : "請先新增員工，再設定薪資制度。");
+      return;
+    }
     if (payEmail.trim() && !EMAIL_PATTERN.test(payEmail.trim())) { setNotice("Email 格式不正確，請修正後再儲存。"); return; }
     setBusy(true); setNotice("");
-    try { await onSaveEmployeePay(editingPayEmployeeId, readPayDraft(), payEmail.trim()); setNotice("已儲存員工薪資設定"); setEditingPayEmployeeId(""); }
+    try { await onSaveEmployeePay(editingPayEmployeeId, readPayDraft(), payEmail.trim()); setNotice("已儲存員工薪資設定"); }
     catch (error) { setNotice(error instanceof Error ? error.message : "薪資設定儲存失敗。"); }
     finally { setBusy(false); }
   };
@@ -268,9 +276,58 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
     {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
   </> : maskedPanel}{pinDialog}</View>;
   if (activeTab === "payroll" && canManageEmployees) return <View style={styles.container}>{tabBar}{lockControl}{pinDialog}<PayrollCalculator employees={payrollEmployees} attendanceRecords={attendanceRecords} printerProfiles={printerProfiles} merchantName={merchantName}/></View>;
-  if (activeTab === "settings" && canManageEmployees) return <View style={styles.container}>{tabBar}{lockControl}{pinDialog}
-    <View style={styles.addSection}><Text style={styles.historyTitle}>員工薪資制度（分店本機）</Text><Text style={styles.sectionCaption}>選擇既有員工以編輯；薪資資料保存在本機分店資料。</Text><View style={styles.nameChoices}>{employees.filter((item)=>item.active!==false).map((item)=><FeedbackPressable key={item.id} onPress={()=>editPayroll(item)} style={[styles.nameChoice,editingPayEmployeeId===item.id&&styles.nameChoiceActive]}><Text style={styles.nameChoiceText}>{item.name}</Text></FeedbackPressable>)}</View><View style={styles.nameChoices}>{([{key:"hourly",label:"時薪制"},{key:"monthly",label:"月薪制"}] as const).map((option)=><FeedbackPressable key={option.key} onPress={()=>setPayScheme(option.key)} style={[styles.nameChoice,payScheme===option.key&&styles.nameChoiceActive]}><Text style={styles.nameChoiceText}>{option.label}</Text></FeedbackPressable>)}</View><Text style={styles.sectionCaption}>每日固定扣除休息時間（分鐘；0 不扣）</Text><TextInput value={breakMinutes} onChangeText={setBreakMinutes} keyboardType="decimal-pad" style={styles.input}/>{payScheme==="monthly"?<><Text style={styles.sectionCaption}>月薪底薪</Text><TextInput value={monthlySalary} onChangeText={setMonthlySalary} keyboardType="decimal-pad" style={styles.input}/></>:<><Text style={styles.sectionCaption}>基本時薪</Text><TextInput value={hourlyRate} onChangeText={setHourlyRate} keyboardType="decimal-pad" style={styles.input}/><View style={styles.inputRow}><Text style={styles.sectionCaption}>套用超過 8 小時的加班倍率</Text><Switch value={overtimeEnabled} onValueChange={setOvertimeEnabled}/></View></>}<Text style={styles.sectionCaption}>加班倍率：前 2 小時 / 第 3 小時起</Text><View style={styles.inputRow}><TextInput accessibilityLabel="前兩小時加班倍率" value={overtimeFirst} onChangeText={setOvertimeFirst} keyboardType="decimal-pad" style={[styles.input,{flex:1}]}/><TextInput accessibilityLabel="第三小時起加班倍率" value={overtimeAfter} onChangeText={setOvertimeAfter} keyboardType="decimal-pad" style={[styles.input,{flex:1}]}/></View><Text style={styles.sectionCaption}>自訂加班時薪（留空則依倍率計算）</Text><TextInput value={customOvertimeRate} onChangeText={setCustomOvertimeRate} keyboardType="decimal-pad" style={styles.input}/><Text style={styles.sectionCaption}>員工 Email（選填）</Text><TextInput accessibilityLabel="薪資設定員工 Email" value={payEmail} onChangeText={setPayEmail} keyboardType="email-address" autoCapitalize="none" placeholder="employee@example.com" style={styles.input}/>{editingPayEmployeeId&&<FeedbackPressable disabled={busy} onPress={()=>void savePayroll()} style={[styles.addButton,busy&&styles.disabled]}><Text style={styles.addButtonText}>{busy?"儲存中…":"確認儲存薪資設定"}</Text></FeedbackPressable>}{!!notice&&<Text style={styles.notice}>{notice}</Text>}</View>
-  </View>;
+  if (activeTab === "settings" && canManageEmployees) return (
+    <View style={styles.container}>
+      {tabBar}
+      {lockControl}
+      {pinDialog}
+      <View style={styles.addSection}>
+        <Text style={styles.historyTitle}>員工薪資制度（分店本機）</Text>
+        <Text style={styles.sectionCaption}>選擇既有員工以編輯；薪資資料保存在本機分店資料。</Text>
+        <View style={styles.nameChoices}>
+          {employees.filter((item) => item.active !== false).map((item) => (
+            <FeedbackPressable key={item.id} onPress={() => editPayroll(item)} style={[styles.nameChoice, editingPayEmployeeId === item.id && styles.nameChoiceActive]}>
+              <Text style={styles.nameChoiceText}>{item.name}</Text>
+            </FeedbackPressable>
+          ))}
+        </View>
+        <Text style={styles.sectionCaption}>{editingPayEmployeeId ? `目前編輯：${employees.find((item) => item.id === editingPayEmployeeId)?.name ?? "員工"}` : "尚未選取員工；請先新增員工或選擇員工。"}</Text>
+        <View style={styles.nameChoices}>
+          {([{ key: "hourly", label: "時薪制" }, { key: "monthly", label: "月薪制" }] as const).map((option) => (
+            <FeedbackPressable key={option.key} onPress={() => setPayScheme(option.key)} style={[styles.nameChoice, payScheme === option.key && styles.nameChoiceActive]}>
+              <Text style={styles.nameChoiceText}>{option.label}</Text>
+            </FeedbackPressable>
+          ))}
+        </View>
+        <Text style={styles.sectionCaption}>每日固定扣除休息時間（分鐘；0 不扣）</Text>
+        <TextInput value={breakMinutes} onChangeText={setBreakMinutes} keyboardType="decimal-pad" style={styles.input}/>
+        {payScheme === "monthly" ? <>
+          <Text style={styles.sectionCaption}>月薪底薪</Text>
+          <TextInput value={monthlySalary} onChangeText={setMonthlySalary} keyboardType="decimal-pad" style={styles.input}/>
+        </> : <>
+          <Text style={styles.sectionCaption}>基本時薪</Text>
+          <TextInput value={hourlyRate} onChangeText={setHourlyRate} keyboardType="decimal-pad" style={styles.input}/>
+          <View style={styles.inputRow}>
+            <Text style={styles.sectionCaption}>套用超過 8 小時的加班倍率</Text>
+            <Switch value={overtimeEnabled} onValueChange={setOvertimeEnabled}/>
+          </View>
+        </>}
+        <Text style={styles.sectionCaption}>加班倍率：前 2 小時 / 第 3 小時起</Text>
+        <View style={styles.inputRow}>
+          <TextInput accessibilityLabel="前兩小時加班倍率" value={overtimeFirst} onChangeText={setOvertimeFirst} keyboardType="decimal-pad" style={[styles.input, { flex: 1 }]}/>
+          <TextInput accessibilityLabel="第三小時起加班倍率" value={overtimeAfter} onChangeText={setOvertimeAfter} keyboardType="decimal-pad" style={[styles.input, { flex: 1 }]}/>
+        </View>
+        <Text style={styles.sectionCaption}>自訂加班時薪（留空則依倍率計算）</Text>
+        <TextInput value={customOvertimeRate} onChangeText={setCustomOvertimeRate} keyboardType="decimal-pad" style={styles.input}/>
+        <Text style={styles.sectionCaption}>員工 Email（選填）</Text>
+        <TextInput accessibilityLabel="薪資設定員工 Email" value={payEmail} onChangeText={setPayEmail} keyboardType="email-address" autoCapitalize="none" placeholder="employee@example.com" style={styles.input}/>
+        <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void savePayroll()} style={[styles.addButton, busy && styles.disabled]}>
+          <Text style={styles.addButtonText}>{busy ? "儲存中…" : "確認儲存薪資設定"}</Text>
+        </FeedbackPressable>
+        {!!notice && <Text style={styles.notice}>{notice}</Text>}
+      </View>
+    </View>
+  );
   if (!employee) return <View style={styles.container}>{tabBar}{lockControl}{pinDialog}<Text style={styles.notice}>{attendanceEmployees.length ? "目前登入員工不存在，請重新輸入工號登入。" : "目前沒有可供打卡的員工。"}</Text></View>;
   return <View style={styles.container}>{tabBar}{lockControl}{pinDialog}
     <View style={styles.sessionCard}>

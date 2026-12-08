@@ -48,7 +48,7 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
     ? calculatePayroll(employee, attendanceRecords, startDate, endDate, { bonus: Number(bonus) || 0, deduction: Number(deduction) || 0, note })
     : null, [employee, attendanceRecords, startDate?.getTime(), endDate?.getTime(), bonus, deduction, note, calculationRevision]);
   const hasAttendanceRecords = Boolean(attendanceSummary?.days.length);
-  const testHours = Math.max(0, Math.min(24, Number(manualTestHours) || 0));
+  const testHours = Math.max(0, Math.min(48, Number(manualTestHours) || 0));
   const summary = useMemo(() => {
     if (!attendanceSummary || hasAttendanceRecords || !employee || !startDate || !endDate || testHours <= 0) return attendanceSummary;
     const testRecord = createManualPayrollTestRecord(employee, startDate, testHours);
@@ -164,7 +164,7 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{employees.filter((item) => item.active !== false).map((item) => <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === employeeId }} onPress={() => { setEmployeeId(item.id); setRecipient(undefined); }} style={{ padding: 9, borderRadius: 8, backgroundColor: item.id === employeeId ? "#FFF0E8" : "#F4F2EF" }}><Text style={{ color: item.id === employeeId ? orange : ink, fontWeight: "700" }}>{item.name}</Text></FeedbackPressable>)}</View>
     {(!startDate || !endDate || endDate < startDate) && <Text style={{ color: orange, fontSize: 12 }}>請輸入有效的結算日期區間。</Text>}
     <FeedbackPressable accessibilityRole="button" disabled={!attendanceSummary || busy} onPress={() => { setCalculationRevision((revision) => revision + 1); setNotice("已依目前員工與日期區間重新計算薪資。"); }} style={{ padding: 12, alignItems: "center", backgroundColor: orange, borderRadius: 8, opacity: !attendanceSummary || busy ? 0.55 : 1 }}><Text style={{ color: "white", fontWeight: "900" }}>立即計算薪資</Text></FeedbackPressable>
-    {attendanceSummary && !hasAttendanceRecords && <View style={{ padding: 10, borderRadius: 8, backgroundColor: "#FFF7F2", borderWidth: 1, borderColor: "#F4B79A", gap: 7 }}><Text style={{ color: orange, fontWeight: "900" }}>此區間尚無打卡紀錄</Text><Text style={{ color: muted, fontSize: 11 }}>輸入手動測試工時即可試算薪資並測試列印／Email；本筆不會寫入出勤紀錄。</Text><TextInput accessibilityLabel="手動測試工時" keyboardType="decimal-pad" value={manualTestHours} onChangeText={setManualTestHours} placeholder="手動測試工時（小時）" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink, backgroundColor: "white" }} /></View>}
+    {attendanceSummary && !hasAttendanceRecords && <View style={{ padding: 10, borderRadius: 8, backgroundColor: "#FFF7F2", borderWidth: 1, borderColor: "#F4B79A", gap: 7 }}><Text style={{ color: orange, fontWeight: "900" }}>此區間尚無打卡紀錄</Text><Text style={{ color: muted, fontSize: 11 }}>每日加班最多 16 小時；超出部分列為次日正常工時。可輸入 1 至 48 小時測試，不會寫入出勤紀錄。</Text><TextInput accessibilityLabel="手動測試工時" keyboardType="decimal-pad" value={manualTestHours} onChangeText={setManualTestHours} placeholder="手動測試工時（最多 48 小時）" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink, backgroundColor: "white" }} /></View>}
     {summary && <>
       <View style={{ padding: 11, backgroundColor: "#FFF7F2", borderRadius: 9, gap: 5 }}>
         <Text style={{ color: ink, fontWeight: "900" }}>{summary.employee.name}（工號 {summary.employee.employeeNumber}）</Text>
