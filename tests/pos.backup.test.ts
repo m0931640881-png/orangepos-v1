@@ -24,6 +24,28 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
+  it("保存兩個內用免印開關，並讓舊備份預設維持關閉", () => {
+    const state = structuredClone(seedState);
+    expect(normalizePosState({ ...state, skipDineInPickupTicket: undefined, skipDineInProductLabels: undefined })).toMatchObject({
+      skipDineInPickupTicket: false,
+      skipDineInProductLabels: false,
+    });
+    state.skipDineInPickupTicket = true;
+    state.skipDineInProductLabels = true;
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.version).toBe(POS_BACKUP_VERSION);
+    expect(parsed.state.skipDineInPickupTicket).toBe(true);
+    expect(parsed.state.skipDineInProductLabels).toBe(true);
+
+    const legacy = createBackup();
+    legacy.version = 37;
+    delete legacy.state.skipDineInPickupTicket;
+    delete legacy.state.skipDineInProductLabels;
+    const restored = parsePosBackup(JSON.stringify(legacy));
+    expect(restored.state.skipDineInPickupTicket).toBe(false);
+    expect(restored.state.skipDineInProductLabels).toBe(false);
+  });
+
   it("仍可讀取含舊收據相對座標的 v36 備份", () => {
     const legacy = createBackup();
     legacy.version = 36;

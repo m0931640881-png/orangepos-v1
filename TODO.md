@@ -524,3 +524,12 @@
 - [ ] 主畫面時鐘右側 `paddingRight: 16`。更新 package／Expo／Android 版本為 `1.0.38`、`versionCode 38`，保留 build workflow、授權流程、分類排序與原生傳輸模組。
 - [x] `pnpm check` 與薪資／打卡聚焦測試通過（5 個測試檔、22 項）；原生列印聚焦測試 50 項通過，未修改的 `pos.printer-bridge-payload.test.ts` 有 1 項既有 payload 欄位期待不符。全套 `pnpm test`：60 檔通過、1 檔略過、5 檔失敗，429 項中 17 項失敗（含既有 store-revocation source-contract 與 printer bridge 測試）；`git diff --check` 通過。工作流程 SHA-256 維持 `49fb75f89ce5e1f8b2e57209533720bb703f15be242edd72499edc17ea2f4a34`；受保護 workflow、原生傳輸模組、授權、分類排序均未修改；本次僅 stage 9 個必要追蹤檔案，並保留未追蹤的使用者資料。
 - [ ] 未在實體 Android 平板與藍牙／USB／網路印表機上做端到端打卡、寄信或實際出紙驗證。
+
+
+## v1.0.46 內用免印與 USB 備份／業務匯出（2026-12-08）
+- [x] 新增兩個獨立、預設關閉的內用免印偏好並保存至 POS 本機狀態及 JSON 備份 schema v38；只在結帳自動派送時略過指定內用叫號單或 TSPL 標籤，不改收據／廚房工作單、非內用訂單及手動補印路徑。免印純函式有回歸測試。
+- [x] USB 整機 JSON 備份接線在輸出前讀取完整 SQLite／Web 歷史訂單表，包含未結 QR 訂單；若 Web 訂單索引對應明細遺失則停止產生不完整備份。沿用既有 USB SAF 備份／還原、機器授權保留與本機授權排除規則；歷史訂單及舊版 schema 相容性有聚焦測試。
+- [x] 菜單、薪資、銷售明細及日／月營收 CSV 使用共用 Android SAF 目錄選取與 UTF-8 BOM 編碼；商品原生 `.xlsx` 匯出亦改為 SAF 二進位寫入。原有商品 `.xlsx/.csv` 文件選取匯入解析流程未更動。Base64 padding／任意 binary bytes 有單元測試。
+- [x] 更新 package／Expo／Android 版本為 `1.0.46`、Android `versionCode 46`，帳號管理顯示同步；`.github/workflows/build-apk.yml` 與 `modules/orangepos-printer` 零差異。
+- [x] 驗證：`npx tsc --noEmit` 通過；7 組本次聚焦測試共 67 項通過；`git diff --check` 通過。未執行舊 Firebase 測試。
+- [ ] 本輪未執行 Android／Gradle／EAS APK 編譯，亦未在 Android 平板／USB 隨身碟、印表機實機驗證 SAF 目錄選擇、實際檔案寫入／還原及出紙；自動化測試不代表 APK 或硬體驗收。

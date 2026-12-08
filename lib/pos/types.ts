@@ -352,6 +352,10 @@ export type PosState = {
   /** Persistent local preference; defaults to enabled for existing installations. */
   autoPrintReceipt?: boolean;
   pickupTicketAutoPrint?: boolean;
+  /** Local checkout-only preference; false preserves pickup tickets for dine-in by default. */
+  skipDineInPickupTicket?: boolean;
+  /** Local checkout-only preference; false preserves TSPL product labels for dine-in by default. */
+  skipDineInProductLabels?: boolean;
   pickupTicketPrinterId?: string;
   /** Electronic-invoice preferences, migrated from legacy printer settings when loading older local data. */
   einvoiceSettings?: ElectronicInvoiceSettings;
@@ -703,6 +707,8 @@ export function normalizePosState(state: PosState): PosState {
     pendingPrinterJobs: [],
     autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
+    skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
+    skipDineInProductLabels: legacy.skipDineInProductLabels === true,
     pickupTicketPrinterId: typeof legacy.pickupTicketPrinterId === "string" ? legacy.pickupTicketPrinterId.slice(0, 200) : "",
     einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
     peerOrderingSettings: normalizePeerOrderingSettings(state.peerOrderingSettings),
@@ -731,6 +737,8 @@ export const emptyPosState: PosState = {
   pendingPrinterJobs: [],
   autoPrintReceipt: true,
   pickupTicketAutoPrint: true,
+  skipDineInPickupTicket: false,
+  skipDineInProductLabels: false,
   pickupTicketPrinterId: "",
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),
   peerOrderingSettings: createDefaultPeerOrderingSettings(),

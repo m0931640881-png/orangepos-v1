@@ -72,6 +72,18 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
   });
 }
 
+export function filterCheckoutJobsForDineIn(
+  jobs: readonly PrinterBatchJob[],
+  preferences: { skipDineInPickupTicket?: boolean; skipDineInProductLabels?: boolean },
+): PrinterBatchJob[] {
+  return jobs.filter((job) => {
+    if (job.order.mode !== "內用") return true;
+    if (preferences.skipDineInPickupTicket === true && job.ticketType === "pickup-ticket") return false;
+    if (preferences.skipDineInProductLabels === true && job.profile.mode === "tspl") return false;
+    return true;
+  });
+}
+
 export function selectPrinterForPickupTicket(profiles: readonly PrinterProfile[], printerId?: string): PrinterProfile | undefined {
   const selected = profiles.find((profile) => profile.id === printerId && profile.enabled !== false && profile.mode === "escpos");
   if (selected) return selected;

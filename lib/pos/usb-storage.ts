@@ -1,5 +1,6 @@
 import * as LegacyFileSystem from "expo-file-system/legacy";
 import { Platform } from "react-native";
+import { encodeBase64Bytes } from "./base64";
 import { isDeviceLocalBackupTreeUri } from "./backup";
 
 const UTF8 = LegacyFileSystem.EncodingType.UTF8;
@@ -50,4 +51,20 @@ export async function writeTextFileToLocalStorageDirectory(
   }
   const uri = await saf.createFileAsync(directoryUri, fileName, mimeType);
   await saf.writeAsStringAsync(uri, content, { encoding: UTF8 });
+}
+
+export async function writeBinaryFileToLocalStorageDirectory(
+  directoryUri: string,
+  fileName: string,
+  bytes: Uint8Array,
+  mimeType: string,
+): Promise<void> {
+  if (!isDeviceLocalBackupTreeUri(directoryUri)) throw new Error("只允許寫入 Android 本機儲存、SD 卡或 USB 資料夾；雲端與網路位置不支援。");
+  if (!/^[A-Za-z0-9_.-]{1,180}$/.test(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
+  const saf = LegacyFileSystem.StorageAccessFramework;
+  if (typeof saf.createFileAsync !== "function" || typeof saf.writeAsStringAsync !== "function") {
+    throw new Error("Android SAF 文件寫入不可用；檔案未寫入。請確認 SAF 權限。");
+  }
+  const uri = await saf.createFileAsync(directoryUri, fileName, mimeType);
+  await saf.writeAsStringAsync(uri, encodeBase64Bytes(bytes), { encoding: LegacyFileSystem.EncodingType.Base64 });
 }

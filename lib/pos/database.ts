@@ -272,6 +272,14 @@ export async function queryLocalOrders(query: LocalOrderQuery): Promise<LocalOrd
   return { orders: rows.map((row) => JSON.parse(row.value) as Order), total: Number(count?.total) || 0 };
 }
 
+/** Reads every persisted order for a complete USB backup, including history and open QR orders. */
+export async function queryAllLocalOrders(): Promise<Order[]> {
+  await ensureSchema();
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ value: string }>("SELECT value FROM pos_orders ORDER BY created_at DESC");
+  return rows.map((row) => JSON.parse(row.value) as Order);
+}
+
 export async function getLocalOrderById(orderId: string): Promise<Order | null> {
   await ensureSchema();
   const db = await getDb();

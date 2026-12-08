@@ -375,6 +375,18 @@ export async function queryLocalOrders(query: LocalOrderQuery): Promise<LocalOrd
   return { orders, total };
 }
 
+/** Reads every persisted order for a complete USB backup and refuses to silently omit missing details. */
+export async function queryAllLocalOrders(): Promise<Order[]> {
+  const localStorage = storage();
+  if (!localStorage) throw new Error("本機訂單資料庫不可用，無法完整備份歷史訂單。");
+  const entries = readIndex().sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  return entries.map((entry) => {
+    const raw = localStorage.getItem(orderKey(entry.id));
+    if (!raw) throw new Error("本機訂單索引含有無法讀取的歷史明細；備份已中止以避免遺漏訂單。");
+    return JSON.parse(raw) as Order;
+  });
+}
+
 export async function getLocalOrderById(orderId: string): Promise<Order | null> {
   const raw = storage()?.getItem(orderKey(orderId));
   return raw ? JSON.parse(raw) as Order : null;

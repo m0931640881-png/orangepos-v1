@@ -48,6 +48,9 @@ type Props = {
   onSave: (profiles: PrinterProfile[]) => Promise<void>;
   pickupTicketAutoPrint?: boolean;
   pickupTicketPrinterId?: string;
+  skipDineInPickupTicket?: boolean;
+  skipDineInProductLabels?: boolean;
+  onSaveDineInPrintSettings: (skipPickupTicket: boolean, skipProductLabels: boolean) => Promise<void>;
   onSavePickupTicketSettings: (enabled: boolean, printerId: string) => Promise<void>;
 };
 const C = {
@@ -255,6 +258,9 @@ export function PrinterManagement({
   onSave,
   pickupTicketAutoPrint,
   pickupTicketPrinterId,
+  skipDineInPickupTicket: skipDineInPickupTicketProp,
+  skipDineInProductLabels: skipDineInProductLabelsProp,
+  onSaveDineInPrintSettings,
   onSavePickupTicketSettings,
 }: Props) {
   const [draft, setDraft] = useState<PrinterProfile | null>(null);
@@ -268,6 +274,8 @@ export function PrinterManagement({
   const [numericText, setNumericText] = useState<Record<string, string>>({});
   const [pickupTicketEnabled, setPickupTicketEnabled] = useState(pickupTicketAutoPrint !== false);
   const [pickupTicketProfileId, setPickupTicketProfileId] = useState(pickupTicketPrinterId ?? "");
+  const [dineInNoTicketEnabled, setDineInNoTicketEnabled] = useState(skipDineInPickupTicketProp === true);
+  const [dineInNoLabelsEnabled, setDineInNoLabelsEnabled] = useState(skipDineInProductLabelsProp === true);
   const [columnPreset, setColumnPreset] = useState<EscPosFontSize>("standard");
   useEffect(() => {
     setPickupTicketEnabled(pickupTicketAutoPrint !== false);
@@ -275,6 +283,12 @@ export function PrinterManagement({
   useEffect(() => {
     setPickupTicketProfileId(pickupTicketPrinterId ?? "");
   }, [pickupTicketPrinterId]);
+  useEffect(() => {
+    setDineInNoTicketEnabled(skipDineInPickupTicketProp === true);
+  }, [skipDineInPickupTicketProp]);
+  useEffect(() => {
+    setDineInNoLabelsEnabled(skipDineInProductLabelsProp === true);
+  }, [skipDineInProductLabelsProp]);
   const enabledEscPosProfiles = profiles.filter(
     (profile) => profile.enabled !== false && profile.mode === "escpos",
   );
@@ -340,6 +354,20 @@ export function PrinterManagement({
   };
   const fail = (e: unknown) =>
     setNotice(e instanceof Error ? e.message : String(e));
+  const saveDineInPrintSettings = async (skipPickupTicket: boolean, skipProductLabels: boolean) => {
+    setBusy(true);
+    setNotice("");
+    try {
+      await onSaveDineInPrintSettings(skipPickupTicket, skipProductLabels);
+      setDineInNoTicketEnabled(skipPickupTicket);
+      setDineInNoLabelsEnabled(skipProductLabels);
+      setNotice("內用免印設定已保存於本機。");
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
   const savePickupTicketSettings = async (enabled: boolean, printerId: string) => {
     setBusy(true);
     setNotice("");
@@ -1123,6 +1151,18 @@ export function PrinterManagement({
             thumbColor={pickupTicketEnabled ? C.orange : "#F4F3F1"}
           />
         </View>
+        <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>內用不出牌號（內用免印叫號單）</Text>
+          <Switch
+            accessibilityRole="switch"
+            accessibilityLabel="內用不出牌號，內用免印叫號單"
+            value={dineInNoTicketEnabled}
+            disabled={busy}
+            onValueChange={(enabled) => void saveDineInPrintSettings(enabled, dineInNoLabelsEnabled)}
+            trackColor={{ false: C.line, true: "#F7B69E" }}
+            thumbColor={dineInNoTicketEnabled ? C.orange : "#F4F3F1"}
+          />
+        </View>
         <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
           叫號單印表機
         </Text>
@@ -1166,6 +1206,24 @@ export function PrinterManagement({
             true,
             !selectedPickupTicketProfile,
           )}
+        </View>
+      </View>
+      <View style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 9 }}>
+        <View>
+          <Text style={{ color: C.ink, fontSize: 12, fontWeight: "900" }}>標籤機（商品貼紙）</Text>
+          <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>只影響結帳自動派送的 TSPL 商品標籤；補印功能不受影響。</Text>
+        </View>
+        <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>內用不出貼紙（內用免印標籤貼紙）</Text>
+          <Switch
+            accessibilityRole="switch"
+            accessibilityLabel="內用不出貼紙，內用免印標籤貼紙"
+            value={dineInNoLabelsEnabled}
+            disabled={busy}
+            onValueChange={(enabled) => void saveDineInPrintSettings(dineInNoTicketEnabled, enabled)}
+            trackColor={{ false: C.line, true: "#F7B69E" }}
+            thumbColor={dineInNoLabelsEnabled ? C.orange : "#F4F3F1"}
+          />
         </View>
       </View>
       {!draft &&

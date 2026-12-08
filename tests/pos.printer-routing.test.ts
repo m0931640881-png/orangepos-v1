@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { emptyPosState, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
 import {
+  createPickupTicketJob,
   createPrinterBatchJobs,
+  filterCheckoutJobsForDineIn,
   selectPrinterForShiftReport,
   selectPrintersForReprint,
 } from "../lib/pos/printer-routing";
@@ -180,6 +182,42 @@ describe("結帳多機分單", () => {
       }],
     });
     expect(normalized.pendingPrinterJobs).toEqual([]);
+  });
+});
+
+describe("內用結帳免印偏好", () => {
+  const dineInOrder: Order = { ...order, mode: "內用", tableName: "A03" };
+  const receipt = profile({ id: "receipt", printFullOrder: true });
+  const kitchen = profile({ id: "kitchen", categoryIds: ["drink", "hot"] });
+  const label = profile({ id: "label", mode: "tspl", printFullOrder: true });
+  const checkoutJobs = (checkoutOrder: Order) => [
+    ...createPrinterBatchJobs(checkoutOrder, [receipt, kitchen, label], products),
+    createPickupTicketJob(checkoutOrder, receipt),
+  ];
+
+  it("啟用兩個獨立開關時，只在內用結帳略過叫號單與 TSPL 標籤", () => {
+    const filtered = filterCheckoutJobsForDineIn(checkoutJobs(dineInOrder), {
+      skipDineInPickupTicket: true,
+      skipDineInProductLabels: true,
+    });
+    expect(filtered.map((job) => job.profile.id)).toEqual(["receipt", "kitchen"]);
+    expect(filtered.every((job) => job.ticketType !== "pickup-ticket")).toBe(true);
+  });
+
+  it("外帶訂單即使兩開關開啟仍保留收據、廚房、標籤及叫號單", () => {
+    const takeawayJobs = checkoutJobs({ ...dineInOrder, mode: "外帶", tableName: undefined });
+    const filtered = filterCheckoutJobsForDineIn(takeawayJobs, {
+      skipDineInPickupTicket: true,
+      skipDineInProductLabels: true,
+    });
+    expect(filtered).toEqual(takeawayJobs);
+    expect(filtered.some((job) => job.profile.mode === "tspl")).toBe(true);
+    expect(filtered.some((job) => job.ticketType === "pickup-ticket")).toBe(true);
+  });
+
+  it("預設關閉時，內用各列印工作仍全部保留", () => {
+    const jobs = checkoutJobs(dineInOrder);
+    expect(filterCheckoutJobsForDineIn(jobs, {})).toEqual(jobs);
   });
 });
 
