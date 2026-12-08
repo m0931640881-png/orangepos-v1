@@ -612,7 +612,7 @@ function tsplLabel(
   }
   addDashedRule(headerRuleY);
   const storeText = safeTsplText(job.order.storeName || "橘點 POS", 40);
-  const pickupText = `牌號：${safeTsplText(job.order.pickupNumber || job.order.number, 18)}`;
+  const pickupText = `${safeTsplText(job.order.mode, 8)} 牌號：${safeTsplText(job.order.pickupNumber || job.order.number, 18)}`;
   const [pickupXScale] = scaleTuple(pickupScale);
   const pickupWidth = tsplTextWidth(pickupText, pickupXScale);
   const storeAvailable = Math.max(12, rightLimit - margin - pickupWidth - 8);

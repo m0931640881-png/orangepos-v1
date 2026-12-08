@@ -218,6 +218,7 @@ describe("內用結帳免印偏好", () => {
   it("預設關閉時，內用各列印工作仍全部保留", () => {
     const jobs = checkoutJobs(dineInOrder);
     expect(filterCheckoutJobsForDineIn(jobs, {})).toEqual(jobs);
+    expect(jobs.every((job) => job.order.mode === dineInOrder.mode)).toBe(true);
   });
 });
 

@@ -145,6 +145,20 @@ describe("共用印表機 formatter", () => {
     expect(ticket).toContain("\x1d!\x11");
   });
 
+  it("客戶聯、廚房單、叫號單與標籤皆顯示同一筆訂單的用餐類型", () => {
+    const order = { ...baseJob.order, mode: "外帶" as const, tableName: undefined };
+    const receipt = formatPrinterJob({ ...baseJob, order });
+    const kitchen = formatPrinterJob({ ...baseJob, order, printFullOrder: false });
+    const ticket = formatPrinterJob({ ...baseJob, order, ticketType: "pickup-ticket", printFullOrder: false });
+    const label = formatPrinterJob({
+      ...baseJob,
+      order,
+      profile: { ...baseJob.profile, mode: "tspl" },
+      printFullOrder: false,
+    });
+    for (const output of [receipt, kitchen, ticket, label]) expect(output).toContain("外帶");
+  });
+
   it("掛單收據清楚標示尚未結帳，不輸出實收或找零金額", () => {
     const receipt = formatPrinterJob({
       ...baseJob,
@@ -486,7 +500,7 @@ describe("共用印表機 formatter", () => {
     });
     expect(tspl.startsWith("SIZE 40 mm,30 mm\r\nGAP 2 mm,0 mm\r\n")).toBe(true);
     expect(tspl).not.toContain("電話：02-12345678");
-    expect(tspl).toContain('"牌號：07"');
+    expect(tspl).toContain('"內用 牌號：07"');
     expect(tspl).toContain(',1,2,"75"');
     expect(tspl).not.toContain("$");
     expect(tspl).not.toContain("NT$");

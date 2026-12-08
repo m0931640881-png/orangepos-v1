@@ -17,3 +17,19 @@ export function getProductModifierGroups(
       !(isBeverage && /辣/.test(group.name)),
   );
 }
+
+export function hasRequiredModifierGroup(groups: readonly ModifierGroup[]): boolean {
+  return groups.some((group) => group.required && group.options.length > 0);
+}
+
+export function getMissingRequiredModifierGroup(
+  groups: readonly ModifierGroup[],
+  choices: readonly { groupId: string }[],
+): ModifierGroup | undefined {
+  return groups.find(
+    (group) =>
+      group.required &&
+      group.options.length > 0 &&
+      !choices.some((choice) => choice.groupId === group.id),
+  );
+}

@@ -22,6 +22,7 @@ import {
   getPrinterRoleSettings,
   type PrinterRole,
 } from "@/lib/pos/printer-role";
+import { getPrinterProfileValidationError } from "@/lib/pos/printer-profile-validation";
 import {
   getPrinterHealthPresentation,
   type PrinterHealthResult,
@@ -611,12 +612,12 @@ export function PrinterManagement({
     }
   };
   const saveDraft = async () => {
-    if (!draft || !draft.name.trim()) {
-      setNotice("請輸入出單機名稱。");
-      return;
-    }
-    if (draft.connection === "network" && !draft.host?.trim()) {
-      setNotice("請輸入印表機區網 IP 位址。");
+    if (!draft) return;
+    const validationError = getPrinterProfileValidationError(draft, pickupTicketPrinterId);
+    if (validationError) {
+      setNotice(validationError);
+      if (Platform.OS === "web" && typeof window !== "undefined") window.alert(validationError);
+      else Alert.alert("欄位未完成", validationError);
       return;
     }
     if (

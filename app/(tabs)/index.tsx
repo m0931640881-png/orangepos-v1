@@ -8,7 +8,7 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { File, Paths } from "expo-file-system";
 import { mergeProductSpreadsheet } from "@/lib/pos/product-catalog-spreadsheet";
 import { filterModifierProductsByCategory, syncModifierGroupProducts, toggleModifierCategorySelection, UNASSIGNED_PRODUCT_CATEGORY_ID } from "@/lib/pos/modifier-products";
-import { getProductModifierGroups } from "@/lib/pos/modifier-groups";
+import { getMissingRequiredModifierGroup, getProductModifierGroups, hasRequiredModifierGroup } from "@/lib/pos/modifier-groups";
 import { exportProductWorkbook, selectProductWorkbook } from "@/lib/pos/product-catalog-files";
 import {
   cartTotal,
@@ -830,16 +830,17 @@ export default function HomeScreen() {
   const groupById = (id: string) => data?.groups.find(g => g.id === id);
   const productModifierGroups = (product: Product) =>
     getProductModifierGroups(product, data?.categories ?? [], data?.groups ?? []);
-  const missingRequired = Boolean(productTarget && productModifierGroups(productTarget).some((group) =>
-    group.required && !draftChoices.some((choice) => choice.groupId === group.id),
-  ));
+  const missingRequiredGroup = productTarget
+    ? getMissingRequiredModifierGroup(productModifierGroups(productTarget), draftChoices)
+    : undefined;
+  const missingRequired = Boolean(missingRequiredGroup);
 
   const quickAdd = (p: Product) => {
-    const choices: Choice[] = [];
-    for (const group of productModifierGroups(p)) {
-      if (group?.required && group.options[0]) choices.push({groupId:group.id, groupName:group.name, optionId:group.options[0].id, optionName:group.options[0].name, unitPrice:group.options[0].price, quantity:1});
+    if (hasRequiredModifierGroup(productModifierGroups(p))) {
+      openProduct(p);
+      return;
     }
-    addLine(p, choices);
+    addLine(p, []);
   };
   const addLine = (p: Product, choices: Choice[]) => {
     const existing = cart.find(l => l.productId === p.id && sameChoices(l.choices, choices));
@@ -861,8 +862,11 @@ export default function HomeScreen() {
   const bumpChoice = (groupId: string, optionId: string, delta: number) => setDraftChoices(prev=>prev.map(c=>c.groupId===groupId&&c.optionId===optionId?{...c,quantity:Math.max(1,c.quantity+delta)}:c));
   const confirmModifiers = () => {
     if (!productTarget || !data) return;
-    const missing = productModifierGroups(productTarget).find(g => g.required && !draftChoices.some(c=>c.groupId===g.id));
-    if (missing) return;
+    const missing = getMissingRequiredModifierGroup(productModifierGroups(productTarget), draftChoices);
+    if (missing) {
+      Alert.alert("尚有必選客製項目", `請先選擇「${missing.name}」必選項`);
+      return;
+    }
     if (editingLineId) {
       const original = cart.find(l=>l.id===editingLineId);
       if (!original) return;
@@ -1710,7 +1714,7 @@ export default function HomeScreen() {
         <FeedbackPressable accessibilityRole="button" accessibilityLabel="全部刪除購物車品項" disabled={!cart.length||Boolean(loadedQrOrderId)} onPress={clearCurrentCart} style={[s.cartActionButton,s.cartClearButton,(!cart.length||loadedQrOrderId)&&s.cartActionDisabled]}><Text style={[s.cartActionText,s.cartClearText]}>全刪</Text></FeedbackPressable>
       </View>}{portraitStacked&&<View style={s.portraitCheckoutBar}><View style={{flex:1}}><Text style={s.portraitCheckoutCount}>商品 {cart.reduce((n,line)=>n+line.quantity,0)} 件</Text><Text style={s.portraitCheckoutTotal}>應收 {fmt(total)}</Text></View><FeedbackPressable accessibilityRole="button" onPress={startCheckout} disabled={productArrangement||quickPriceAdjustment||!cart.length||(mode==="電話"&&!phoneNumber.trim())} style={[s.portraitCheckoutButton,(!cart.length||(mode==="電話"&&!phoneNumber.trim()))&&{opacity:0.5}]}><Text style={s.portraitCheckoutButtonText}>{mode==="電話"&&!phoneNumber.trim()?"請輸入電話":"前往收銀　›"}</Text></FeedbackPressable></View>}</View></View>
     <Modal visible={!!panel&&panel!=="handover"} animationType="fade" transparent onRequestClose={()=>show(null)}><View style={[s.scrim,panel==="checkout"&&checkoutPhoneLayout&&s.scrimFullScreen]}><KeyboardAvoidingView behavior={Platform.OS==="ios"?"padding":undefined} style={[s.modalFrame,panel==="checkout"&&(checkoutPhoneLayout?s.checkoutFramePhone:s.checkoutFrameTablet)]}><View style={[s.modalCard,(panel==="checkout"||panel==="modifier"||panel==="orders"||panel==="qr-orders"||panel==="einvoice"||panel==="printers"||panel==="audit"||panel==="held-orders")&&s.wideModal,panel==="checkout"&&(checkoutPhoneLayout?s.checkoutCardPhone:{flex:1})]}>
-      {panel==="modifier"&&productTarget&&<><ModalHeader title="商品客製" subtitle={productTarget.name} onClose={()=>show(null)}/><ScrollView style={s.modalScroll}>{productModifierGroups(productTarget).map(g=>{return <View key={g.id} style={s.groupBlock}><View style={s.groupHeader}><Text style={s.groupName}>{g.name}</Text><Text style={s.groupRule}>{g.required?"必選":"可不選"}　·　{g.multi?"可複選":"單選"}</Text></View><View style={s.optionGrid}>{g.options.map(o=>{const selected=draftChoices.some(c=>c.groupId===g.id&&c.optionId===o.id);const chosen=draftChoices.find(c=>c.groupId===g.id&&c.optionId===o.id);return <View key={o.id} style={[s.optionCard,selected&&s.optionSelected]}><FeedbackPressable onPress={()=>toggleChoice(g,o.id)} style={s.optionSelect}><View style={[s.checkMark,selected&&s.checkSelected]}><Text style={{fontSize:11,color:"white"}}>{selected?"✓":""}</Text></View><Text style={[s.optionName,selected&&s.optionNameSelected]}>{o.name}</Text><Text style={[s.optionPrice,selected&&s.optionNameSelected]}>{o.price?`+${fmt(o.price)}`:"原價"}</Text></FeedbackPressable>{selected&&g.multi&&<View style={s.optionQty}><FeedbackPressable onPress={()=>bumpChoice(g.id,o.id,-1)} style={s.smallQty}><Text>−</Text></FeedbackPressable><Text style={{fontWeight:"700"}}>{chosen?.quantity??1} 份</Text><FeedbackPressable onPress={()=>bumpChoice(g.id,o.id,1)} style={s.smallQty}><Text>＋</Text></FeedbackPressable></View>}</View>})}</View></View>})}</ScrollView><View style={s.modalBottom}><View><Text style={s.sectionCaption}>本項單價（含客製）</Text><Text style={s.priceLarge}>{fmt((productTarget.price+draftChoices.reduce((a,c)=>a+c.unitPrice*c.quantity,0))*(cart.find(l=>l.id===editingLineId)?.quantity??1))}</Text></View><FeedbackPressable onPress={confirmModifiers} disabled={missingRequired} style={[s.primaryBtn,missingRequired&&{opacity:.45}]}><Text style={s.primaryText}>{missingRequired?"請選必選項":editingLineId?"確認修改":"加入購物車"}</Text></FeedbackPressable></View></>}
+      {panel==="modifier"&&productTarget&&<><ModalHeader title="商品客製" subtitle={productTarget.name} onClose={()=>show(null)}/><ScrollView style={s.modalScroll}>{productModifierGroups(productTarget).map(g=>{return <View key={g.id} style={s.groupBlock}><View style={s.groupHeader}><Text style={s.groupName}>{g.name}</Text><Text style={s.groupRule}>{g.required?"必選":"可不選"}　·　{g.multi?"可複選":"單選"}</Text></View><View style={s.optionGrid}>{g.options.map(o=>{const selected=draftChoices.some(c=>c.groupId===g.id&&c.optionId===o.id);const chosen=draftChoices.find(c=>c.groupId===g.id&&c.optionId===o.id);return <View key={o.id} style={[s.optionCard,selected&&s.optionSelected]}><FeedbackPressable onPress={()=>toggleChoice(g,o.id)} style={s.optionSelect}><View style={[s.checkMark,selected&&s.checkSelected]}><Text style={{fontSize:11,color:"white"}}>{selected?"✓":""}</Text></View><Text style={[s.optionName,selected&&s.optionNameSelected]}>{o.name}</Text><Text style={[s.optionPrice,selected&&s.optionNameSelected]}>{o.price?`+${fmt(o.price)}`:"原價"}</Text></FeedbackPressable>{selected&&g.multi&&<View style={s.optionQty}><FeedbackPressable onPress={()=>bumpChoice(g.id,o.id,-1)} style={s.smallQty}><Text>−</Text></FeedbackPressable><Text style={{fontWeight:"700"}}>{chosen?.quantity??1} 份</Text><FeedbackPressable onPress={()=>bumpChoice(g.id,o.id,1)} style={s.smallQty}><Text>＋</Text></FeedbackPressable></View>}</View>})}</View></View>})}</ScrollView><View style={s.modalBottom}><View><Text style={s.sectionCaption}>本項單價（含客製）</Text><Text style={s.priceLarge}>{fmt((productTarget.price+draftChoices.reduce((a,c)=>a+c.unitPrice*c.quantity,0))*(cart.find(l=>l.id===editingLineId)?.quantity??1))}</Text></View>{missingRequired&&<Text accessibilityLiveRegion="polite" style={s.sectionCaption}>請先選擇「{missingRequiredGroup?.name}」必選項</Text>}<FeedbackPressable onPress={confirmModifiers} style={s.primaryBtn}><Text style={s.primaryText}>{editingLineId?"確認修改":"加入購物車"}</Text></FeedbackPressable></View></>}
       {panel==="checkout"&&<><View style={[s.payHeader,checkoutPhoneLayout&&s.payHeaderPhone]}><FeedbackPressable onPress={()=>show(null)} style={[s.backBtn,checkoutPhoneLayout&&s.backBtnPhone]}><Text style={{fontSize:22}}>‹</Text></FeedbackPressable><View style={{flex:1}}><Text style={s.modalTitle}>收款</Text><Text style={s.sectionCaption}>{mode==="電話"?`電話訂單 · ${phoneNumber}`:`現場收銀 · ${mode}`}</Text></View><Text style={[s.pickupPill,checkoutPhoneLayout&&{fontSize:10,paddingHorizontal:6,paddingVertical:7}]} numberOfLines={1}>牌號　{checkoutPhoneLayout?serialText:`${mode} ${serialText}`}</Text><View style={[s.receiptAutoControl,checkoutPhoneLayout&&{paddingHorizontal:4,gap:2,minHeight:36}]}><Text style={[s.receiptAutoLabel,checkoutPhoneLayout&&{fontSize:10}]}>{checkoutPhoneLayout?"收據":"自動列印"}</Text><Switch accessibilityRole="switch" accessibilityLabel="自動列印收據" accessibilityHint="此設定會持續保存；收據成功派送後自動開錢箱。" value={data.autoPrintReceipt !== false} disabled={receiptPreferenceBusy} onValueChange={(enabled)=>void updateReceiptAutoPrint(enabled)} trackColor={{false:C.line,true:"#F7B69E"}} thumbColor={data.autoPrintReceipt !== false?C.orange:"#F4F3F1"} style={checkoutPhoneLayout?{transform:[{scale:0.75}]}:undefined}/></View><FeedbackPressable onPress={()=>show("orders")} style={[s.ordersPill,checkoutPhoneLayout&&{paddingHorizontal:6,paddingVertical:7}]}><Text style={s.ordersPillText}>▤　訂單</Text></FeedbackPressable></View><View style={[s.paymentBody,checkoutPhoneLayout&&s.paymentBodyPhone]}><View style={[s.payLeft,checkoutPhoneLayout&&s.payLeftPhone]}><View style={s.payCartHead}><Text style={s.cartTitle}>購物車明細</Text><Text style={s.sectionCaption}>{mode}{table?` · ${table} 桌`:""}{mode==="電話"?` · ${phoneNumber}`:""}</Text></View><ScrollView style={{flex:1}}>{cart.map(l=><View key={l.id} style={s.payLine}><View style={{flex:1}}><Text style={s.cartName}>{l.name} × {l.quantity}</Text><Text style={s.cartMods}>{l.choices.map(c=>`${c.optionName}${c.quantity>1?` ×${c.quantity}`:""}`).join("、")}</Text></View><Text style={s.cartPrice}>{fmt(lineTotal(l))}</Text></View>)}</ScrollView><TextInput value={note} onChangeText={setNote} placeholder="整單備註（可留空）" placeholderTextColor={C.muted} style={s.noteInput}/><View style={s.payTotalLeft}><Text style={s.cartTitle}>應收</Text><Text style={s.priceLarge}>{fmt(total)}</Text></View></View><View style={[s.payRight,checkoutPhoneLayout&&s.payRightPhone,height<500&&!checkoutPhoneLayout&&s.payRightShort]}>
   <View style={[s.summaryRow,height<500&&!checkoutPhoneLayout&&s.summaryRowShort]}>
     <Summary label="應收" value={total} color={C.ink} emphasized fontScale={cashierFontScale} />

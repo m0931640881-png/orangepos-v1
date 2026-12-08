@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { seedState } from "./seed";
-import { getProductModifierGroups } from "./modifier-groups";
+import { getMissingRequiredModifierGroup, getProductModifierGroups, hasRequiredModifierGroup } from "./modifier-groups";
 import type { Category, ModifierGroup, Product } from "./types";
 
 describe("商品客製群組篩選", () => {
@@ -30,5 +30,21 @@ describe("商品客製群組篩選", () => {
   it("非飲料商品仍保留辣度選擇", () => {
     const product = seedState.products.find((item) => item.id === "p1")!;
     expect(getProductModifierGroups(product, seedState.categories, seedState.groups).map((group) => group.id)).toContain("g-spicy");
+  });
+});
+
+
+describe("必選客製化選擇狀態", () => {
+  it("必選群組要求開啟選擇視窗，但不自動替第一個選項預選", () => {
+    const groups: ModifierGroup[] = [{ id: "spicy", name: "辣度", required: true, multi: false, options: [{ id: "mild", name: "微辣", price: 0 }] }];
+    expect(hasRequiredModifierGroup(groups)).toBe(true);
+    expect(getMissingRequiredModifierGroup(groups, [])?.name).toBe("辣度");
+    expect(getMissingRequiredModifierGroup(groups, [{ groupId: "spicy" }])).toBeUndefined();
+  });
+
+  it("沒有可選項目的必選群組不會造成無法完成的選擇流程", () => {
+    const groups: ModifierGroup[] = [{ id: "empty", name: "辣度", required: true, multi: false, options: [] }];
+    expect(hasRequiredModifierGroup(groups)).toBe(false);
+    expect(getMissingRequiredModifierGroup(groups, [])).toBeUndefined();
   });
 });
