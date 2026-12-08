@@ -79,6 +79,14 @@ export function saveBranchIdentity(value: unknown): BranchIdentity {
   return identity;
 }
 
+export async function getActiveBranchIdentityAsync(): Promise<BranchIdentity | null> {
+  return getActiveBranchIdentity();
+}
+
+export async function saveBranchIdentityAsync(value: unknown): Promise<BranchIdentity> {
+  return saveBranchIdentity(value);
+}
+
 export function subscribeBranchIdentity(listener: (identity: BranchIdentity | null) => void): () => void {
   if (typeof window === "undefined") return () => undefined;
   const handler = () => listener(getActiveBranchIdentity());
