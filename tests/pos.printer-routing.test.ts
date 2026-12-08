@@ -4,6 +4,8 @@ import {
   createPickupTicketJob,
   createPrinterBatchJobs,
   filterCheckoutJobsForDineIn,
+  resolvePrinterProfileEndpoint,
+  selectPrinterForPickupTicket,
   selectPrinterForShiftReport,
   selectPrintersForReprint,
 } from "../lib/pos/printer-routing";
@@ -162,6 +164,127 @@ describe("結帳多機分單", () => {
     )[0]!;
     expect(result.profile.host).toBe("192.168.1.30");
     expect(result.delegatedFromName).toBeUndefined();
+    const mismatchedMode = profile({
+      id: "wrong-mode",
+      mode: "tspl",
+      host: "192.168.1.99",
+    });
+    expect(resolvePrinterProfileEndpoint(source, [source, mismatchedMode])).toEqual(source);
+  });
+
+  it.each([
+    {
+      name: "network",
+      connection: "network" as const,
+      endpoint: {
+        host: "10.0.0.21",
+        port: 9200,
+        bluetoothName: undefined,
+        bluetoothAddress: undefined,
+        usbDeviceId: undefined,
+        usbDeviceName: undefined,
+        usbVendorId: undefined,
+        usbProductId: undefined,
+      },
+    },
+    {
+      name: "Bluetooth SPP",
+      connection: "bluetooth-spp" as const,
+      endpoint: {
+        host: undefined,
+        port: undefined,
+        bluetoothName: "BT Kitchen",
+        bluetoothAddress: "AA:BB:CC:DD:EE:FF",
+        usbDeviceId: undefined,
+        usbDeviceName: undefined,
+        usbVendorId: undefined,
+        usbProductId: undefined,
+      },
+    },
+    {
+      name: "USB",
+      connection: "usb" as const,
+      endpoint: {
+        host: undefined,
+        port: undefined,
+        bluetoothName: undefined,
+        bluetoothAddress: undefined,
+        usbDeviceId: "usb-17",
+        usbDeviceName: "USB Kitchen",
+        usbVendorId: 1118,
+        usbProductId: 2049,
+      },
+    },
+  ])("代印完整套用 $name 端點，仍保留來源列印用途及版型", ({ connection, endpoint }) => {
+    const source = profile({
+      id: "source",
+      name: "來源廚房機",
+      categoryIds: ["drink"],
+      mode: "escpos",
+      connection: "network",
+      host: "192.168.1.30",
+      port: 9100,
+      bluetoothName: "stale Bluetooth",
+      bluetoothAddress: "00:00:00:00:00:00",
+      usbDeviceId: "stale-usb",
+      usbDeviceName: "stale USB",
+      usbVendorId: 1,
+      usbProductId: 2,
+      paperWidth: 58,
+      lineSpacingDots: 42,
+      temporaryDelegateToId: "target",
+    });
+    const target = profile({
+      id: "target",
+      name: "實體備援機",
+      mode: "escpos",
+      connection,
+      ...endpoint,
+      paperWidth: 80,
+      lineSpacingDots: 30,
+      categoryIds: ["hot"],
+    });
+    const routed = createPrinterBatchJobs(order, [source, target], products)[0]!;
+
+    expect(routed.profile).toMatchObject({
+      id: "source",
+      name: "來源廚房機",
+      connection,
+      ...endpoint,
+      categoryIds: ["drink"],
+      paperWidth: 58,
+      lineSpacingDots: 42,
+    });
+    expect(routed.delegatedFromName).toBe("來源廚房機");
+    expect(routed.lines.map((line) => line.productId)).toEqual(["tea"]);
+  });
+
+  it("叫號單結帳選取透過共用解析器代印，保留來源機用途設定", () => {
+    const source = profile({
+      id: "ticket-source",
+      name: "叫號來源",
+      printFullOrder: true,
+      temporaryDelegateToId: "ticket-target",
+      host: "192.168.1.50",
+      port: 9100,
+      paperWidth: 58,
+    });
+    const target = profile({
+      id: "ticket-target",
+      name: "叫號目標",
+      host: "192.168.1.55",
+      port: 9200,
+      paperWidth: 80,
+    });
+    expect(selectPrinterForPickupTicket([source, target], source.id)).toMatchObject({
+      id: source.id,
+      name: source.name,
+      connection: "network",
+      host: target.host,
+      port: target.port,
+      paperWidth: 58,
+      printFullOrder: true,
+    });
   });
 
   it("清除舊版本機資料中的待補印佇列", () => {

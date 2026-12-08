@@ -29,6 +29,7 @@ const job = (printer: PrinterProfile, id = `${printer.id}-job`): PrinterBatchJob
     note: "",
     received: 100,
     change: 0,
+    subtotal: 100,
     totalAmount: 100,
   },
   lines: [{ id: "line-1", productId: "product-1", name: "紅茶", unitPrice: 100, quantity: 1, choices: [] }],

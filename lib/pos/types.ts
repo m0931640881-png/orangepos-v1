@@ -55,6 +55,9 @@ export type Order = {
   fulfillmentStatus?: PeerFulfillmentStatus;
   lines: CartLine[];
   subtotal: number;
+  /** Optional discount snapshot; legacy subtotal remains the pre-discount gross. */
+  discountAmount?: number;
+  discountLabel?: string;
   payments: { method: string; amount: number }[];
   received: number;
   change: number;
@@ -78,6 +81,10 @@ export type HandoverRecord = {
   productSales?: HandoverProductSale[];
   /** Immutable staff/time snapshot captured when this shift was handed over. */
   attendanceDetails?: HandoverAttendanceDetail[];
+  openingCash?: number;
+  cashRefunds?: number;
+  cashCounted?: number;
+  cashDifference?: number;
 };
 export type EmployeeRole = "owner" | "manager" | "cashier" | "viewer";
 export type Employee = {
@@ -106,7 +113,7 @@ export type EmployeePaySettings = {
   overtimeAfterTwoMultiplier: number;
   customOvertimeHourlyRate?: number;
 };
-export type AuditAction = "employee.create" | "employee.disable" | "employee.restore" | "employee.role.change" | "price.change" | "order.checkout" | "order.void" | "order.return" | "refund.record" | "qr.reject" | "handover.record" | "settings.change" | "backup.restore" | "cash-drawer.command" | "order.fulfillment";
+export type AuditAction = "employee.create" | "employee.disable" | "employee.restore" | "employee.role.change" | "price.change" | "order.checkout" | "order.void" | "order.return" | "refund.record" | "qr.reject" | "handover.record" | "settings.change" | "backup.restore" | "cash-drawer.command" | "order.fulfillment" | "attendance.adjust";
 export type AuditEvent = {
   id: string;
   occurredAt: string;
@@ -122,7 +129,7 @@ export type AuditEvent = {
   after?: string;
   result?: "success" | "failed" | "unsupported";
 };
-export type AttendanceRecord = { id: string; employeeId: string; clockIn: string; clockOut?: string };
+export type AttendanceRecord = { id: string; employeeId: string; clockIn: string; clockOut?: string; managerEntered?: boolean; managerNote?: string };
 export type MerchantProfile = { businessName: string; contactName: string; phone: string; email: string; address: string; taxId: string };
 export type ProductDisplayFontSize = "small" | "medium" | "large";
 export type ProductCardFontSize = ProductDisplayFontSize | "extraLarge" | "xxLarge";
@@ -295,7 +302,7 @@ export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "uni
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
-  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string };
+  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change" | "subtotal" | "discountAmount" | "discountLabel"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
   delegatedFromName?: string;
@@ -313,7 +320,7 @@ export type PendingPrinterJob = {
 };
 
 export type ElectronicInvoiceSettings = {
-  integrationMode: "none" | "turnkey" | "service-center";
+  integrationMode: "none" | "ecpay" | "amego" | "turnkey" | "service-center";
   providerName: string;
   environment: "test" | "production";
   donationCodes?: { label: string; code: string }[];
@@ -360,6 +367,10 @@ export type PosState = {
   skipDineInPickupTicket?: boolean;
   /** Local checkout-only preference; false preserves TSPL product labels for dine-in by default. */
   skipDineInProductLabels?: boolean;
+  /** Persistent preference; defaults to enabled for existing installations. */
+  autoOpenCashDrawer?: boolean;
+  /** Opening float for the current shift; missing legacy values normalize to zero. */
+  shiftOpeningCash?: number;
   /** Remembers whether handover uses USB+email or USB only; skip is always an explicit one-off action. */
   handoverBackupMode?: HandoverBackupMode;
   pickupTicketPrinterId?: string;
@@ -539,6 +550,12 @@ function normalizeReceiptColumnOffsets(
 
 function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSettings {
   const source = asRecord(value);
+  const legacyProviderName = safeText(source.providerName, "", 200).trim();
+  const legacyDescriptor = `${safeText(source.integrationMode, "", 40)} ${legacyProviderName}`.toLowerCase();
+  const integrationMode: ElectronicInvoiceSettings["integrationMode"] =
+    source.integrationMode === "ecpay" || /ec\s*pay|綠界/.test(legacyDescriptor) ? "ecpay"
+      : source.integrationMode === "amego" || /amego|光貿/.test(legacyDescriptor) ? "amego"
+        : "none";
   const seenCodes = new Set<string>();
   const donationCodes = Array.isArray(source.donationCodes) ? source.donationCodes.flatMap((entry): { label: string; code: string }[] => {
     const item = asRecord(entry);
@@ -549,8 +566,8 @@ function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSe
     return [{ label, code }];
   }).slice(0, 100) : [];
   return {
-    integrationMode: source.integrationMode === "turnkey" || source.integrationMode === "service-center" ? source.integrationMode : "none",
-    providerName: safeText(source.providerName),
+    integrationMode,
+    providerName: integrationMode === "ecpay" ? "綠界（ECPay）" : integrationMode === "amego" ? "光貿（AMEGO）" : "",
     environment: source.environment === "production" ? "production" : "test",
     donationCodes,
   };
@@ -715,6 +732,8 @@ export function normalizePosState(state: PosState): PosState {
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
     skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
     skipDineInProductLabels: legacy.skipDineInProductLabels === true,
+    autoOpenCashDrawer: legacy.autoOpenCashDrawer !== false,
+    shiftOpeningCash: Number.isFinite(legacy.shiftOpeningCash) && Number(legacy.shiftOpeningCash) >= 0 ? Math.round(Number(legacy.shiftOpeningCash)) : 0,
     handoverBackupMode: legacy.handoverBackupMode === "usb-email" ? "usb-email" : "usb-only",
     pickupTicketPrinterId: typeof legacy.pickupTicketPrinterId === "string" ? legacy.pickupTicketPrinterId.slice(0, 200) : "",
     einvoiceSettings: normalizeElectronicInvoiceSettings(state.einvoiceSettings ?? legacyPrinterSettings.invoice),
@@ -746,6 +765,8 @@ export const emptyPosState: PosState = {
   pickupTicketAutoPrint: true,
   skipDineInPickupTicket: false,
   skipDineInProductLabels: false,
+  autoOpenCashDrawer: true,
+  shiftOpeningCash: 0,
   handoverBackupMode: "usb-only",
   pickupTicketPrinterId: "",
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),

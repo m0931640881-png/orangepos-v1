@@ -408,6 +408,10 @@ function formatEscPos(job: PrinterBatchJob): string {
     const totalCount = job.lines.reduce((sum, item) => sum + item.quantity, 0);
     if (visibility.receipt.amountSummary) {
       const size = fontSizes.receipt.amountSummary;
+      if ((job.order.discountAmount ?? 0) > 0) {
+        const discountLine = `原價 ${Math.round(job.order.subtotal ?? (job.order.totalAmount + (job.order.discountAmount ?? 0)))} 折讓 -${Math.round(job.order.discountAmount ?? 0)}`;
+        rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : Math.floor(width / horizontalScale(size))), "standard");
+      }
       const summaryColumns = profile.paperWidth !== 58 ? 38 : Math.max(1, Math.floor(width / horizontalScale(size)));
       const summary = profile.paperWidth !== 58
         ? compactSummary(size, `應收: ${Math.round(job.order.totalAmount)}`, `總數: ${totalCount}`)

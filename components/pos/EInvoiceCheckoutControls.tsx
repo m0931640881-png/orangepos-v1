@@ -38,9 +38,14 @@ type Props = {
 export function EInvoiceCheckoutControls({ value, onChange, donationOptions = [] }: Props) {
   const { width } = useWindowDimensions();
   const [showDonationOptions, setShowDonationOptions] = useState(false);
+  const [scanValidation, setScanValidation] = useState<"success" | "error" | null>(null);
   const compact = width < 620;
   const error = useMemo(() => validateInvoiceCheckoutDraft(value), [value]);
-  const update = (patch: Partial<InvoiceCheckoutDraft>) => onChange({ ...value, ...patch });
+  const update = (patch: Partial<InvoiceCheckoutDraft>) => {
+    setScanValidation(null);
+    onChange({ ...value, ...patch });
+  };
+  const validateScannedInput = () => setScanValidation(error ? "error" : "success");
 
   return (
     <View style={styles.root}>
@@ -72,17 +77,20 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
           <TextInput
             value={value.carrierCode}
             onChangeText={(carrierCode) => update({ carrierCode: carrierCode.toUpperCase().replace(/\s/g, "").slice(0, 8) })}
+            autoFocus
             placeholder="/AB12C3D"
             placeholderTextColor="#AAA39B"
             autoCapitalize="characters"
             autoCorrect={false}
             maxLength={8}
             returnKeyType="done"
+            blurOnSubmit
+            onSubmitEditing={validateScannedInput}
             style={styles.input}
             accessibilityLabel="手機條碼載具，斜線開頭共八碼"
           />
-          <Text style={[styles.helper, value.carrierCode && !error && styles.validHelper]}>
-            {value.carrierCode ? (error || "格式正確 · 8 碼") : "格式：/ 開頭，共 8 碼"}
+          <Text style={[styles.helper, scanValidation === "error" && styles.error, (scanValidation === "success" || (value.carrierCode && !error)) && styles.validHelper]}>
+            {scanValidation === "success" ? "驗證通過" : scanValidation === "error" ? error : value.carrierCode ? (error || "格式正確 · 8 碼") : "格式：/ 開頭，共 8 碼"}
           </Text>
         </View>
       )}
@@ -122,14 +130,19 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
           <TextInput
             value={value.donationCode}
             onChangeText={(donationCode) => update({ donationCode: donationCode.replace(/\D/g, "").slice(0, 16) })}
+            autoFocus
             placeholder="輸入數字愛心碼"
             placeholderTextColor="#AAA39B"
             keyboardType="numeric"
             maxLength={16}
+            returnKeyType="done"
+            blurOnSubmit
+            onSubmitEditing={validateScannedInput}
             style={styles.input}
             accessibilityLabel="手動輸入愛心碼"
           />
-          {!!value.donationCode && !!error && <Text style={styles.error}>{error}</Text>}
+          {scanValidation === "success" && <Text style={[styles.helper, styles.validHelper]}>驗證通過</Text>}
+          {(scanValidation === "error" || (!!value.donationCode && !!error)) && <Text style={styles.error}>{error}</Text>}
         </View>
       )}
 
@@ -155,7 +168,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
       {value.mode === "general" && (
         <Text style={styles.paperHint}>無載具模式：需列印紙本證明聯。</Text>
       )}
-      {value.mode === "carrier" && !!value.carrierCode && !!error && <Text style={styles.error}>{error}</Text>}
+      {value.mode === "carrier" && scanValidation !== "error" && !!value.carrierCode && !!error && <Text style={styles.error}>{error}</Text>}
       <Text style={styles.serviceWarning}>尚未串接電子發票加值中心：目前只驗證輸入資料，不會實際開立發票。</Text>
     </View>
   );

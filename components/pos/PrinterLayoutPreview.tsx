@@ -24,7 +24,7 @@ export const createPrinterSandboxJob = (
       id: "preview-order", number: "A-102", createdAt: receipt ? "11/27 12:30" : "11/27 21:10", mode: "內用", tableName: "A03",
       ...(!receipt ? { pickupNumber: "102" } : {}), phoneNumber: "0912-345-678",
       note: receipt ? "不要香菜，餐具兩份" : "不要香菜，先上飲料", received: 500, change: 190,
-      totalAmount: 310, storeName: merchant?.businessName?.trim() || "橘點 POS", sourceLabel,
+      subtotal: 310, totalAmount: 310, storeName: merchant?.businessName?.trim() || "橘點 POS", sourceLabel,
       storePhone: merchant?.phone?.trim() || "02-12345678", storeAddress: merchant?.address?.trim() || "台北市中正區",
     },
     lines: [

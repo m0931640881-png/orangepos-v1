@@ -12,21 +12,25 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 describe("local activation lifecycle", () => {
   beforeEach(() => { vi.resetModules(); storage.clear(); platform.os = "android"; });
 
-  it("requires the main code again after a temporary activation until store and owner setup is completed", async () => {
+  it("keeps a successful activation after a cold relaunch and stores the machine code and activation time", async () => {
     const license = await import("../lib/pos/license");
-    await license.saveLocalActivation();
+    await license.saveLocalActivation("4826");
+    expect(storage.get("orangepos_activated")).toBe("true");
+    expect(storage.get("orangepos_machine_code")).toBe("4826");
+    expect(storage.get("orangepos_activated_at")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(await license.hasLocalActivation()).toBe(true);
     vi.resetModules();
     const relaunchedLicense = await import("../lib/pos/license");
-    expect(await relaunchedLicense.hasLocalActivation()).toBe(false);
-    await relaunchedLicense.markLocalStoreSetupComplete();
     expect(await relaunchedLicense.hasLocalActivation()).toBe(true);
+    expect(await relaunchedLicense.clearTemporaryLocalActivation()).toBe(false);
+    expect(storage.get("orangepos_activated")).toBe("true");
   });
 
   it("migrates existing activation markers without forcing existing users through setup again", async () => {
     const license = await import("../lib/pos/license");
     storage.set("orangepos-license-activated-v1", "activated");
     expect(await license.hasLocalActivation()).toBe(true);
+    expect(storage.get("orangepos_activated")).toBe("true");
     expect(storage.get("orangepos-license-activation-mode-v1")).toBe("configured");
   });
 });

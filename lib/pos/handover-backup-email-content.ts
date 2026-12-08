@@ -41,6 +41,8 @@ export function buildHandoverBackupEmailBody(
     `開班備用金：${money(shift.openingCash)}`,
     `現金退款／支出：${money(shift.cashRefunds)}`,
     `錢箱應有現金：${money(shift.expectedCash)}`,
+    `實際點鈔金額：${money(shift.cashCounted)}`,
+    `現金短溢差額：${shift.cashDifference == null ? "未記錄" : `${shift.cashDifference >= 0 ? "+" : "-"}${money(Math.abs(shift.cashDifference))}`}`,
     "",
     "[ 當班人員出勤紀錄 ]",
     ...(attendanceDetails.length

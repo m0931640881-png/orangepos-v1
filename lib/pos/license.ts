@@ -3,12 +3,17 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export { getAuthorizationDateLabel, getDateAuthorizationCode } from "./license-code";
 
-const ACTIVATION_KEY = "orangepos-license-activated-v1";
+const ACTIVATION_KEY = "orangepos_activated";
+const LEGACY_ACTIVATION_KEY = "orangepos-license-activated-v1";
 const ACTIVATION_MODE_KEY = "orangepos-license-activation-mode-v1";
 const STORE_SETUP_KEY = "orangepos-store-setup-complete-v1";
+const MACHINE_CODE_KEY = "orangepos_machine_code";
+const ACTIVATED_AT_KEY = "orangepos_activated_at";
+const ACTIVATION_RECORD_KEY = "orangepos_activation_record_v1";
 let activationGrantedForCurrentProcess = false;
 type LocalActivationListener = (active: boolean) => void;
 const localActivationListeners = new Set<LocalActivationListener>();
+type ActivationValue = [string, string];
 
 export function subscribeLocalActivation(listener: LocalActivationListener): () => void {
   localActivationListeners.add(listener);
@@ -24,24 +29,33 @@ function browserStorage(): Storage | null {
   try { return window.localStorage ?? null; } catch { return null; }
 }
 
+async function getStoredValue(key: string): Promise<string | null> {
+  if (Platform.OS === "web") return browserStorage()?.getItem(key) ?? null;
+  return AsyncStorage.getItem(key);
+}
+
+async function setStoredValues(entries: ActivationValue[]): Promise<void> {
+  if (Platform.OS === "web") {
+    const storage = browserStorage();
+    if (!storage) throw new Error("目前無法使用瀏覽器本機儲存。");
+    for (const [key, value] of entries) storage.setItem(key, value);
+    return;
+  }
+  await AsyncStorage.multiSet(entries);
+}
+
 export async function hasLocalActivation(): Promise<boolean> {
   try {
-    const value = Platform.OS === "web"
-      ? browserStorage()?.getItem(ACTIVATION_KEY)
-      : await AsyncStorage.getItem(ACTIVATION_KEY);
-    if (value !== "activated") return false;
-    const storage = browserStorage();
-    const [setup, mode] = Platform.OS === "web"
-      ? [storage?.getItem(STORE_SETUP_KEY) ?? null, storage?.getItem(ACTIVATION_MODE_KEY) ?? null]
-      : await Promise.all([AsyncStorage.getItem(STORE_SETUP_KEY), AsyncStorage.getItem(ACTIVATION_MODE_KEY)]);
-    if (setup === "complete" || mode === "configured") {
+    const value = await getStoredValue(ACTIVATION_KEY);
+    if (value === "true") {
       activationGrantedForCurrentProcess = true;
       return true;
     }
-    if (mode === "temporary") return activationGrantedForCurrentProcess;
-    // Preserve existing installations that predate the temporary-session marker.
-    if (Platform.OS === "web") storage?.setItem(ACTIVATION_MODE_KEY, "configured");
-    else await AsyncStorage.setItem(ACTIVATION_MODE_KEY, "configured");
+
+    // Upgrade installations that stored only the original activation marker.
+    const legacyValue = await getStoredValue(LEGACY_ACTIVATION_KEY);
+    if (legacyValue !== "activated") return false;
+    await setStoredValues([[ACTIVATION_KEY, "true"], [ACTIVATION_MODE_KEY, "configured"]]);
     activationGrantedForCurrentProcess = true;
     return true;
   } catch {
@@ -49,50 +63,53 @@ export async function hasLocalActivation(): Promise<boolean> {
   }
 }
 
-export async function saveLocalActivation(): Promise<void> {
-  if (Platform.OS === "web") {
-    const storage = browserStorage();
-    if (!storage) throw new Error("目前無法使用瀏覽器本機儲存。");
-    storage.setItem(ACTIVATION_KEY, "activated");
-    storage.setItem(ACTIVATION_MODE_KEY, storage.getItem(STORE_SETUP_KEY) === "complete" ? "configured" : "temporary");
-    activationGrantedForCurrentProcess = true;
-    publishLocalActivation(true);
-    return;
-  }
-  const setup = await AsyncStorage.getItem(STORE_SETUP_KEY);
-  await AsyncStorage.multiSet([[ACTIVATION_KEY, "activated"], [ACTIVATION_MODE_KEY, setup === "complete" ? "configured" : "temporary"]]);
+/** Persist a successful primary-code activation before the gate is dismissed. */
+export async function saveLocalActivation(machineCode: string): Promise<void> {
+  const normalizedMachineCode = machineCode.trim();
+  if (!normalizedMachineCode) throw new Error("無法保存空白申請碼。");
+  const activatedAt = new Date().toISOString();
+  const activationRecord = JSON.stringify({ machineCode: normalizedMachineCode, activatedAt });
+  await setStoredValues([
+    [ACTIVATION_KEY, "true"],
+    [MACHINE_CODE_KEY, normalizedMachineCode],
+    [ACTIVATED_AT_KEY, activatedAt],
+    [ACTIVATION_RECORD_KEY, activationRecord],
+    // Keep the old marker for downgrade compatibility; current reads use the permanent key above.
+    [LEGACY_ACTIVATION_KEY, "activated"],
+    [ACTIVATION_MODE_KEY, "configured"],
+  ]);
   activationGrantedForCurrentProcess = true;
   publishLocalActivation(true);
 }
 
-/** Revoke only an unfinished, temporary authorization session; configured stores stay activated. */
+/** A permanently activated installation cannot be revoked by temporary-session cleanup. */
 export async function clearTemporaryLocalActivation(): Promise<boolean> {
-  if (Platform.OS === "web") {
-    const storage = browserStorage();
-    if (!storage || storage.getItem(STORE_SETUP_KEY) === "complete" || storage.getItem(ACTIVATION_KEY) !== "activated") return false;
-    storage.removeItem(ACTIVATION_KEY);
-    storage.removeItem(ACTIVATION_MODE_KEY);
-  } else {
-    const [setup, mode] = await Promise.all([AsyncStorage.getItem(STORE_SETUP_KEY), AsyncStorage.getItem(ACTIVATION_MODE_KEY)]);
-    if (setup === "complete" || mode === null) return false;
-    await AsyncStorage.multiRemove([ACTIVATION_KEY, ACTIVATION_MODE_KEY]);
+  try {
+    if (await getStoredValue(ACTIVATION_KEY) === "true") return false;
+    const [setup, legacyValue, mode] = await Promise.all([
+      getStoredValue(STORE_SETUP_KEY),
+      getStoredValue(LEGACY_ACTIVATION_KEY),
+      getStoredValue(ACTIVATION_MODE_KEY),
+    ]);
+    if (setup === "complete" || legacyValue !== "activated" || mode === null) return false;
+    if (Platform.OS === "web") {
+      const storage = browserStorage();
+      if (!storage) return false;
+      storage.removeItem(LEGACY_ACTIVATION_KEY);
+      storage.removeItem(ACTIVATION_MODE_KEY);
+    } else {
+      await AsyncStorage.multiRemove([LEGACY_ACTIVATION_KEY, ACTIVATION_MODE_KEY]);
+    }
+    activationGrantedForCurrentProcess = false;
+    publishLocalActivation(false);
+    return true;
+  } catch {
+    return false;
   }
-  activationGrantedForCurrentProcess = false;
-  publishLocalActivation(false);
-  return true;
 }
 
 export async function markLocalStoreSetupComplete(): Promise<void> {
-  if (Platform.OS === "web") {
-    const storage = browserStorage();
-    if (!storage) throw new Error("本機設定無法保存。");
-    storage.setItem(STORE_SETUP_KEY, "complete");
-    storage.setItem(ACTIVATION_MODE_KEY, "configured");
-    activationGrantedForCurrentProcess = true;
-    publishLocalActivation(true);
-    return;
-  }
-  await AsyncStorage.multiSet([[STORE_SETUP_KEY, "complete"], [ACTIVATION_MODE_KEY, "configured"]]);
+  await setStoredValues([[STORE_SETUP_KEY, "complete"], [ACTIVATION_MODE_KEY, "configured"]]);
   activationGrantedForCurrentProcess = true;
   publishLocalActivation(true);
 }

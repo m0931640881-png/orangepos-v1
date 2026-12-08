@@ -14,6 +14,7 @@ export function LicenseGate({ children }: Props) {
   const [today, setToday] = useState(() => new Date());
   const [code, setCode] = useState("");
   const [machineCode, setMachineCode] = useState("");
+  const [machineCodeReady, setMachineCodeReady] = useState(false);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -21,7 +22,13 @@ export function LicenseGate({ children }: Props) {
     if (isPublicLicenseRoute()) return;
     let mounted = true;
     const unsubscribe = subscribeLocalActivation(setActive);
-    void Promise.all([hasLocalActivation(), getMachineCode()]).then(([value, machine]) => { if (mounted) { setActive(value); setMachineCode(machine); } }).catch(() => { if (mounted) setActive(false); });
+    void hasLocalActivation()
+      .then((value) => { if (mounted) setActive(value); })
+      .catch(() => { if (mounted) setActive(false); });
+    void getMachineCode()
+      .then((machine) => { if (mounted) setMachineCode(machine); })
+      .catch(() => { if (mounted) setMessage("無法讀取本機申請碼，請檢查裝置儲存空間後重試。"); })
+      .finally(() => { if (mounted) setMachineCodeReady(true); });
     const timer = setInterval(() => setToday(new Date()), 60_000);
     return () => { mounted = false; unsubscribe(); clearInterval(timer); };
   }, []);
@@ -37,7 +44,7 @@ export function LicenseGate({ children }: Props) {
     setSaving(true);
     setMessage("");
     try {
-      await saveLocalActivation();
+      await saveLocalActivation(machineCode);
       setActive(true);
     } catch {
       setMessage("無法將啟用狀態保存於本機，請檢查裝置儲存空間後重試。");
@@ -47,7 +54,7 @@ export function LicenseGate({ children }: Props) {
   };
 
   if (active === true) return <>{children}</>;
-  if (active === null) return <View style={s.screen}><ActivityIndicator color="#F15A24" /></View>;
+  if (active === null || (active === false && !machineCodeReady)) return <View style={s.screen}><ActivityIndicator color="#F15A24" /></View>;
 
   return <View style={s.screen}>
     <View style={s.card}>
@@ -67,7 +74,7 @@ export function LicenseGate({ children }: Props) {
       />
       <Text style={s.footer}>申請碼：{machineCode}</Text>
       {!!message && <Text accessibilityLiveRegion="polite" style={s.error}>{message}</Text>}
-      <FeedbackPressable accessibilityRole="button" disabled={saving || !code} onPress={() => void activate()} style={[s.button, (saving || !code) && s.buttonDisabled]}>
+      <FeedbackPressable accessibilityRole="button" disabled={saving || !code || !machineCode} onPress={() => void activate()} style={[s.button, (saving || !code || !machineCode) && s.buttonDisabled]}>
         {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>啟用 POS</Text>}
       </FeedbackPressable>
     </View>

@@ -179,6 +179,15 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     );
   });
 
+  it("列印錢箱實點金額與現金短溢差額", () => {
+    const report = { ...createShiftReportSample(), cashCounted: 10_250, cashDifference: -50 };
+    const decoded = decodeBig5(buildShiftReport(report));
+    expect(decoded).toContain("實際點鈔金額");
+    expect(decoded).toContain("$10,250");
+    expect(decoded).toContain("現金短溢差額");
+    expect(decoded).toContain("-$50");
+  });
+
   it("依動態付款方式與訂單來源陣列逐項列印", () => {
     const report = createShiftReportSample();
     report.paymentMethods.push({ name: "行動支付", count: 2, amount: 540 });

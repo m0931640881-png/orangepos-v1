@@ -204,12 +204,12 @@ const row = (left: string, right: string) => {
 const money = (value: number) => `$${Math.round(value).toLocaleString("zh-TW")}`;
 const dateLabel = (date: Date) => `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, "0")}/${String(date.getDate()).padStart(2, "0")}`;
 
-export function formatPayrollSlip(summary: PayrollSummary, merchantName: string): Uint8Array {
+export function formatPayrollSlip(summary: PayrollSummary, merchantName: string, title = "【員工薪資明細單】"): Uint8Array {
   const center = (text: string) => `${ESC}a\x01${fit(clean(text), 42)}\n${ESC}a\x00`;
   const lines = [
     `${ESC}@${GS}!\x00${ESC}E\x01`,
     center(clean(merchantName) || "橘點 POS"),
-    center("【員工薪資明細單】"),
+    center(title),
     `${ESC}a\x00期間：${dateLabel(summary.startDate)} 至 ${dateLabel(summary.endDate)}\n`,
     `姓名：${fit(clean(summary.employee.name), 34)}\n`,
     `工號：${fit(clean(summary.employee.employeeNumber), 34)}\n`,
@@ -242,9 +242,9 @@ export function formatPayrollSlip(summary: PayrollSummary, merchantName: string)
   return Uint8Array.from(encodeBig5(lines.join("")));
 }
 
-export function formatPayrollEmail(summary: PayrollSummary, merchantName: string) {
+export function formatPayrollEmail(summary: PayrollSummary, merchantName: string, termination = false) {
   const month = `${summary.startDate.getFullYear()}年${String(summary.startDate.getMonth() + 1).padStart(2, "0")}月`;
-  const subject = `【${clean(merchantName) || "橘點小館"}】${month} 薪資明細單 - ${clean(summary.employee.name)}`;
+  const subject = `【${clean(merchantName) || "橘點小館"}】${month} ${termination ? "離職薪資明細單" : "薪資明細單"} - ${clean(summary.employee.name)}`;
   const body = [
     subject,
     "",

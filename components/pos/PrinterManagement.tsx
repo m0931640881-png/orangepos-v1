@@ -29,6 +29,10 @@ import {
   type PrinterHealthTone,
 } from "@/lib/pos/printer-health-status";
 import {
+  resolvePrinterProfileEndpoint,
+  resolveTemporaryDelegateTarget,
+} from "@/lib/pos/printer-routing";
+import {
   getPairedBluetoothDevices,
   printPrinterBatch,
   requestUsbPermission,
@@ -51,6 +55,8 @@ type Props = {
   pickupTicketPrinterId?: string;
   skipDineInPickupTicket?: boolean;
   skipDineInProductLabels?: boolean;
+  autoOpenCashDrawer?: boolean;
+  onSaveAutoOpenCashDrawer: (enabled: boolean) => Promise<void>;
   onSaveDineInPrintSettings: (skipPickupTicket: boolean, skipProductLabels: boolean) => Promise<void>;
   onSavePickupTicketSettings: (enabled: boolean, printerId: string) => Promise<void>;
 };
@@ -205,6 +211,7 @@ function createTestJob(
       note: "少冰，甜度微糖",
       received: 200,
       change: 50,
+      subtotal: 150,
       totalAmount: 150,
       storeName: merchantProfile?.businessName?.trim() || "橘點小館",
       storePhone: merchantProfile?.phone?.trim() || "02-12345678",
@@ -261,6 +268,8 @@ export function PrinterManagement({
   pickupTicketPrinterId,
   skipDineInPickupTicket: skipDineInPickupTicketProp,
   skipDineInProductLabels: skipDineInProductLabelsProp,
+  autoOpenCashDrawer: autoOpenCashDrawerProp,
+  onSaveAutoOpenCashDrawer,
   onSaveDineInPrintSettings,
   onSavePickupTicketSettings,
 }: Props) {
@@ -277,6 +286,7 @@ export function PrinterManagement({
   const [pickupTicketProfileId, setPickupTicketProfileId] = useState(pickupTicketPrinterId ?? "");
   const [dineInNoTicketEnabled, setDineInNoTicketEnabled] = useState(skipDineInPickupTicketProp === true);
   const [dineInNoLabelsEnabled, setDineInNoLabelsEnabled] = useState(skipDineInProductLabelsProp === true);
+  const [autoOpenCashDrawerEnabled, setAutoOpenCashDrawerEnabled] = useState(autoOpenCashDrawerProp !== false);
   const [columnPreset, setColumnPreset] = useState<EscPosFontSize>("standard");
   useEffect(() => {
     setPickupTicketEnabled(pickupTicketAutoPrint !== false);
@@ -290,9 +300,21 @@ export function PrinterManagement({
   useEffect(() => {
     setDineInNoLabelsEnabled(skipDineInProductLabelsProp === true);
   }, [skipDineInProductLabelsProp]);
+  useEffect(() => { setAutoOpenCashDrawerEnabled(autoOpenCashDrawerProp !== false); }, [autoOpenCashDrawerProp]);
   const enabledEscPosProfiles = profiles.filter(
     (profile) => profile.enabled !== false && profile.mode === "escpos",
   );
+  const draftDelegateTarget = draft
+    ? resolveTemporaryDelegateTarget(draft, profiles)
+    : undefined;
+  const eligibleDraftDelegateTargets = draft
+    ? profiles.filter(
+        (profile) =>
+          profile.id !== draft.id &&
+          profile.enabled !== false &&
+          profile.mode === draft.mode,
+      )
+    : [];
   const selectedPickupTicketProfile = enabledEscPosProfiles.find(
     (profile) => profile.id === pickupTicketProfileId,
   );
@@ -368,6 +390,12 @@ export function PrinterManagement({
     } finally {
       setBusy(false);
     }
+  };
+  const saveAutoOpenCashDrawer = async (enabled: boolean) => {
+    setBusy(true); setNotice("");
+    try { await onSaveAutoOpenCashDrawer(enabled); setAutoOpenCashDrawerEnabled(enabled); setNotice(`收現金結帳自動彈開錢箱已${enabled ? "開啟" : "關閉"}。`); }
+    catch (error) { fail(error); }
+    finally { setBusy(false); }
   };
   const savePickupTicketSettings = async (enabled: boolean, printerId: string) => {
     setBusy(true);
@@ -543,20 +571,24 @@ export function PrinterManagement({
         throw new Error(
           "原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。",
         );
-      if (profile.connection === "network") {
-        if (!profile.host?.trim()) throw new Error("尚未設定印表機 IP 位址。");
-      } else if (profile.connection === "bluetooth-spp") {
-        if (!profile.bluetoothAddress)
+      const routedProfile = resolvePrinterProfileEndpoint(profile, profiles);
+      if (routedProfile.connection === "network") {
+        if (!routedProfile.host?.trim()) throw new Error("尚未設定印表機 IP 位址。");
+        const port = routedProfile.port ?? 9100;
+        if (!Number.isInteger(port) || port < 1 || port > 65535)
+          throw new Error("TCP Port 必須介於 1–65535。");
+      } else if (routedProfile.connection === "bluetooth-spp") {
+        if (!routedProfile.bluetoothAddress)
           throw new Error("尚未選擇已配對的藍牙設備，請先編輯設定並列出設備。");
       } else {
-        if (!profile.usbDeviceId)
+        if (!routedProfile.usbDeviceId)
           throw new Error(
             "尚未選擇 USB 設備並授予權限，請先編輯設定並掃描設備。",
           );
       }
       setBusy(true);
       const result = (
-        await printPrinterBatch([createTestJob(profile, merchantProfile)])
+        await printPrinterBatch([createTestJob(routedProfile, merchantProfile)])
       )[0];
       if (!result?.success)
         throw new Error(
@@ -586,16 +618,20 @@ export function PrinterManagement({
     try {
       if (Platform.OS !== "android")
         throw new Error("原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。");
-      if (profile.connection === "network") {
-        if (!profile.host?.trim()) throw new Error("所選出單機尚未設定 IP 位址。");
-      } else if (profile.connection === "bluetooth-spp") {
-        if (!profile.bluetoothAddress)
+      const routedProfile = resolvePrinterProfileEndpoint(profile, profiles);
+      if (routedProfile.connection === "network") {
+        if (!routedProfile.host?.trim()) throw new Error("所選出單機尚未設定 IP 位址。");
+        const port = routedProfile.port ?? 9100;
+        if (!Number.isInteger(port) || port < 1 || port > 65535)
+          throw new Error("TCP Port 必須介於 1–65535。");
+      } else if (routedProfile.connection === "bluetooth-spp") {
+        if (!routedProfile.bluetoothAddress)
           throw new Error("所選出單機尚未選擇已配對的藍牙設備。");
-      } else if (!profile.usbDeviceId) {
+      } else if (!routedProfile.usbDeviceId) {
         throw new Error("所選出單機尚未選擇 USB 設備並授予權限。");
       }
       setBusy(true);
-      const job = createPickupTicketTestJob(profile, merchantProfile);
+      const job = createPickupTicketTestJob(routedProfile, merchantProfile);
       const result = (await printPrinterBatch([job]))[0];
       if (!result?.success)
         throw new Error(result?.error ?? "叫號單測試列印傳輸失敗，沒有收到原生模組結果。");
@@ -613,7 +649,11 @@ export function PrinterManagement({
   };
   const saveDraft = async () => {
     if (!draft) return;
-    const validationError = getPrinterProfileValidationError(draft, pickupTicketPrinterId);
+    const validationError = getPrinterProfileValidationError(
+      draft,
+      pickupTicketPrinterId,
+      Boolean(draftDelegateTarget),
+    );
     if (validationError) {
       setNotice(validationError);
       if (Platform.OS === "web" && typeof window !== "undefined") window.alert(validationError);
@@ -621,6 +661,7 @@ export function PrinterManagement({
       return;
     }
     if (
+      !draftDelegateTarget &&
       draft.connection === "network" &&
       (!Number.isInteger(draft.port ?? 9100) ||
         (draft.port ?? 9100) < 1 ||
@@ -699,6 +740,7 @@ export function PrinterManagement({
     try {
       const item: PrinterProfile = {
         ...draft,
+        temporaryDelegateToId: draftDelegateTarget?.id,
         name: draft.name.trim(),
         enabled: draft.enabled !== false,
         printFullOrder: draft.printFullOrder === true,
@@ -1102,18 +1144,31 @@ export function PrinterManagement({
           )}
           {btn("匯出設定檔", () => void exportProfiles(), false, busy)}
           {btn("匯入設定檔", () => void importProfiles(), false, busy)}
-          {btn(
-            "＋ 新增",
-            () => {
-              setNotice("");
-              setDevices([]);
-              setNumericText({});
-              setDraft(initial());
-            },
-            true,
-          )}
         </View>
       </View>
+      <FeedbackPressable
+        accessibilityRole="button"
+        accessibilityLabel="新增打印機"
+        disabled={busy}
+        onPress={() => {
+          setNotice("");
+          setDevices([]);
+          setNumericText({});
+          setDraft(initial());
+        }}
+        style={{
+          minHeight: 46,
+          width: "100%",
+          alignSelf: "stretch",
+          borderRadius: 9,
+          backgroundColor: C.orange,
+          justifyContent: "center",
+          alignItems: "center",
+          opacity: busy ? 0.55 : 1,
+      }}
+      >
+        <Text style={{ color: "white", fontWeight: "900", fontSize: 14 }}>＋ 新增</Text>
+      </FeedbackPressable>
       <View
         style={{
           padding: 12,
@@ -1131,6 +1186,10 @@ export function PrinterManagement({
           <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>
             結帳時自動列印取餐號碼單；僅可指定已啟用的 ESC/POS 出單機。
           </Text>
+        </View>
+        <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>收現金結帳時自動彈開錢箱</Text>
+          <Switch accessibilityRole="switch" accessibilityLabel="收現金結帳時自動彈開錢箱" value={autoOpenCashDrawerEnabled} disabled={busy} onValueChange={(enabled) => void saveAutoOpenCashDrawer(enabled)} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={autoOpenCashDrawerEnabled ? C.orange : "#F4F3F1"} />
         </View>
         <View
           style={{
@@ -1530,49 +1589,91 @@ export function PrinterManagement({
               )}
             </View>
           )}
-          {option(
-            "連線方式",
-            draft.connection,
-            ["network", "bluetooth-spp", "usb"] as const,
-            {
-              network: "網口 TCP/IP",
-              "bluetooth-spp": "藍牙已配對設備",
-              usb: "USB Host",
-            },
-            (connection: PrinterConnection) => {
-              patch({ connection });
-              setDevices([]);
-            },
-          )}
-          {draft.connection === "network" ? (
-            <View
-              style={{
-                width: "100%",
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
-              }}
-            >
-              {field("印表機區網 IP", draft.host ?? "", (host) =>
-                patch({ host }),
-              )}
-              {field(
-                "Port（預設 9100）",
-                String(draft.port ?? 9100),
-                (v) => patch({ port: Number(v) || 9100 }),
-                true,
-              )}
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
+              臨時代印設備
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {[{ id: "", name: "不轉派" }, ...eligibleDraftDelegateTargets.map((target) => ({ id: target.id, name: target.name }))].map((target) => {
+                const selected = target.id
+                  ? draftDelegateTarget?.id === target.id
+                  : !draftDelegateTarget;
+                return (
+                  <FeedbackPressable
+                    key={target.id || "no-delegate"}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    onPress={() => patch({ temporaryDelegateToId: target.id || undefined })}
+                    style={{
+                      minHeight: 38,
+                      justifyContent: "center",
+                      paddingHorizontal: 10,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: selected ? C.orange : C.line,
+                      backgroundColor: selected ? C.pale : "white",
+                    }}
+                  >
+                    <Text style={{ color: selected ? C.orange : C.ink, fontSize: 10, fontWeight: "800" }}>
+                      {target.name}
+                    </Text>
+                  </FeedbackPressable>
+                );
+              })}
             </View>
-          ) : (
-            transportPicker
-          )}
-          <PrinterHealthIndicator
-            connection={draft.connection}
-            result={health[draft.id]}
-          />
-          <Text style={{ color: C.muted, fontSize: 9 }}>
-            一鍵檢查會包含目前啟用的設備與這筆編輯中的設定；檢查不會送出列印資料。
-          </Text>
+            {draftDelegateTarget ? (
+              <Text style={{ color: C.green, fontSize: 10, fontWeight: "700" }}>
+                已設定由【{draftDelegateTarget.name}】代印，將直接使用該設備的連線設定，無需重複選擇藍牙或 USB
+              </Text>
+            ) : null}
+          </View>
+          {!draftDelegateTarget ? (
+            <>
+              {option(
+                "連線方式",
+                draft.connection,
+                ["network", "bluetooth-spp", "usb"] as const,
+                {
+                  network: "網口 TCP/IP",
+                  "bluetooth-spp": "藍牙已配對設備",
+                  usb: "USB Host",
+                },
+                (connection: PrinterConnection) => {
+                  patch({ connection });
+                  setDevices([]);
+                },
+              )}
+              {draft.connection === "network" ? (
+                <View
+                  style={{
+                    width: "100%",
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    gap: 8,
+                  }}
+                >
+                  {field("印表機區網 IP", draft.host ?? "", (host) =>
+                    patch({ host }),
+                  )}
+                  {field(
+                    "Port（預設 9100）",
+                    String(draft.port ?? 9100),
+                    (v) => patch({ port: Number(v) || 9100 }),
+                    true,
+                  )}
+                </View>
+              ) : (
+                transportPicker
+              )}
+              <PrinterHealthIndicator
+                connection={draft.connection}
+                result={health[draft.id]}
+              />
+              <Text style={{ color: C.muted, fontSize: 9 }}>
+                一鍵檢查會包含目前啟用的設備與這筆編輯中的設定；檢查不會送出列印資料。
+              </Text>
+            </>
+          ) : null}
           <View
             style={{
               borderWidth: 1,

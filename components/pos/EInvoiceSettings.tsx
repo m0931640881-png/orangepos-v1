@@ -1,8 +1,9 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
 import { EInvoicePrintView } from "@/components/pos/EInvoicePrintView";
+import { createEmptyEInvoiceCredentials, loadEInvoiceCredentials, saveEInvoiceCredentials, type EInvoiceCredentialStore } from "@/lib/pos/einvoice-credentials";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", red: "#A9472A", green: "#3B8D65" };
 
@@ -20,6 +21,10 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
   const [profileNotice, setProfileNotice] = useState("");
   const [donationCodesText, setDonationCodesText] = useState("");
   const [donationCodeNotice, setDonationCodeNotice] = useState("");
+  const [apiCredentials, setApiCredentials] = useState<EInvoiceCredentialStore>(createEmptyEInvoiceCredentials);
+  const [credentialsLoaded, setCredentialsLoaded] = useState(false);
+  const [credentialNotice, setCredentialNotice] = useState("");
+  const credentialWriteQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     setProfileDraft(merchantProfile);
@@ -30,7 +35,41 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     setDonationCodesText((settings.donationCodes ?? []).map(({ label, code }) => `${label},${code}`).join("\n"));
   }, [settings.donationCodes]);
 
+  useEffect(() => {
+    let active = true;
+    void loadEInvoiceCredentials().then((stored) => {
+      if (active) setApiCredentials(stored);
+    }).catch(() => {
+      if (active) setCredentialNotice("無法讀取本機 API 憑證；請稍後重試。憑證不會寫入整機備份。");
+    }).finally(() => {
+      if (active) setCredentialsLoaded(true);
+    });
+    return () => { active = false; };
+  }, []);
+
   const updateInvoice = (patch: Partial<ElectronicInvoiceSettings>) => onSettingsChange({ ...settings, ...patch });
+  const persistApiCredentials = (next: EInvoiceCredentialStore) => {
+    if (!credentialsLoaded) return;
+    setApiCredentials(next);
+    setCredentialNotice("正在保存本機憑證…");
+    credentialWriteQueue.current = credentialWriteQueue.current.catch(() => undefined).then(() => saveEInvoiceCredentials(next));
+    void credentialWriteQueue.current.then(
+      () => setCredentialNotice("API 憑證已保存至本機。"),
+      () => setCredentialNotice("API 憑證保存失敗，請再修改一次欄位重試。"),
+    );
+  };
+  const updateEcpayCredential = (field: "merchantId" | "hashKey" | "hashIV", value: string) => {
+    const environment = settings.environment;
+    persistApiCredentials({ ...apiCredentials, ecpay: { ...apiCredentials.ecpay, [environment]: { ...apiCredentials.ecpay[environment], [field]: value } } });
+  };
+  const updateAmegoCredential = (field: "sellerTaxId" | "appKey", value: string) => {
+    const environment = settings.environment;
+    persistApiCredentials({ ...apiCredentials, amego: { ...apiCredentials.amego, [environment]: { ...apiCredentials.amego[environment], [field]: value } } });
+  };
+  const selectProvider = (integrationMode: "none" | "ecpay" | "amego") => updateInvoice({
+    integrationMode,
+    providerName: integrationMode === "ecpay" ? "綠界（ECPay）" : integrationMode === "amego" ? "光貿（AMEGO）" : "",
+  });
   const saveProfile = async () => {
     setSavingProfile(true);
     setProfileNotice("");
@@ -73,18 +112,28 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     </View>
 
     <Section title="服務商與環境" detail="僅記錄服務商識別及環境選擇，不會因此建立連線。">
-      <ChoiceRow label="串接方式" value={settings.integrationMode} options={[
-        { value: "none", label: "未設定" }, { value: "service-center", label: "加值服務中心" }, { value: "turnkey", label: "自行 Turnkey" },
-      ]} onChange={(integrationMode) => updateInvoice({ integrationMode })} />
-      <Field label="電子發票服務商名稱" value={settings.providerName} onChangeText={(providerName) => updateInvoice({ providerName })} placeholder="尚未選擇可留空" />
+      <ChoiceRow label="服務商" value={settings.integrationMode === "ecpay" || settings.integrationMode === "amego" ? settings.integrationMode : "none"} options={[
+        { value: "none", label: "未設定" }, { value: "ecpay", label: "綠界（ECPay）" }, { value: "amego", label: "光貿（AMEGO）" },
+      ]} onChange={selectProvider} />
       <ChoiceRow label="服務環境" value={settings.environment} options={[
         { value: "test", label: "測試環境" }, { value: "production", label: "正式環境" },
       ]} onChange={(environment) => updateInvoice({ environment })} />
       {settings.environment === "production" && <Text style={styles.productionWarning}>已選正式環境，但目前沒有服務商介接；不會傳送任何正式交易或開立發票。</Text>}
-      <View style={styles.credentialNote}>
-        <Text style={styles.subTitle}>服務商帳號／API 憑證</Text>
-        <Text style={styles.note}>目前尚未提供通用憑證輸入欄，避免套用錯誤的服務商欄位或將敏感資料存入一般設定／備份。待服務商和正式規格確認後，再依其方式加入安全設定；請勿把金鑰、密碼或私鑰貼在聊天中。</Text>
-      </View>
+      {settings.integrationMode === "ecpay" && <View style={styles.credentialFields}>
+        <Text style={styles.subTitle}>綠界 API 憑證（{settings.environment === "test" ? "測試" : "正式"}環境）</Text>
+        <Field label="特店編號（MerchantID）" value={apiCredentials.ecpay[settings.environment].merchantId} onChangeText={(value) => updateEcpayCredential("merchantId", value)} placeholder="請輸入 MerchantID" editable={credentialsLoaded} />
+        <Field label="HashKey" value={apiCredentials.ecpay[settings.environment].hashKey} onChangeText={(value) => updateEcpayCredential("hashKey", value)} placeholder="請輸入 HashKey" secureTextEntry editable={credentialsLoaded} />
+        <Field label="HashIV" value={apiCredentials.ecpay[settings.environment].hashIV} onChangeText={(value) => updateEcpayCredential("hashIV", value)} placeholder="請輸入 HashIV" secureTextEntry editable={credentialsLoaded} />
+        <Text style={styles.note}>憑證分別保存在此裝置的測試／正式環境 AsyncStorage，不會寫入 POS 訂單資料或 USB 整機備份。</Text>
+        {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
+      </View>}
+      {settings.integrationMode === "amego" && <View style={styles.credentialFields}>
+        <Text style={styles.subTitle}>光貿 API 憑證（{settings.environment === "test" ? "測試" : "正式"}環境）</Text>
+        <Field label="賣方統一編號（Invoice Tax ID）" value={apiCredentials.amego[settings.environment].sellerTaxId} onChangeText={(value) => updateAmegoCredential("sellerTaxId", value)} placeholder="請輸入賣方統一編號" keyboardType="numeric" editable={credentialsLoaded} />
+        <Field label="APP Key（API 密鑰）" value={apiCredentials.amego[settings.environment].appKey} onChangeText={(value) => updateAmegoCredential("appKey", value)} placeholder="請輸入 APP Key" secureTextEntry editable={credentialsLoaded} />
+        <Text style={styles.note}>憑證分別保存在此裝置的測試／正式環境 AsyncStorage，不會寫入 POS 訂單資料或 USB 整機備份。</Text>
+        {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
+      </View>}
     </Section>
 
     <Section title="常用愛心碼清單" detail="每行輸入「名稱,代碼」，例如：公益團體,實際核可碼；代碼須由店家向服務商核對。">
@@ -150,8 +199,8 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
   return <View style={styles.controlBlock}><Text style={styles.label}>{label}</Text><View style={styles.choiceRow}>{options.map((option) => <FeedbackPressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[styles.choice, value === option.value && styles.choiceSelected]}><Text style={[styles.choiceText, value === option.value && styles.choiceTextSelected]}>{option.label}</Text></FeedbackPressable>)}</View></View>;
 }
 
-function Field({ label, value, onChangeText, placeholder, keyboardType = "default" }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address" }) {
-  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} style={styles.input} /></View>;
+function Field({ label, value, onChangeText, placeholder, keyboardType = "default", secureTextEntry = false, editable = true }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address"; secureTextEntry?: boolean; editable?: boolean }) {
+  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} secureTextEntry={secureTextEntry} editable={editable} style={[styles.input, !editable && styles.disabled]} /></View>;
 }
 
 
@@ -179,7 +228,7 @@ const styles = StyleSheet.create({
   choiceSelected: { borderColor: C.orange, backgroundColor: C.pale },
   choiceText: { color: C.muted, fontSize: 10, fontWeight: "800" },
   choiceTextSelected: { color: C.orangeDark },
-  credentialNote: { borderRadius: 9, backgroundColor: C.cream, padding: 9, gap: 4 },
+  credentialFields: { borderRadius: 9, backgroundColor: C.cream, padding: 9, gap: 8 },
   subTitle: { color: C.ink, fontSize: 11, fontWeight: "900" },
   note: { color: C.muted, fontSize: 10, lineHeight: 15 },
   productionWarning: { color: C.red, fontSize: 10, lineHeight: 15, fontWeight: "800" },

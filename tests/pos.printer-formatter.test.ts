@@ -29,6 +29,7 @@ const baseJob: PrinterBatchJob = {
     note: "少辣",
     received: 500,
     change: 190,
+    subtotal: 310,
     totalAmount: 310,
     storeName: "橘點餐廳",
     storePhone: "02-12345678",

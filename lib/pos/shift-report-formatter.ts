@@ -28,6 +28,8 @@ export interface ShiftSettlementReport {
   cashSales?: number | null;
   cashRefunds?: number | null;
   expectedCash?: number | null;
+  cashCounted?: number | null;
+  cashDifference?: number | null;
 }
 
 export type ShiftReport = ShiftSettlementReport;
@@ -140,6 +142,11 @@ function formatMoney(value: number | null | undefined): string {
 function formatNegativeMoney(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return `-${formatMoney(Math.abs(value))}`;
+}
+
+function formatSignedMoney(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return `${value >= 0 ? "+" : "-"}${formatMoney(Math.abs(value))}`;
 }
 
 function formatText(value: string | undefined): string {
@@ -269,6 +276,8 @@ export function buildShiftReport(
   pair("＋ 現金銷售收入", formatMoney(report.cashSales));
   pair("－ 現金退款／支出", formatMoney(report.cashRefunds));
   emphasized("錢箱應有現金", formatMoney(report.expectedCash));
+  pair("實際點鈔金額", formatMoney(report.cashCounted));
+  emphasized("現金短溢差額", formatSignedMoney(report.cashDifference));
 
   section("當班人員出勤紀錄");
   if (report.attendanceDetails?.length) {

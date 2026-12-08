@@ -8,6 +8,7 @@ import { emailSalesDocuments } from "@/lib/pos/sales-documents-email";
 import { getDefaultSalesDocumentDateRange, getMaximumSalesDocumentEndDate, localDateStart } from "@/lib/pos/sales-documents-query";
 import { buildSalesDocumentWorkbook, getSalesDocumentEmailBody, getSalesDocumentEmailSubject, getSalesDocumentFileName } from "@/lib/pos/sales-documents-workbook";
 import { lineTotal, money } from "@/lib/pos/types";
+import { orderDiscountAmount, orderPayableTotal } from "@/lib/pos/order-money";
 import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
@@ -32,6 +33,11 @@ const statusColors: Record<OrderStatus, { background: string; text: string }> = 
 function orderTime(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-TW", { hour12: true });
+}
+
+function orderClock(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString("zh-TW", { hour12: false, hour: "2-digit", minute: "2-digit" });
 }
 
 function quantityCount(order: Order) {
@@ -194,19 +200,19 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
         if (!page.orders.length) break;
       } while (offset < exportTotal);
 
-      const rows: (string | number)[][] = [["交易時間", "訂單編號", "訂單狀態", "用餐方式", "桌號", "電話", "取餐號", "來源", "商品名稱", "數量", "商品單價", "客製內容", "品項小計", "訂單總額", "付款方式與金額", "備註"]];
+      const rows: (string | number)[][] = [["交易時間", "訂單編號", "訂單狀態", "用餐方式", "桌號", "電話", "取餐號", "來源", "商品名稱", "數量", "商品單價", "客製內容", "品項小計", "原始訂單金額", "整單折扣", "折扣後應收", "付款方式與金額", "備註"]];
       for (const order of exportOrders) {
         const created = new Date(order.createdAt);
         const createdLabel = Number.isFinite(created.getTime()) ? created.toLocaleString("zh-TW", { hour12: false }) : order.createdAt;
         const status = getOrderStatus(order);
         const payments = order.payments.map((payment) => `${payment.method} ${payment.amount}`).join("；");
         if (!order.lines.length) {
-          rows.push([createdLabel, order.number, status, order.mode, order.tableName ?? "", order.phoneNumber ?? "", order.pickupNumber ?? "", order.source === "qr" ? "掃碼" : "前台", "", 0, "", "", 0, order.subtotal, payments, order.note]);
+          rows.push([createdLabel, order.number, status, order.mode, order.tableName ?? "", order.phoneNumber ?? "", order.pickupNumber ?? "", order.source === "qr" ? "掃碼" : "前台", "", 0, "", "", 0, order.subtotal, orderDiscountAmount(order), orderPayableTotal(order), payments, order.note]);
           continue;
         }
         for (const line of order.lines) {
           const choices = line.choices.map((choice) => `${choice.groupName}：${choice.optionName}${choice.quantity > 1 ? ` ×${choice.quantity}` : ""}`).join("；");
-          rows.push([createdLabel, order.number, status, order.mode, order.tableName ?? "", order.phoneNumber ?? "", order.pickupNumber ?? "", order.source === "qr" ? "掃碼" : "前台", line.name, line.quantity, line.unitPrice, choices, lineTotal(line), order.subtotal, payments, order.note]);
+          rows.push([createdLabel, order.number, status, order.mode, order.tableName ?? "", order.phoneNumber ?? "", order.pickupNumber ?? "", order.source === "qr" ? "掃碼" : "前台", line.name, line.quantity, line.unitPrice, choices, lineTotal(line), order.subtotal, orderDiscountAmount(order), orderPayableTotal(order), payments, order.note]);
         }
       }
       const dateStamp = (date: Date) => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
@@ -332,7 +338,8 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
             <Text style={styles.receiptAmount}>{money(lineTotal(line))}</Text>
           </View>)}
           <View style={styles.receiptDivider} />
-          <View style={styles.receiptTotalRow}><Text style={styles.receiptTotalLabel}>訂單金額</Text><Text style={styles.receiptTotal}>{money(selectedOrder.subtotal)}</Text></View>
+          {orderDiscountAmount(selectedOrder) > 0 ? <><View style={styles.receiptTotalRow}><Text style={styles.receiptTotalLabel}>原始金額</Text><Text style={styles.receiptMeta}>{money(selectedOrder.subtotal)}</Text></View><View style={styles.receiptTotalRow}><Text style={styles.receiptTotalLabel}>整單折扣{selectedOrder.discountLabel ? `（${selectedOrder.discountLabel}）` : ""}</Text><Text style={styles.receiptMeta}>−{money(orderDiscountAmount(selectedOrder))}</Text></View></> : null}
+          <View style={styles.receiptTotalRow}><Text style={styles.receiptTotalLabel}>實收應收</Text><Text style={styles.receiptTotal}>{money(orderPayableTotal(selectedOrder))}</Text></View>
           <Text style={styles.receiptMeta}>付款：{selectedOrder.payments.map((payment) => `${payment.method} ${money(payment.amount)}`).join("／") || "無付款紀錄"}</Text>
           <Text style={styles.receiptMeta}>實收 {money(selectedOrder.received)}　找零 {money(selectedOrder.change)}</Text>
           {selectedOrder.note ? <Text style={styles.receiptNote}>備註：{selectedOrder.note}</Text> : null}
@@ -361,7 +368,7 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
             {status === "已結帳" && remaining > 0 ? <FeedbackPressable style={styles.itemReturnButton} onPress={() => askForItemReturn(line.id)}><Text style={styles.itemReturnText}>↩　退貨此品項{remaining > 1 ? `（${remaining} 件）` : ""}</Text></FeedbackPressable> : null}
           </View>;
         })}
-        <View style={styles.totalRow}><Text style={styles.totalLabel}>訂單金額</Text><Text style={styles.totalAmount}>{money(selectedOrder.subtotal)}</Text></View>
+        {orderDiscountAmount(selectedOrder) > 0 ? <View style={styles.paymentRow}><Text style={styles.metaText}>原始金額／整單折扣{selectedOrder.discountLabel ? `（${selectedOrder.discountLabel}）` : ""}</Text><Text style={styles.paymentAmount}>{money(selectedOrder.subtotal)} ／ −{money(orderDiscountAmount(selectedOrder))}</Text></View> : null}<View style={styles.totalRow}><Text style={styles.totalLabel}>折扣後應收</Text><Text style={styles.totalAmount}>{money(orderPayableTotal(selectedOrder))}</Text></View>
         <Text style={styles.sectionTitle}>付款紀錄</Text>
         {selectedOrder.payments.length ? selectedOrder.payments.map((payment, index) => <View key={`${payment.method}-${index}`} style={styles.paymentRow}><Text style={styles.metaText}>{payment.method}</Text><Text style={styles.paymentAmount}>{money(payment.amount)}</Text></View>) : <Text style={styles.metaText}>無付款紀錄</Text>}
         <View style={styles.paymentRow}><Text style={styles.metaText}>實收／找零</Text><Text style={styles.paymentAmount}>{money(selectedOrder.received)} ／ {money(selectedOrder.change)}</Text></View>
@@ -412,24 +419,12 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
     </ScrollView>
     {orders.length ? orders.map((order) => {
       const status = getOrderStatus(order);
-      const canChangeStatus = status === "已結帳";
-      return <View key={order.id} style={styles.salesCard}>
-        <View style={styles.cardHeader}>
-          <View style={styles.orderIcon}><Text style={styles.orderIconText}>▤</Text></View>
-          <View style={styles.headerText}><Text style={styles.orderNumber}>#{order.number}</Text><Text style={styles.metaText}>{orderTime(order.createdAt)} · {orderContext(order)}</Text></View>
-          <StatusBadge status={status}/>
-        </View>
-        <View style={styles.summaryRow}><View style={styles.modeBadge}><Text style={styles.modeText}>{order.mode}</Text></View><Text style={styles.metaText}>{quantityCount(order)} 件商品</Text></View>
-        {order.lines.map((line, index) => { const returned = returnedQuantity(order, line.id); return <View key={`${line.id}-${index}`} style={styles.itemRow}><Text style={styles.itemName}>{line.name} × {line.quantity}{returned ? ` · 已退 ${returned}` : ""}</Text><Text style={styles.itemAmount}>{money(lineTotal(line))}</Text></View>; })}
-        <View style={styles.listTotalRow}><Text style={styles.totalLabel}>訂單金額</Text><Text style={styles.totalAmount}>{money(order.subtotal)}</Text></View>
-        <View style={styles.actionRow}>
-          <ActionButton label="◎　查看詳情" onPress={() => openOrder(order, "details")}/>
-          {canChangeStatus ? <>
-            <ActionButton label="↶　反結帳" tone="danger" onPress={() => { setSelectedOrderId(order.id); askForStatusChange("已反結帳"); }}/>
-          </> : null}
-          <ActionButton label="▣　單據預覽" onPress={() => openOrder(order, "receipt")}/>
-        </View>
-      </View>;
+      const pickup = order.pickupNumber?.trim() || order.number;
+      return <FeedbackPressable key={order.id} accessibilityRole="button" accessibilityLabel={`牌號 ${pickup}，${order.mode}，${orderClock(order.createdAt)}，${quantityCount(order)} 件，${money(orderPayableTotal(order))}，${status}；點擊查看明細與操作`} onPress={() => openOrder(order, "details")} style={styles.salesStrip}>
+        <View style={styles.stripPickup}><Text numberOfLines={1} style={styles.stripPickupText}>牌號 {pickup}</Text></View>
+        <View style={styles.stripMeta}><Text numberOfLines={1} style={styles.stripMode}>{order.mode}</Text><Text style={styles.stripMinor}>{orderClock(order.createdAt)} · {quantityCount(order)} 件</Text></View>
+        <View style={styles.stripTotal}><Text numberOfLines={1} style={styles.stripAmount}>{money(orderPayableTotal(order))}</Text><StatusBadge status={status}/></View>
+      </FeedbackPressable>;
     }) : !queryLoading && !queryError ? <View style={styles.emptyState}><Text style={styles.emptyTitle}>此條件沒有本機單據</Text><Text style={styles.emptyCopy}>{filter === "全部" ? "完成付款後，銷售單據會顯示在這裡；未收款掃碼單請至「掃碼訂單」。" : `目前沒有「${filter}」的銷售單據。未收款 QR 訂單請至「掃碼訂單」處理。`}</Text></View> : null}
     {orders.length < totalOrders ? <FeedbackPressable accessibilityRole="button" disabled={queryLoading} onPress={() => void loadPage(false)} style={[styles.loadMoreButton, queryLoading && styles.disabled]}><Text style={styles.loadMoreText}>{queryLoading ? "載入中…" : `載入更多（${orders.length}／${totalOrders}）`}</Text></FeedbackPressable> : null}
   </View>;
@@ -461,15 +456,22 @@ const styles = StyleSheet.create({
   filterChipActive: { backgroundColor: "#29272A", borderColor: "#29272A" },
   filterText: { color: "#77716C", fontWeight: "800", fontSize: 13 },
   filterTextActive: { color: "white" },
-  salesCard: { backgroundColor: "white", borderWidth: 1, borderColor: "#EAE6E0", borderRadius: 18, padding: 16, marginBottom: 12, gap: 12 },
+  salesStrip: { minHeight: 58, backgroundColor: "white", borderWidth: 1, borderColor: "#EAE6E0", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 6, flexDirection: "row", alignItems: "center", gap: 8 },
+  stripPickup: { minWidth: 96, maxWidth: "31%", justifyContent: "center" },
+  stripPickupText: { color: "#29272A", fontSize: 15, fontWeight: "900" },
+  stripMeta: { flex: 1, minWidth: 0, gap: 2 },
+  stripMode: { color: "#45413E", fontSize: 11, fontWeight: "900" },
+  stripMinor: { color: "#86817D", fontSize: 10 },
+  stripTotal: { alignItems: "flex-end", gap: 3, maxWidth: "34%" },
+  stripAmount: { color: "#CE4B1D", fontSize: 14, fontWeight: "900" },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
   orderIcon: { width: 54, height: 54, borderRadius: 16, backgroundColor: "#FFF0E9", alignItems: "center", justifyContent: "center" },
   orderIconText: { color: "#CE4B1D", fontSize: 26, fontWeight: "700" },
   headerText: { flex: 1, minWidth: 0, gap: 3 },
   orderNumber: { color: "#29272A", fontSize: 19, fontWeight: "900" },
   metaText: { color: "#86817D", fontSize: 12, lineHeight: 18 },
-  statusBadge: { borderRadius: 22, paddingHorizontal: 14, paddingVertical: 9, alignItems: "center", justifyContent: "center" },
-  statusText: { fontSize: 13, fontWeight: "900" },
+  statusBadge: { borderRadius: 22, paddingHorizontal: 8, paddingVertical: 4, alignItems: "center", justifyContent: "center" },
+  statusText: { fontSize: 9, fontWeight: "900" },
   summaryRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 2 },
   modeBadge: { minHeight: 34, paddingHorizontal: 15, borderRadius: 18, backgroundColor: "#F1F1F1", alignItems: "center", justifyContent: "center" },
   modeText: { color: "#45413E", fontSize: 13, fontWeight: "900" },

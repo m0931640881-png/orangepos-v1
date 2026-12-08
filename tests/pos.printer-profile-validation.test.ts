@@ -26,4 +26,27 @@ describe("printer profile required fields", () => {
     expect(getPrinterProfileValidationError(profile({ printFullOrder: false, mode: "tspl" }))).toBeUndefined();
     expect(getPrinterProfileValidationError(profile({ printFullOrder: false, id: "pickup" }), "pickup")).toBeUndefined();
   });
+
+  it("valid delegated profiles may omit their own transport fields but still require name and print purpose", () => {
+    const delegatedNetwork = profile({
+      host: "",
+      port: undefined,
+      printFullOrder: true,
+    });
+    expect(getPrinterProfileValidationError(delegatedNetwork, undefined, true)).toBeUndefined();
+    expect(
+      getPrinterProfileValidationError(
+        profile({ name: " ", host: "", printFullOrder: true }),
+        undefined,
+        true,
+      ),
+    ).toBe("請輸入「打印機名稱」");
+    expect(
+      getPrinterProfileValidationError(
+        profile({ host: "", printFullOrder: false, categoryIds: [] }),
+        undefined,
+        true,
+      ),
+    ).toBe("請至少勾選一項「列印單據用途」");
+  });
 });

@@ -46,6 +46,8 @@ type Props = {
   onHandoverBackup: (request: { record: HandoverRecord; dailyCsvRows: CsvCell[][]; emailSubject: string; emailBody: string; recipients: string[]; sendEmail: boolean }) => Promise<string>;
   onEmailGroupsChange: (groups: EmailRecipientGroups) => void;
   onHandoverComplete?: () => void;
+  openingCashAmount: number;
+  onSaveOpeningCash: (amount: number) => Promise<void>;
   onUsbBackup?: () => Promise<void>;
   usbBackupBusy?: boolean;
   usbBackupNotice?: string;
@@ -129,6 +131,9 @@ function liveShiftPrintData(
   employeeName?: string,
   closedAt = new Date(),
   attendanceDetails: HandoverAttendanceDetail[] = [],
+  openingCash: number | null = null,
+  cashRefunds: number | null = null,
+  cashCounted: number | null = null,
 ): ShiftSettlementReport {
   const salesEvents = report.events.filter((event) => event.kind === "銷售");
   const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
@@ -155,6 +160,7 @@ function liveShiftPrintData(
   const refundEvents = report.events.filter((event) => event.kind !== "銷售");
   const payments = [...paymentTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) }));
   const cashSales = payments.filter((payment) => payment.name.includes("現金")).reduce((sum, payment) => sum + payment.amount, 0);
+  const expectedCash = openingCash == null ? null : Math.round(openingCash + cashSales - (cashRefunds ?? 0));
   return {
     storeName: merchantProfile?.businessName?.trim() || "橘點 POS",
     shiftNumber: `SH-${dayCode}-${String(sameDayHandovers + 1).padStart(2, "0")}`,
@@ -172,10 +178,12 @@ function liveShiftPrintData(
     totalProductQuantity: report.productSales.reduce((sum, item) => sum + item.quantity, 0),
     orderSources: [...sourceTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) })),
     attendanceDetails,
-    openingCash: null,
+    openingCash,
     cashSales: payments.length ? cashSales : null,
-    cashRefunds: null,
-    expectedCash: null,
+    cashRefunds,
+    expectedCash,
+    cashCounted,
+    cashDifference: cashCounted == null || expectedCash == null ? null : Math.round(cashCounted - expectedCash),
   };
 }
 
@@ -228,6 +236,8 @@ function dailySettlementPrintData(
     cashSales: payments.filter((payment) => payment.name.includes("現金")).reduce((sum, payment) => sum + payment.amount, 0),
     cashRefunds: null,
     expectedCash: null,
+    cashCounted: null,
+    cashDifference: null,
   };
 }
 
@@ -243,7 +253,7 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, employees, attendanceRecords, handoverBackupMode, onHandoverBackupModeChange, onRecordHandover, onHandoverBackup, onEmailGroupsChange, onHandoverComplete, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "" }: Props) {
+export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, employees, attendanceRecords, handoverBackupMode, onHandoverBackupModeChange, onRecordHandover, onHandoverBackup, onEmailGroupsChange, onHandoverComplete, openingCashAmount, onSaveOpeningCash, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "" }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -260,6 +270,9 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   const [csvNotice, setCsvNotice] = useState("");
   const [handoverChoiceOpen, setHandoverChoiceOpen] = useState(false);
   const [attendanceDraft, setAttendanceDraft] = useState<HandoverAttendanceDetail[]>([]);
+  const [openingCashDraft, setOpeningCashDraft] = useState(String(openingCashAmount));
+  const [cashRefundDraft, setCashRefundDraft] = useState("0");
+  const [cashCountedDraft, setCashCountedDraft] = useState("");
   const recordGuard = useRef(false);
   const orderQueryRanges = useMemo(() => {
     const now = new Date();
@@ -296,6 +309,19 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   }, [orderQueryRanges, queryRetry]);
   const report = useMemo(() => buildHandoverReport(reportOrders, period, anchor, handoverRecords), [reportOrders, period, anchor, handoverRecords]);
   const shiftReport = useMemo(() => buildCurrentShiftReport(reportOrders, new Date(), handoverRecords), [reportOrders, handoverRecords]);
+  const shiftCashSales = useMemo(() => {
+    const saleOrderIds = new Set(shiftReport.events.filter((event) => event.kind === "銷售").map((event) => event.orderId));
+    return reportOrders.filter((order) => saleOrderIds.has(order.id)).reduce((sum, order) => sum + (order.payments ?? []).filter((payment) => payment.method.includes("現金")).reduce((paymentSum, payment) => paymentSum + payment.amount, 0), 0);
+  }, [reportOrders, shiftReport.events]);
+  const openingCashValue = Number(openingCashDraft);
+  const cashRefundValue = Number(cashRefundDraft);
+  const cashCountedValue = cashCountedDraft.trim() ? Number(cashCountedDraft) : null;
+  const expectedCashValue = Number.isFinite(openingCashValue) && Number.isFinite(cashRefundValue)
+    ? Math.round(openingCashValue + shiftCashSales - cashRefundValue)
+    : 0;
+  const cashDifferenceValue = cashCountedValue !== null && Number.isFinite(cashCountedValue)
+    ? Math.round(cashCountedValue - expectedCashValue)
+    : null;
   const autoShiftAttendance = useMemo(
     () => buildHandoverAttendanceDetails(attendanceRecords, employees, shiftReport.startAt, shiftReport.endAt),
     [attendanceRecords, employees, shiftReport.startAt, shiftReport.endAt],
@@ -315,6 +341,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     [attendanceRecords, employees, handoverRecords, report.startAt, report.endAt],
   );
   useEffect(() => setAttendanceDraft(autoShiftAttendance), [autoShiftAttendance]);
+  useEffect(() => setOpeningCashDraft(String(openingCashAmount)), [openingCashAmount]);
   const queryUnavailable = orderQueryLoading || Boolean(orderQueryError);
   const displayedMoney = (amount: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : money(amount);
   const displayedCount = (count: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : count.toLocaleString("zh-TW");
@@ -421,7 +448,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     setPrinting(true);
     setNotice("");
     try {
-      const settlement = liveShiftPrintData(shiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, new Date(), attendanceDraft);
+      const settlement = liveShiftPrintData(shiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, new Date(), attendanceDraft, openingCashValue, cashRefundValue, cashCountedValue);
       setNotice(await printSettlementReport(settlement));
     } catch (error) {
       setNotice(`交接班報表列印失敗：${error instanceof Error ? error.toString() : String(error)}`);
@@ -477,6 +504,10 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     try {
       const recordedDate = new Date();
       const closingShiftReport = buildCurrentShiftReport(reportOrders, recordedDate, handoverRecords);
+      if (!Number.isFinite(openingCashValue) || openingCashValue < 0 || !Number.isFinite(cashRefundValue) || cashRefundValue < 0) {
+        throw new Error("開班備用金與現金退款／支出必須是 0 或以上的有效金額。");
+      }
+      if (openingCashValue !== openingCashAmount) await onSaveOpeningCash(openingCashValue);
       const workDate = `${recordedDate.getFullYear()}-${String(recordedDate.getMonth() + 1).padStart(2, "0")}-${String(recordedDate.getDate()).padStart(2, "0")}`;
       const attendanceDetails = sanitizeHandoverAttendanceDetails(attendanceDraft.map((detail) => ({ ...detail, workDate: detail.workDate || workDate })));
       const record: HandoverRecord = {
@@ -489,6 +520,10 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         totalSalesAmount: closingShiftReport.salesAmount,
         productSales: closingShiftReport.productSales,
         attendanceDetails,
+        openingCash: openingCashValue,
+        cashRefunds: cashRefundValue,
+        ...(cashCountedValue === null || !Number.isFinite(cashCountedValue) ? {} : { cashCounted: cashCountedValue }),
+        ...(cashDifferenceValue === null ? {} : { cashDifference: cashDifferenceValue }),
       };
       const emailReport = buildHandoverReport(reportOrders, period, anchor, [...handoverRecords, record]);
       emailReport.shiftQrSalesAmount = closingShiftReport.qrSalesAmount;
@@ -496,7 +531,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       emailReport.shiftSalesAmount = closingShiftReport.salesAmount;
       emailReport.shiftNetRevenue = closingShiftReport.netRevenue;
       emailReport.shiftProductSales = closingShiftReport.productSales;
-      const shiftPrintData = liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate, attendanceDetails);
+      const shiftPrintData = liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate, attendanceDetails, openingCashValue, cashRefundValue, cashCountedValue);
       if (skipBackup) {
         await onRecordHandover(record);
       } else {
@@ -621,6 +656,19 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {displayedMoney(shiftReport.salesAmount)}</Text>
         </View>
         <Text style={styles.shiftNetLine}>本班淨營收：{displayedMoney(shiftReport.netRevenue)}</Text>
+        <View style={styles.cashCountEditor}>
+          <Text style={styles.productSalesTitle}>交接班現金盤點</Text>
+          <Text style={styles.attendanceHint}>應有現金＝開班備用金＋本班現金銷售－現金退款／支出</Text>
+          <Text style={styles.sectionCaption}>開班備用金（保存為本機下次預設）</Text>
+          <TextInput accessibilityLabel="開班備用金" value={openingCashDraft} onChangeText={setOpeningCashDraft} onBlur={() => { const value = Number(openingCashDraft); if (Number.isFinite(value) && value >= 0) void onSaveOpeningCash(value).catch((error) => setNotice(`開班備用金保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`)); }} keyboardType="decimal-pad" placeholder="3000" style={styles.cashInput}/>
+          <Text style={styles.cashSummaryLine}>本班現金銷售收入：{money(shiftCashSales)}</Text>
+          <Text style={styles.sectionCaption}>現金退款／支出</Text>
+          <TextInput accessibilityLabel="現金退款或支出" value={cashRefundDraft} onChangeText={setCashRefundDraft} keyboardType="decimal-pad" placeholder="0" style={styles.cashInput}/>
+          <Text style={styles.cashSummaryLine}>錢箱應有現金：{money(expectedCashValue)}</Text>
+          <Text style={styles.sectionCaption}>錢箱實際點鈔金額</Text>
+          <TextInput accessibilityLabel="錢箱實際點鈔金額" value={cashCountedDraft} onChangeText={setCashCountedDraft} keyboardType="decimal-pad" placeholder="交班點鈔金額" style={styles.cashInput}/>
+          <Text style={[styles.cashDifferenceLine, cashDifferenceValue !== null && cashDifferenceValue < 0 && { color: C.danger }]}>現金短溢差額：{cashDifferenceValue === null ? "尚未輸入實點金額" : `${cashDifferenceValue >= 0 ? "+" : "-"}${money(Math.abs(cashDifferenceValue))}`}</Text>
+        </View>
         <View style={styles.attendanceEditor}>
           <View style={styles.attendanceHeading}>
             <View style={{ flex: 1 }}>
@@ -782,6 +830,10 @@ const styles = StyleSheet.create({
   shiftTotal: { color: C.green, fontWeight: "900" },
   shiftNetLine: { color: C.green, fontSize: 12, fontWeight: "900", marginTop: 2 },
   attendanceEditor: { marginTop: 8, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 7 },
+  cashCountEditor: { marginTop: 8, padding: 10, borderRadius: 9, borderWidth: 1, borderColor: "#F4B79A", backgroundColor: "#FFF9F5", gap: 5 },
+  cashInput: { minHeight: 38, borderWidth: 1, borderColor: C.line, borderRadius: 7, backgroundColor: "white", paddingHorizontal: 9, color: C.ink, fontSize: 12 },
+  cashSummaryLine: { color: C.ink, fontSize: 11, fontWeight: "800", paddingVertical: 2 },
+  cashDifferenceLine: { color: C.green, fontSize: 12, fontWeight: "900", paddingVertical: 3 },
   attendanceHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
   attendanceHint: { color: C.muted, fontSize: 9, lineHeight: 14, marginTop: 2 },
   attendanceAddButton: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: C.pale },

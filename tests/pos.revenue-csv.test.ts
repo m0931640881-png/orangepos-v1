@@ -11,6 +11,7 @@ const report: HandoverReport = {
   qrSalesAmount: 50,
   posSalesAmount: 100,
   salesAmount: 150,
+  discountTotal: 0,
   settledOrderCount: 2,
   productQuantity: 3,
   reversalAmount: 20,
@@ -32,13 +33,13 @@ describe("daily revenue CSV rows", () => {
   it("aggregates source sales, reversal, return, quantity and handovers by local date", () => {
     const rows = buildDailyRevenueCsvRows(report);
     expect(rows).toHaveLength(4);
-    expect(rows[1]).toEqual(["2026-12-01", 1, 100, 0, 100, 0, 10, 2, 1, 90]);
-    expect(rows[2]).toEqual(["2026-12-02", 1, 0, 50, 50, 20, 0, 1, 0, 30]);
+    expect(rows[1]).toEqual(["2026-12-01", 1, 100, 0, 100, 0, 0, 10, 2, 1, 90]);
+    expect(rows[2]).toEqual(["2026-12-02", 1, 0, 50, 50, 0, 20, 0, 1, 0, 30]);
   });
 
   it("includes each date in range even when it has no events", () => {
     const rows = buildDailyRevenueCsvRows(report);
-    expect(rows[3]).toEqual(["2026-12-03", 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(rows[3]).toEqual(["2026-12-03", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("includes handover attendance details alongside same-day transactions", () => {
@@ -47,7 +48,7 @@ describe("daily revenue CSV rows", () => {
       includeTransactionDetails: true,
     });
     expect(rows).toContainEqual(["2026-12-01", "王小明", "09:00", "18:00"]);
-    expect(rows).toContainEqual(["2026-12-01", "08:00", "銷售", "001", "現場點餐", "品項", 2, 100]);
+    expect(rows).toContainEqual(["2026-12-01", "08:00", "銷售", "001", "現場點餐", "品項", 2, 0, 100]);
   });
 
   it("encodes exported CSV with a UTF-8 BOM", () => {

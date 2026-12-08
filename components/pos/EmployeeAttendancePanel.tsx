@@ -4,12 +4,14 @@ import { PayrollCalculator } from "@/components/pos/PayrollCalculator";
 import { getEmployeeCredential, verifyOwnerPin } from "@/lib/pos/credentials";
 import { Alert, Modal, Platform, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { DateRangePicker } from "@/components/pos/DateRangePicker";
-import { findOpenAttendanceRecord, formatLocalDateTime, formatWorkDuration, getAttendanceTotals, validateAttendanceIdentity } from "@/lib/pos/attendance";
+import { createManagerAttendanceRecord, findOpenAttendanceRecord, formatLocalDateTime, formatWorkDuration, getAttendanceTotals, validateAttendanceIdentity } from "@/lib/pos/attendance";
 import { sendEmployeeAttendanceEmail } from "@/lib/pos/attendance-email";
 import { getAttendanceEmailBody, getAttendanceEmailSubject } from "@/lib/pos/attendance-email-content";
 import { formatAttendanceDateRange, getAttendanceReportRows, selectAttendanceEmailGroups } from "@/lib/pos/attendance-report";
 import { buildEmployeeAttendanceWorkbook, getAttendanceFileName } from "@/lib/pos/attendance-workbook";
 import { getAttendanceReportEmployees, getAttendanceRoster } from "@/lib/pos/employee-access";
+import { getEmployeeOffboardingError } from "@/lib/pos/employee-offboarding";
+import type { PayrollSummary } from "@/lib/pos/payroll";
 import type { AttendanceRecord, Employee, EmployeePaySettings, EmployeeRole, EmailRecipientGroups, PrinterProfile } from "@/lib/pos/types";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65" };
@@ -24,10 +26,11 @@ type Props = {
   onAddEmployee: (name: string, role: Exclude<EmployeeRole, "owner">, pin?: string, pay?: EmployeePaySettings) => Promise<{ id: string; employeeNumber: string }>;
   onSaveEmployeePay: (employeeId: string, pay: EmployeePaySettings, email: string) => Promise<void>;
   onResetManagerPin: (employeeId: string, pin: string) => Promise<void>;
-  onDeleteEmployee: (employeeId: string) => Promise<void>;
+  onOffboardEmployee: (employeeId: string, summary: PayrollSummary | null, directDelete: boolean) => Promise<void>;
   onRestoreEmployee: (employeeId: string) => Promise<void>;
   onClockIn: (employeeId: string) => Promise<void>;
   onClockOut: (employeeId: string) => Promise<unknown>;
+  onAdjustAttendance: (record: AttendanceRecord) => Promise<void>;
   canManageEmployees?: boolean;
   canAssignManager?: boolean;
   printerProfiles?: PrinterProfile[];
@@ -42,7 +45,7 @@ function dateLabel(value: string) {
 function todayOnly() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate()); }
 function monthStart() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1); }
 
-export function EmployeeAttendancePanel({ employees, attendanceRecords, currentEmployeeId, emailGroups, onAddEmployee, onSaveEmployeePay, onResetManagerPin, onDeleteEmployee, onRestoreEmployee, onClockIn, onClockOut, canManageEmployees = false, canAssignManager = false, printerProfiles = [], merchantName = "", onSaveEmployeeEmail }: Props) {
+export function EmployeeAttendancePanel({ employees, attendanceRecords, currentEmployeeId, emailGroups, onAddEmployee, onSaveEmployeePay, onResetManagerPin, onOffboardEmployee, onRestoreEmployee, onClockIn, onClockOut, onAdjustAttendance, canManageEmployees = false, canAssignManager = false, printerProfiles = [], merchantName = "", onSaveEmployeeEmail }: Props) {
   const [name, setName] = useState("");
   const [payScheme, setPayScheme] = useState<"hourly" | "monthly">("hourly");
   const [hourlyRate, setHourlyRate] = useState("0");
@@ -65,6 +68,13 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
   const [emailDrafts, setEmailDrafts] = useState<Record<string, string>>({});
   const [emailSaveState, setEmailSaveState] = useState<Record<string, string>>({});
   const [emailSaving, setEmailSaving] = useState<Record<string, boolean>>({});
+  const [terminationEmployeeId, setTerminationEmployeeId] = useState("");
+  const [attendanceEditorOpen, setAttendanceEditorOpen] = useState(false);
+  const [attendanceEditingId, setAttendanceEditingId] = useState("");
+  const [attendanceFormEmployeeId, setAttendanceFormEmployeeId] = useState("");
+  const [attendanceFormDate, setAttendanceFormDate] = useState("");
+  const [attendanceFormClockIn, setAttendanceFormClockIn] = useState("");
+  const [attendanceFormClockOut, setAttendanceFormClockOut] = useState("");
 
   const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
   const [notice, setNotice] = useState("");
@@ -170,22 +180,24 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
     finally { setBusy(false); }
   };
 
-  const deleteEmployee = async (item: Employee) => {
-    if (findOpenAttendanceRecord(attendanceRecords, item.id)) { setNotice("此員工尚未下班，請先完成下班打卡後再刪除。"); return; }
-    const message = `要刪除員工「${item.name}」嗎？此操作會停用其登入與打卡資格，但保留歷史工時記錄；可隨時還原。`;
-    if (Platform.OS === "web") {
-      if (!window.confirm(message)) return;
-    } else {
-      const confirmed = await new Promise<boolean>((resolve) => Alert.alert("確認刪除員工", message, [
-        { text: "取消", style: "cancel", onPress: () => resolve(false) },
-        { text: "刪除", style: "destructive", onPress: () => resolve(true) },
-      ], { cancelable: true, onDismiss: () => resolve(false) }));
-      if (!confirmed) return;
-    }
-    setBusy(true); setNotice("");
-    try { await onDeleteEmployee(item.id); setNotice(`員工「${item.name}」已刪除；歷史工時記錄保留。`); }
-    catch (error) { setNotice(error instanceof Error ? error.message : "刪除員工失敗。"); }
-    finally { setBusy(false); }
+  const startTermination = (item: Employee) => {
+    const error = getEmployeeOffboardingError(item, employees, attendanceRecords, "settlement", currentEmployeeId);
+    if (error) { setNotice(error); return; }
+    setTerminationEmployeeId(item.id);
+    setSelectedEmployeeId(item.id);
+    setActiveTab("payroll");
+    setNotice("");
+  };
+
+  const finalizeTermination = async (employeeId: string, summary: PayrollSummary | null, directDelete: boolean) => {
+    const item = employees.find((candidate) => candidate.id === employeeId);
+    if (!item) throw new Error("找不到要離職結算的員工。");
+    const error = getEmployeeOffboardingError(item, employees, attendanceRecords, directDelete ? "direct" : "settlement", currentEmployeeId);
+    if (error) throw new Error(error);
+    await onOffboardEmployee(employeeId, summary, directDelete);
+    setTerminationEmployeeId("");
+    setActiveTab("attendance");
+    setNotice(directDelete ? `「${item.name}」未有打卡紀錄，已移除登入帳號並保留名冊歷史。` : `「${item.name}」離職結算完成，登入帳號已停用並保留歷史資料。`);
   };
 
   const restoreEmployee = async (item: Employee) => {
@@ -209,6 +221,31 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
     try { await onClockOut(attendanceEmployeeId); setNotice("下班打卡完成，時間已保存於本機；不會自動發送 Email。"); }
     catch (error) { setNotice(error instanceof Error ? error.message : "下班打卡失敗。"); }
     finally { setBusy(false); }
+  };
+
+  const openAttendanceEditor = (record?: AttendanceRecord) => {
+    const start = record ? new Date(record.clockIn) : new Date();
+    const pad = (value: number) => String(value).padStart(2, "0");
+    setAttendanceEditingId(record?.id ?? "");
+    setAttendanceFormEmployeeId(record?.employeeId ?? attendanceEmployeeId);
+    setAttendanceFormDate(`${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`);
+    setAttendanceFormClockIn(record ? `${pad(start.getHours())}:${pad(start.getMinutes())}` : "09:00");
+    const end = record?.clockOut ? new Date(record.clockOut) : null;
+    setAttendanceFormClockOut(end ? `${pad(end.getHours())}:${pad(end.getMinutes())}` : record ? "" : "18:00");
+    setNotice("");
+    setAttendanceEditorOpen(true);
+  };
+
+  const saveAttendanceAdjustment = async () => {
+    setBusy(true); setNotice("");
+    try {
+      const record = createManagerAttendanceRecord(attendanceFormEmployeeId, attendanceFormDate.trim(), attendanceFormClockIn.trim(), attendanceFormClockOut.trim(), attendanceEditingId || undefined);
+      await onAdjustAttendance(record);
+      setAttendanceEditorOpen(false);
+      setNotice("店長補登打卡紀錄已保存。");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "打卡紀錄保存失敗。");
+    } finally { setBusy(false); }
   };
 
   const changeStart = (value: Date) => {
@@ -275,7 +312,7 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
     <View style={styles.actions}><FeedbackPressable disabled={busy || Boolean(identityError) || Boolean(openRecord)} onPress={() => void clockIn()} style={[styles.primaryButton, (busy || Boolean(identityError) || Boolean(openRecord)) && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "上班打卡"}</Text></FeedbackPressable><FeedbackPressable disabled={busy || Boolean(identityError) || !openRecord} onPress={() => void clockOut()} style={[styles.secondaryButton, (busy || Boolean(identityError) || !openRecord) && styles.disabled]}><Text style={styles.secondaryText}>{busy ? "處理中…" : "下班打卡"}</Text></FeedbackPressable></View>
     {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
   </> : maskedPanel}{pinDialog}</View>;
-  if (activeTab === "payroll" && canManageEmployees) return <View style={styles.container}>{tabBar}{lockControl}{pinDialog}<PayrollCalculator employees={payrollEmployees} attendanceRecords={attendanceRecords} printerProfiles={printerProfiles} merchantName={merchantName}/></View>;
+  if (activeTab === "payroll" && canManageEmployees) return <View style={styles.container}>{tabBar}{lockControl}{pinDialog}<PayrollCalculator employees={payrollEmployees} attendanceRecords={attendanceRecords} printerProfiles={printerProfiles} merchantName={merchantName} terminationEmployee={employees.find((item) => item.id === terminationEmployeeId)} onFinalizeTermination={finalizeTermination} onCancelTermination={() => { setTerminationEmployeeId(""); setActiveTab("attendance"); setNotice(""); }}/></View>;
   if (activeTab === "settings" && canManageEmployees) return (
     <View style={styles.container}>
       {tabBar}
@@ -352,6 +389,23 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
       <View style={styles.totalCard}><Text style={styles.sectionLabel}>今日工作總時</Text><Text style={styles.totalValue}>{formatWorkDuration(totals.dailyMinutes)}</Text></View>
       <View style={styles.totalCard}><Text style={styles.sectionLabel}>本月工作總時</Text><Text style={styles.totalValue}>{formatWorkDuration(totals.monthlyMinutes)}</Text></View>
     </View>
+    {canManageEmployees && <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => openAttendanceEditor()} style={styles.addButton}><Text style={styles.addButtonText}>＋ 店長補登打卡紀錄</Text></FeedbackPressable>}
+    <Modal transparent animationType="fade" visible={attendanceEditorOpen} onRequestClose={() => setAttendanceEditorOpen(false)}>
+      <View style={styles.pinModalBackdrop}><View style={styles.pinModalCard}>
+        <Text style={styles.historyTitle}>{attendanceEditingId ? "修改打卡時間" : "店長補登打卡紀錄"}</Text>
+        <Text style={styles.sectionCaption}>只允許店長 PIN 解鎖後修改；保存時會標記「店長補登」並追加稽核事件。</Text>
+        <Text style={styles.sectionCaption}>選擇員工</Text>
+        <View style={styles.nameChoices}>{attendanceEmployees.map((item) => <FeedbackPressable key={item.id} onPress={() => setAttendanceFormEmployeeId(item.id)} style={[styles.nameChoice, attendanceFormEmployeeId === item.id && styles.nameChoiceActive]}><Text style={styles.nameChoiceText}>{item.name}</Text></FeedbackPressable>)}</View>
+        <Text style={styles.sectionCaption}>日期（YYYY-MM-DD）</Text><TextInput accessibilityLabel="補登日期" value={attendanceFormDate} onChangeText={setAttendanceFormDate} placeholder="2026-12-08" style={styles.input}/>
+        <View style={styles.inputRow}><View style={{ flex: 1 }}><Text style={styles.sectionCaption}>上班（HH:mm）</Text><TextInput accessibilityLabel="補登上班時間" value={attendanceFormClockIn} onChangeText={setAttendanceFormClockIn} placeholder="09:00" keyboardType="numbers-and-punctuation" style={styles.input}/></View><View style={{ flex: 1 }}><Text style={styles.sectionCaption}>下班（HH:mm）</Text><TextInput accessibilityLabel="補登下班時間" value={attendanceFormClockOut} onChangeText={setAttendanceFormClockOut} placeholder="18:00" keyboardType="numbers-and-punctuation" style={styles.input}/></View></View>
+        <Text style={styles.sectionCaption}>選擇既有紀錄即可修改</Text>
+        {attendanceRecords.slice().sort((a, b) => b.clockIn.localeCompare(a.clockIn)).slice(0, 4).map((record) => {
+          const target = employees.find((item) => item.id === record.employeeId);
+          return <FeedbackPressable key={record.id} onPress={() => openAttendanceEditor(record)} style={styles.historyRow}><Text style={styles.historyDate}>{target?.name ?? "員工"} · {dateLabel(record.clockIn)}{record.managerEntered ? " · 店長補登" : ""}</Text><Text style={styles.sectionCaption}>{formatLocalDateTime(record.clockIn)}　{record.clockOut ? `～ ${formatLocalDateTime(record.clockOut)}` : "尚未下班"}</Text></FeedbackPressable>;
+        })}
+        <View style={styles.inputRow}><FeedbackPressable onPress={() => setAttendanceEditorOpen(false)} style={[styles.restoreButton, { flex: 1 }]}><Text style={styles.restoreButtonText}>取消</Text></FeedbackPressable><FeedbackPressable disabled={busy} onPress={() => void saveAttendanceAdjustment()} style={[styles.addButton, { flex: 1 }, busy && styles.disabled]}><Text style={styles.addButtonText}>{busy ? "保存中…" : "保存補登紀錄"}</Text></FeedbackPressable></View>
+      </View></View>
+    </Modal>
     {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
 
     {canManageEmployees && <View style={styles.reportSection}>
@@ -368,7 +422,7 @@ export function EmployeeAttendancePanel({ employees, attendanceRecords, currentE
 
     <View style={styles.history}><Text style={styles.historyTitle}>{employee.name} 最近打卡紀錄</Text>{recentRecords.length === 0 ? <Text style={styles.sectionCaption}>尚無打卡紀錄。</Text> : recentRecords.map((record) => <View key={record.id} style={styles.historyRow}><View style={{ flex: 1 }}><Text style={styles.historyDate}>{dateLabel(record.clockIn)}</Text><Text style={styles.sectionCaption}>上班 {formatLocalDateTime(record.clockIn)}</Text></View><View style={{ alignItems: "flex-end" }}><Text style={styles.historyDate}>{record.clockOut ? "已下班" : "上班中"}</Text><Text style={styles.sectionCaption}>{record.clockOut ? formatLocalDateTime(record.clockOut) : "等待下班打卡"}</Text></View></View>)}</View>
     {canManageEmployees && <View style={styles.addSection}><Text style={styles.historyTitle}>新增員工</Text><View style={styles.inputRow}><TextInput value={name} onChangeText={setName} placeholder="員工姓名" style={[styles.input, { flex: 1 }]} returnKeyType="next"/></View><Text style={styles.sectionCaption}>員工角色</Text><View style={styles.nameChoices}>{([...[{ key: "cashier", label: "收銀員" }, { key: "viewer", label: "唯讀查詢者" }], ...(canAssignManager ? [{ key: "manager", label: "店長" }] : [])] as const).map((item) => <FeedbackPressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: newRole === item.key }} onPress={() => setNewRole(item.key as Exclude<EmployeeRole, "owner">)} style={[styles.nameChoice, newRole === item.key && styles.nameChoiceActive]}><Text style={[styles.nameChoiceText, newRole === item.key && styles.nameChoiceTextActive]}>{item.label}</Text></FeedbackPressable>)}</View>{newRole === "manager" && <><Text style={styles.sectionCaption}>店長登入 PIN（4 位數字；本機安全儲存，不納入備份）</Text><TextInput value={managerPin} onChangeText={(value) => setManagerPin(value.replace(/\D/g, "").slice(0, 4))} placeholder="設定 4 位數 PIN" keyboardType="number-pad" secureTextEntry maxLength={4} style={styles.input}/></>}<FeedbackPressable disabled={busy} onPress={() => void addEmployee()} style={[styles.addButton, busy && styles.disabled]}><Text style={styles.addButtonText}>＋ 新增員工並自動產生工號</Text></FeedbackPressable><Text style={styles.sectionCaption}>一般員工登入只需工號；店長登入需其 PIN。店主與店長可選姓名記錄上下班；兩者工號不顯示於打卡名冊。</Text></View>}
-    {canManageEmployees && <View style={styles.employeeList}><Text style={styles.historyTitle}>員工名冊 · {employees.filter((item) => item.active !== false).length} 人</Text>{employees.map((item) => <View key={item.id} style={styles.employeeRow}><View style={{ flex: 1 }}><Text style={styles.employeeRowName}>{item.name}{item.active === false ? "（已刪除）" : ""}</Text><TextInput value={emailDrafts[item.id] ?? item.email ?? ""} onChangeText={(value)=>setEmailDrafts(current=>({...current,[item.id]:value}))} onBlur={()=>{const value=emailDrafts[item.id];if(value!==undefined)void saveEmployeeEmail(item.id,value);}} keyboardType="email-address" autoCapitalize="none" placeholder="員工 Email（選填）" style={styles.input}/><View style={styles.inputRow}><FeedbackPressable disabled={Boolean(emailSaving[item.id])} onPress={()=>void saveEmployeeEmail(item.id,emailDrafts[item.id] ?? item.email ?? "")} style={[styles.restoreButton,{flex:1},emailSaving[item.id]&&styles.disabled]}><Text style={styles.restoreButtonText}>{emailSaving[item.id]?"儲存中…":"儲存 Email"}</Text></FeedbackPressable></View>{!!emailSaveState[item.id]&&<Text style={styles.sectionCaption}>{emailSaveState[item.id]}</Text>}<Text style={styles.sectionCaption}>{item.role === "owner" || item.role === "manager" ? "工號不顯示" : `工號 ${item.employeeNumber}`} · {item.role === "owner" ? "店主" : item.role === "manager" ? "店長" : item.role === "viewer" ? "唯讀查詢者" : "收銀員"} · 歷史打卡紀錄保留</Text>{item.role === "manager" && item.active !== false && <View style={styles.inputRow}><TextInput value={managerResetPins[item.id] ?? ""} onChangeText={(value) => setManagerResetPins((current) => ({ ...current, [item.id]: value.replace(/\D/g, "").slice(0, 4) }))} placeholder="新 PIN（4 位數字）" keyboardType="number-pad" secureTextEntry maxLength={4} style={[styles.input, { flex: 1 }]}/><FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void resetManagerPin(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>重設 PIN</Text></FeedbackPressable></View>}</View>{item.role === "owner" ? <Text style={styles.sectionCaption}>最高權限</Text> : item.active === false ? <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void restoreEmployee(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>還原</Text></FeedbackPressable> : <FeedbackPressable accessibilityRole="button" disabled={busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))} onPress={() => void deleteEmployee(item)} style={[styles.deleteButton, (busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))) && styles.disabled]}><Text style={styles.deleteButtonText}>{findOpenAttendanceRecord(attendanceRecords, item.id) ? "先下班" : "停用"}</Text></FeedbackPressable>}</View>)}</View>}
+    {canManageEmployees && <View style={styles.employeeList}><Text style={styles.historyTitle}>員工名冊 · {employees.filter((item) => item.active !== false).length} 人</Text>{employees.map((item) => <View key={item.id} style={styles.employeeRow}><View style={{ flex: 1 }}><Text style={styles.employeeRowName}>{item.name}{item.active === false ? "（已刪除）" : ""}</Text><TextInput value={emailDrafts[item.id] ?? item.email ?? ""} onChangeText={(value)=>setEmailDrafts(current=>({...current,[item.id]:value}))} onBlur={()=>{const value=emailDrafts[item.id];if(value!==undefined)void saveEmployeeEmail(item.id,value);}} keyboardType="email-address" autoCapitalize="none" placeholder="員工 Email（選填）" style={styles.input}/><View style={styles.inputRow}><FeedbackPressable disabled={Boolean(emailSaving[item.id])} onPress={()=>void saveEmployeeEmail(item.id,emailDrafts[item.id] ?? item.email ?? "")} style={[styles.restoreButton,{flex:1},emailSaving[item.id]&&styles.disabled]}><Text style={styles.restoreButtonText}>{emailSaving[item.id]?"儲存中…":"儲存 Email"}</Text></FeedbackPressable></View>{!!emailSaveState[item.id]&&<Text style={styles.sectionCaption}>{emailSaveState[item.id]}</Text>}<Text style={styles.sectionCaption}>{item.role === "owner" || item.role === "manager" ? "工號不顯示" : `工號 ${item.employeeNumber}`} · {item.role === "owner" ? "店主" : item.role === "manager" ? "店長" : item.role === "viewer" ? "唯讀查詢者" : "收銀員"} · 歷史打卡紀錄保留</Text>{item.role === "manager" && item.active !== false && <View style={styles.inputRow}><TextInput value={managerResetPins[item.id] ?? ""} onChangeText={(value) => setManagerResetPins((current) => ({ ...current, [item.id]: value.replace(/\D/g, "").slice(0, 4) }))} placeholder="新 PIN（4 位數字）" keyboardType="number-pad" secureTextEntry maxLength={4} style={[styles.input, { flex: 1 }]}/><FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void resetManagerPin(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>重設 PIN</Text></FeedbackPressable></View>}</View>{item.role === "owner" ? <Text style={styles.sectionCaption}>最高權限</Text> : item.active === false ? <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void restoreEmployee(item)} style={[styles.restoreButton, busy && styles.disabled]}><Text style={styles.restoreButtonText}>還原</Text></FeedbackPressable> : <FeedbackPressable accessibilityRole="button" disabled={busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))} onPress={() => startTermination(item)} style={[styles.deleteButton, (busy || Boolean(findOpenAttendanceRecord(attendanceRecords, item.id))) && styles.disabled]}><Text style={styles.deleteButtonText}>{findOpenAttendanceRecord(attendanceRecords, item.id) ? "先下班" : "離職結算 / 刪除"}</Text></FeedbackPressable>}</View>)}</View>}
   </View>;
 }
 

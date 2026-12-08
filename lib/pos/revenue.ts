@@ -1,4 +1,5 @@
 import { getOrderStatus } from "./orders";
+import { orderDiscountAmount, orderPayableTotal } from "./order-money";
 import { lineUnitTotal, type HandoverPeriod, type HandoverProductSale, type HandoverRecord, type Order, type OrderSource } from "./types";
 
 export type RevenuePeriod = HandoverPeriod;
@@ -14,6 +15,7 @@ export type RevenueEvent = {
   quantity: number;
   /** Sales are positive; reversal and return adjustments are negative. */
   amount: number;
+  discountAmount?: number;
 };
 
 export type HandoverReport = {
@@ -24,6 +26,7 @@ export type HandoverReport = {
   qrSalesAmount: number;
   posSalesAmount: number;
   salesAmount: number;
+  discountTotal: number;
   settledOrderCount: number;
   productQuantity: number;
   reversalAmount: number;
@@ -102,7 +105,7 @@ function orderReturnRecords(order: Order): ReturnRecord[] {
       return [{
         occurredAt: event.returnedAt,
         quantity: event.quantity,
-        amount: roundMoney(lineUnitTotal(line) * event.quantity),
+        amount: roundMoney(lineUnitTotal(line) * event.quantity * (order.subtotal > 0 ? orderPayableTotal(order) / order.subtotal : 1)),
         description: `${line.name} × ${event.quantity}`,
       }];
     });
@@ -113,7 +116,7 @@ function orderReturnRecords(order: Order): ReturnRecord[] {
   return [{
     occurredAt: returnedAt,
     quantity,
-    amount: roundMoney(order.subtotal),
+    amount: roundMoney(orderPayableTotal(order)),
     description: "全單退貨（舊版單據無品項退貨歷程）",
   }];
 }
@@ -157,7 +160,8 @@ export function buildHandoverReport(
         source: orderSource(order),
         description: orderDescription(order),
         quantity: order.lines.reduce((sum, line) => sum + line.quantity, 0),
-        amount: roundMoney(order.subtotal),
+        amount: roundMoney(orderPayableTotal(order)),
+        discountAmount: orderDiscountAmount(order),
       });
     }
 
@@ -186,7 +190,7 @@ export function buildHandoverReport(
           return returnedAtMs !== null && returnedAtMs <= reversedAtMs;
         })
         .reduce((sum, record) => sum + record.amount, 0);
-      const reversalAmount = roundMoney(Math.max(0, order.subtotal - priorReturns));
+      const reversalAmount = roundMoney(Math.max(0, orderPayableTotal(order) - priorReturns));
       events.push({
         occurredAt: reversal.occurredAt,
         kind: "反結帳",
@@ -205,6 +209,7 @@ export function buildHandoverReport(
   const qrSalesAmount = roundMoney(salesEvents.filter((event) => event.source === "qr").reduce((sum, event) => sum + event.amount, 0));
   const posSalesAmount = roundMoney(salesEvents.filter((event) => event.source === "pos").reduce((sum, event) => sum + event.amount, 0));
   const salesAmount = roundMoney(qrSalesAmount + posSalesAmount);
+  const discountTotal = roundMoney(salesEvents.reduce((sum, event) => sum + (event.discountAmount ?? 0), 0));
   const settledOrderCount = salesEvents.length;
   const productQuantity = salesEvents.reduce((sum, event) => sum + event.quantity, 0);
   const productTotals = new Map<string, HandoverProductSale>();
@@ -236,6 +241,7 @@ export function buildHandoverReport(
     qrSalesAmount,
     posSalesAmount,
     salesAmount: roundMoney(salesAmount),
+    discountTotal,
     settledOrderCount,
     productQuantity,
     reversalAmount: roundMoney(reversalAmount),
