@@ -17,8 +17,10 @@ describe("POS local JSON backup", () => {
 
   it("round-trips complete local POS state", () => {
     const state = structuredClone(seedState);
+    state.groups[0] = { ...state.groups[0]!, maxSelect: 3 };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
+    expect(parsed.state.groups[0]?.maxSelect).toBe(3);
     expect(parsed.format).toBe("orangepos-local-backup");
     expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });

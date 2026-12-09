@@ -1,9 +1,10 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { getEmployeeCredential, verifyOwnerPin } from "@/lib/pos/credentials";
 import { authorizeEmployeeLogin, findEmployeeByLoginNumber } from "@/lib/pos/employee-access";
 import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
+import { hasPendingActivationSession, markInitialSetupDone, readInitialSetupDone } from "@/lib/pos/license";
 import { EmployeeSelfClockInPanel } from "@/components/pos/EmployeeSelfClockInPanel";
 import type { AttendanceRecord, Employee } from "@/lib/pos/types";
 
@@ -30,12 +31,35 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
   const [activeNumericInput, setActiveNumericInput] = useState<NumericInputTarget>("employeeNumber");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [setupDone, setSetupDone] = useState<boolean | null>(null);
   const [ownerCredentialState, setOwnerCredentialState] = useState<"loading" | "present" | "missing" | "error">("loading");
-  const initialSetup = employees.length === 0;
-  const showSelfClockIn = employees.length > 0;
+  const pendingActivation = setupDone === false && hasPendingActivationSession();
+  const initialSetup = setupDone !== true && !pendingActivation;
+  const pendingLoginHandled = useRef(false);
+  const showSelfClockIn = setupDone === true && employees.length > 0;
   const wideLayout = width >= 760 && showSelfClockIn;
   const owner = employees.find((item) => item.role === "owner") ?? employees[0];
   const loginCandidate = findEmployeeByLoginNumber(activeEmployees, employeeNumber);
+
+  useEffect(() => {
+    let active = true;
+    void readInitialSetupDone().then((done) => {
+      if (active) setSetupDone(done);
+    }).catch((cause) => {
+      if (active) setError(cause instanceof Error ? cause.message : "無法讀取首次初始化狀態；請檢查本機儲存空間後重試。");
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingActivation || pendingLoginHandled.current) return;
+    pendingLoginHandled.current = true;
+    const sessionEmployee = employees.find((item) => item.role === "owner" && item.active !== false)
+      ?? employees.find((item) => item.active !== false)
+      ?? employees.find((item) => item.role === "owner")
+      ?? employees[0];
+    onLogin(sessionEmployee?.id ?? "temporary-local-owner");
+  }, [pendingActivation, employees, onLogin]);
 
   useEffect(() => {
     let active = true;
@@ -53,6 +77,9 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
   useEffect(() => {
     setActiveNumericInput(initialSetup || ownerSetup ? "password" : "employeeNumber");
   }, [initialSetup, ownerSetup]);
+
+  if (setupDone === null) return <View style={styles.root}><View style={styles.card}><Text style={styles.title}>橘點 POS 初始化</Text><Text style={styles.subtitle}>{error || "正在讀取首次設定狀態…"}</Text>{!!error && <FeedbackPressable onPress={() => { setError(""); void readInitialSetupDone().then(setSetupDone).catch((cause) => setError(cause instanceof Error ? cause.message : "無法讀取首次初始化狀態。")); }} style={styles.button}><Text style={styles.buttonText}>重新讀取</Text></FeedbackPressable>}</View></View>;
+  if (pendingActivation) return <View style={styles.root}><View style={styles.card}><Text style={styles.title}>OrangePOS</Text><Text style={styles.subtitle}>授權完成，正在開啟點餐畫面…</Text></View></View>;
 
   const applyNumericKey = (key: string) => {
     const backspace = key === "刪除";
@@ -140,6 +167,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     try {
       if (initialSetup) {
         const created = await onCreateFirstEmployee(name.trim(), password);
+        await markInitialSetupDone();
         onLogin(created.id);
       } else if (owner) {
         await onSetOwnerPassword(owner.id, password);
@@ -154,9 +182,9 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     }
   };
 
-  const title = initialSetup ? "建立第一位員工／店主" : ownerSetup ? "店主安全設定" : "員工工號登入";
+  const title = initialSetup ? "首次初始化：建立店長資料" : ownerSetup ? "店主安全設定" : "員工工號登入";
   const subtitle = initialSetup
-      ? "店主姓名請填真實姓名；系統會自動配置工號 0000 並設為最高權限。設定四位數 PIN，供店主登入及員工敏感操作授權使用。"
+      ? "請建立您自己的店主姓名及 4 位數 PIN。此步驟由獨立初始化旗標控管，不受系統預設員工資料影響。"
     : ownerSetup
       ? `為「${owner?.name ?? "店主"}」設定四位數店主 PIN，供店主登入及其他員工敏感操作授權使用。`
     : "店主工號 0000 與店長工號登入需輸入四位 PIN；一般員工只輸入工號。敏感操作仍需店主 PIN，店主登入後免逐項授權。";
@@ -202,7 +230,7 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     </View>
     {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
     {ownerCredentialState === "error" && !initialSetup && <Text accessibilityLiveRegion="polite" style={styles.error}>無法安全讀取店主 PIN 憑證；為保護原 PIN，已停用店主 PIN 重設。一般員工仍可依工號登入，請檢查本機安全儲存後再試。</Text>}
-    <FeedbackPressable accessibilityRole="button" onPress={() => void (initialSetup || ownerSetup ? saveOwnerPassword() : login())} disabled={busy || (loginCandidate?.role === "owner" && (ownerCredentialState === "loading" || ownerCredentialState === "error"))} style={[styles.button, busy && { opacity: 0.65 }]}><Text style={styles.buttonText}>{busy ? "處理中…" : initialSetup ? "建立店主並進入 POS" : ownerSetup ? "設定店主 PIN" : "以工號登入"}</Text></FeedbackPressable>
+    <FeedbackPressable accessibilityRole="button" onPress={() => void (initialSetup || ownerSetup ? saveOwnerPassword() : login())} disabled={busy || (loginCandidate?.role === "owner" && (ownerCredentialState === "loading" || ownerCredentialState === "error"))} style={[styles.button, busy && { opacity: 0.65 }]}><Text style={styles.buttonText}>{busy ? "處理中…" : initialSetup ? "確認完成設定" : ownerSetup ? "設定店主 PIN" : "以工號登入"}</Text></FeedbackPressable>
     {!initialSetup && !ownerSetup && <Text style={styles.localOnly}>店主與店長登入需 PIN；員工打卡名冊不顯示他們的工號。一般員工登入只驗工號，敏感操作須店主 PIN，驗證後立即執行。</Text>}
     {(initialSetup || ownerSetup) && <Text style={styles.localOnly}>店主 PIN 為 4 位數字，用於店主登入及其他員工敏感操作授權。4 位 PIN 僅 10,000 種組合，請限制裝置實體存取。</Text>}
   </View>{showSelfClockIn && <EmployeeSelfClockInPanel employees={employees} attendanceRecords={attendanceRecords} onClockIn={onClockIn} wide={wideLayout}/>}</View></ScrollView></View>;

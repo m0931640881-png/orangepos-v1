@@ -176,7 +176,7 @@ describe("共用印表機 formatter", () => {
     const receipt = formatPrinterJob({ ...baseJob, profile });
     const kitchen = formatPrinterJob({ ...baseJob, profile, printFullOrder: false });
     expect(receipt.split("\n").filter((line) => line.includes("-".repeat(42)))).toHaveLength(3);
-    expect(kitchen.split("\n").filter((line) => line.includes("-".repeat(42)))).toHaveLength(2);
+    expect(kitchen.split("\n").filter((line) => line.includes("-".repeat(42)))).toHaveLength(3);
     expect(receipt).toContain("\x1ba\x00    ");
     expect(kitchen).toContain("\x1ba\x00    ");
     expect(receipt.split("\n").filter((line) => line.includes("-".repeat(42))).every((line) => line.includes("\x1d!\x00") && line.endsWith("-".repeat(42)))).toBe(true);
@@ -428,6 +428,22 @@ describe("共用印表機 formatter", () => {
     expect(kitchen).not.toContain("實收");
     expect(kitchen).not.toContain("找零");
     expect(kitchen).not.toContain("(+");
+  });
+
+  it("廚房單保留贈送標記與加料，並於切紙前以粗體放大列出份數總計", () => {
+    const kitchen = formatPrinterJob({
+      ...baseJob,
+      printFullOrder: false,
+      lines: [
+        ...baseJob.lines,
+        { id: "gift-line", productId: "pudding", name: "[贈]布丁", unitPrice: 0, baseUnitPrice: 45, gifted: true, quantity: 3, choices: [{ groupId: "extra", groupName: "加料", optionId: "cream", optionName: "鮮奶油", unitPrice: 15, quantity: 1 }] },
+      ],
+    });
+    expect(kitchen).toContain("[贈]布丁");
+    expect(kitchen).toContain("鮮奶油");
+    expect(kitchen).toContain("商品總數：5 份");
+    expect(kitchen).toMatch(/\x1d!\x11\x1bE\x01商品總數：5 份/);
+    expect(kitchen).toMatch(/商品總數：5 份[^]*\x1b\x64\x04\x1d\x56\x42\x00$/);
   });
 
   it("Big5 完整位元組流保留中文字與 ASCII x 數量，不讓控制碼穿插拆寫", () => {

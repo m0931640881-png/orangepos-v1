@@ -24,10 +24,22 @@ export const createInvoiceCheckoutDraft = (): InvoiceCheckoutDraft => ({
 
 export const normalizeCarrierCode = (value: string) => value.trim().toUpperCase();
 
+export function validateMobileCarrierCode(value: string): string | null {
+  return /^\/[0-9A-Z.+-]{7}$/.test(normalizeCarrierCode(value))
+    ? null
+    : "手機條碼須以 / 開頭，並輸入共 8 碼（英數字或 +、-、.）。";
+}
+
+export function isInvoiceEnvironmentAllowed(
+  environment: "test" | "production",
+  permissionLoaded: boolean,
+  productionIssueEnabled: boolean,
+): boolean {
+  return environment === "test" || (permissionLoaded && productionIssueEnabled);
+}
+
 export function validateInvoiceCheckoutDraft(draft: InvoiceCheckoutDraft, _provider?: "ecpay" | "amego"): string | null {
-  if (draft.mode === "carrier" && !/^\/[0-9A-Z.+-]{7}$/.test(normalizeCarrierCode(draft.carrierCode))) {
-    return "手機條碼須以 / 開頭，並輸入共 8 碼（英數字或 +、-、.）。";
-  }
+  if (draft.mode === "carrier") return validateMobileCarrierCode(draft.carrierCode);
   if (draft.mode === "donation" && !/^\d{1,16}$/.test(draft.donationCode.trim())) {
     return "請輸入有效的數字愛心碼。";
   }

@@ -82,6 +82,7 @@ export function isValidSharedMenu(value: unknown): value is FirebaseSharedMenu {
   const validGroups = value.groups.every((item) => isRecord(item)
     && typeof item.id === "string" && typeof item.name === "string"
     && typeof item.required === "boolean" && typeof item.multi === "boolean" && Array.isArray(item.options)
+    && (item.maxSelect === undefined || (typeof item.maxSelect === "number" && Number.isSafeInteger(item.maxSelect) && item.maxSelect >= 0))
     && item.options.every((option) => isRecord(option) && typeof option.id === "string"
       && typeof option.name === "string" && typeof option.price === "number" && Number.isFinite(option.price)));
   return validCategories && validProducts && validGroups
@@ -124,8 +125,9 @@ export function projectMenuOnly(menu: FirebaseSharedMenu): FirebaseSharedMenu {
     products: menu.products.map(({ id, name, subtitle, price, categoryId, groupIds, active }) => ({
       id, name, subtitle, price, categoryId, groupIds, active,
     })),
-    groups: menu.groups.map(({ id, name, required, multi, options }) => ({
+    groups: menu.groups.map(({ id, name, required, multi, maxSelect, options }) => ({
       id, name, required, multi,
+      ...(maxSelect !== undefined ? { maxSelect } : {}),
       options: options.map(({ id: optionId, name: optionName, price }) => ({ id: optionId, name: optionName, price })),
     })),
     ...(menu.updatedAt !== undefined ? { updatedAt: menu.updatedAt } : {}),

@@ -98,6 +98,14 @@ describe("Firebase Realtime Database data model", () => {
     expect(JSON.stringify(payload)).not.toContain("salesAmount");
   });
 
+  it("validates and preserves modifier maxSelect in shared-menu synchronization", () => {
+    const limitedMenu = { ...defaultMenu, groups: defaultMenu.groups.map((group) => ({ ...group, maxSelect: 2 })) };
+    expect(isValidSharedMenu(limitedMenu)).toBe(true);
+    expect(projectMenuOnly(limitedMenu).groups[0].maxSelect).toBe(2);
+    expect(isValidSharedMenu({ ...limitedMenu, groups: [{ ...limitedMenu.groups[0], maxSelect: 1.5 }] })).toBe(false);
+    expect(isValidSharedMenu({ ...limitedMenu, groups: [{ ...limitedMenu.groups[0], maxSelect: -1 }] })).toBe(false);
+  });
+
   it("preserves local image by ID first and category/name as fallback", () => {
     const categories = [{ id: "c1", name: "飲料", color: "#fff", sort: 0 }];
     const local = [

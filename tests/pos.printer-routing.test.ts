@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyPosState, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
+import { cartTotal, emptyPosState, lineUnitTotal, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
 import {
   createEInvoicePrinterJob,
   createPickupTicketJob,
@@ -73,6 +73,14 @@ const profile = (overrides: Partial<PrinterProfile>): PrinterProfile => ({
 });
 
 describe("結帳多機分單", () => {
+  it("贈送品項只折抵本體，客製加料仍按數量計價，時價設定經本機正規化保留", () => {
+    const giftedLine = { id: "gifted", productId: "pudding", name: "[贈]布丁", unitPrice: 0, baseUnitPrice: 45, gifted: true, quantity: 2, choices: [{ groupId: "extra", groupName: "加料", optionId: "cream", optionName: "鮮奶油", unitPrice: 15, quantity: 1 }] };
+    expect(lineUnitTotal(giftedLine)).toBe(15);
+    expect(cartTotal([giftedLine])).toBe(30);
+    const normalized = normalizePosState({ ...emptyPosState, products: [{ ...products[0]!, isVariablePrice: true }] });
+    expect(normalized.products[0]?.isVariablePrice).toBe(true);
+  });
+
   it("依 productId 對應 Product.categoryId 分單，空單與停用設備略過", () => {
     const jobs = createPrinterBatchJobs(
       order,
@@ -101,6 +109,26 @@ describe("結帳多機分單", () => {
     ]);
     expect(jobs[0].order.totalAmount).toBe(270);
     expect(jobs[0].printFullOrder).toBe(true);
+  });
+
+  it("收據及廚房單依目前分類 sort 動態排序，同分類維持點餐順序且無分類最後", () => {
+    const giftLine = { ...order.lines[0]!, name: "[贈]冬瓜茶", unitPrice: 0, choices: [{ groupId: "addon", groupName: "加料", optionId: "pearls", optionName: "珍珠", unitPrice: 20, quantity: 1 }] };
+    const extendedOrder: Order = {
+      ...order,
+      lines: [giftLine, order.lines[1]!, { ...order.lines[0]!, id: "line-tea-second", name: "冬瓜茶第二杯" }, { ...order.lines[0]!, id: "line-uncategorized", productId: "missing-product", name: "未分類商品" }],
+    };
+    const jobs = createPrinterBatchJobs(extendedOrder, [
+      profile({ id: "receipt", purpose: "receipt", printFullOrder: true }),
+      profile({ id: "kitchen", purpose: "kitchen", printFullOrder: false, categoryIds: ["drink", "hot", ""] }),
+    ], products, undefined, undefined, undefined, [
+      { id: "drink", name: "飲品", color: "#fff", sort: 8 },
+      { id: "hot", name: "主食", color: "#fff", sort: 2 },
+    ]);
+    for (const job of jobs) {
+      expect(job.lines.map((line) => line.name)).toEqual(["牛肉麵", "[贈]冬瓜茶", "冬瓜茶第二杯", "未分類商品"]);
+      expect(job.lines[1]?.unitPrice).toBe(0);
+      expect(job.lines[1]?.choices[0]?.optionName).toBe("珍珠");
+    }
   });
 
   it("TSPL 設備也按被分配品項保留每行數量快照", () => {

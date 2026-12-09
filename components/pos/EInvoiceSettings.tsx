@@ -1,10 +1,11 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
+import { StyleSheet, Switch, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
 import type { EInvoiceEnvironment } from "@/lib/pos/einvoice-credentials";
 import { createEmptyEInvoiceCredentials, loadEInvoiceCredentials, saveEInvoiceCredentials, type EInvoiceCredentialStore } from "@/lib/pos/einvoice-credentials";
 import { probeEInvoiceConnection, type ConnectionProbeCredentials } from "@/lib/pos/einvoice-connectivity";
+import { normalizeCarrierCode, validateMobileCarrierCode } from "@/lib/pos/einvoice-ui";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", red: "#A9472A", green: "#3B8D65" };
 type Provider = "ecpay" | "amego";
@@ -16,9 +17,12 @@ type Props = {
   onRequestAuthorization: () => void;
   onSettingsChange: (settings: ElectronicInvoiceSettings) => void;
   onSaveMerchant: (profile: MerchantProfile) => Promise<void>;
+  productionIssueEnabled: boolean;
+  productionIssuePermissionLoaded: boolean;
+  onProductionIssueEnabledChange: (enabled: boolean) => void;
 };
 
-export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized, onRequestAuthorization, onSettingsChange, onSaveMerchant }: Props) {
+export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized, onRequestAuthorization, onSettingsChange, onSaveMerchant, productionIssueEnabled, productionIssuePermissionLoaded, onProductionIssueEnabledChange }: Props) {
   const [profileDraft, setProfileDraft] = useState(merchantProfile);
   const [savedProfile, setSavedProfile] = useState(merchantProfile);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -30,6 +34,8 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
   const [credentialNotice, setCredentialNotice] = useState("");
   const [connectionTest, setConnectionTest] = useState<ConnectionTest | null>(null);
   const [connectionBusy, setConnectionBusy] = useState(false);
+  const [carrierScanValue, setCarrierScanValue] = useState("");
+  const [carrierScanResult, setCarrierScanResult] = useState<{ success: boolean; message: string } | null>(null);
   const credentialWriteQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
@@ -75,10 +81,17 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
     const environment = settings.environment;
     persistApiCredentials({ ...apiCredentials, amego: { ...apiCredentials.amego, [environment]: { ...apiCredentials.amego[environment], [field]: value } } });
   };
-  const selectProvider = (integrationMode: "none" | Provider) => updateInvoice({
-    integrationMode,
-    providerName: integrationMode === "ecpay" ? "綠界（ECPay）" : integrationMode === "amego" ? "光貿（AMEGO）" : "",
-  });
+  const selectProvider = (integrationMode: "none" | Provider) => {
+    if (integrationMode !== settings.integrationMode) onProductionIssueEnabledChange(false);
+    updateInvoice({
+      integrationMode,
+      providerName: integrationMode === "ecpay" ? "綠界（ECPay）" : integrationMode === "amego" ? "光貿（AMEGO）" : "",
+    });
+  };
+  const testCarrierScan = () => {
+    const error = validateMobileCarrierCode(carrierScanValue);
+    setCarrierScanResult(error ? { success: false, message: error } : { success: true, message: `格式驗證通過：${normalizeCarrierCode(carrierScanValue)}` });
+  };
   const saveProfile = async () => {
     setSavingProfile(true);
     setProfileNotice("");
@@ -191,20 +204,30 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
       ]} onChange={selectProvider} />
       <ChoiceRow label="服務環境" value={settings.environment} options={[
         { value: "test", label: "測試環境" }, { value: "production", label: "正式環境" },
-      ]} onChange={(environment) => updateInvoice({ environment })} />
+      ]} onChange={(environment) => {
+        if (environment === "test") onProductionIssueEnabledChange(false);
+        updateInvoice({ environment });
+      }} />
       {settings.environment === "production" && <Text style={styles.productionWarning}>已選正式環境。正式結帳會送出真實交易；請先確認服務商憑證與店家資料。</Text>}
+      {einvoiceAuthorized && settings.environment === "production" && activeProvider && <View style={styles.liveIssueCard}>
+        <View style={styles.liveIssueCopy}>
+          <Text style={styles.liveIssueTitle}>允許正式環境開立真實電子發票</Text>
+          <Text style={styles.liveIssueHint}>開啟後只會在正常 POS 結帳時送出正式發票；此設定頁的掃碼測試與連線測試都不會開票。關閉時，正式環境結帳會被擋下。</Text>
+        </View>
+        <Switch accessibilityRole="switch" accessibilityLabel="允許正式環境開立真實電子發票" accessibilityState={{ checked: productionIssueEnabled }} disabled={!productionIssuePermissionLoaded} value={productionIssueEnabled} onValueChange={onProductionIssueEnabledChange} trackColor={{ false: C.line, true: C.orange }} thumbColor="#FFFFFF" />
+      </View>}
       {settings.integrationMode === "ecpay" && <View style={styles.credentialFields}>
         <Text style={styles.subTitle}>綠界 API 憑證（{environmentLabel}）</Text>
         <Field label="特店編號（MerchantID）" value={ecpay.merchantId} onChangeText={(value) => updateEcpayCredential("merchantId", value)} placeholder="請輸入 MerchantID" editable={credentialsLoaded} />
-        <Field label="HashKey" value={ecpay.hashKey} onChangeText={(value) => updateEcpayCredential("hashKey", value)} placeholder="請輸入 HashKey" secureTextEntry editable={credentialsLoaded} />
-        <Field label="HashIV" value={ecpay.hashIV} onChangeText={(value) => updateEcpayCredential("hashIV", value)} placeholder="請輸入 HashIV" secureTextEntry editable={credentialsLoaded} />
+        <Field label="HashKey" value={ecpay.hashKey} onChangeText={(value) => updateEcpayCredential("hashKey", value)} placeholder="請輸入 HashKey" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
+        <Field label="HashIV" value={ecpay.hashIV} onChangeText={(value) => updateEcpayCredential("hashIV", value)} placeholder="請輸入 HashIV" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
         <Text style={styles.note}>測試與正式憑證分開保存在此裝置，不會寫入 POS 訂單或 USB 整機備份。</Text>
         {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
       </View>}
       {settings.integrationMode === "amego" && <View style={styles.credentialFields}>
         <Text style={styles.subTitle}>光貿 API 憑證（{environmentLabel}）</Text>
         <Field label="賣方統一編號（Invoice Tax ID）" value={amego.sellerTaxId} onChangeText={(value) => updateAmegoCredential("sellerTaxId", value)} placeholder="請輸入賣方統一編號" keyboardType="numeric" editable={credentialsLoaded} />
-        <Field label="APP Key（API 密鑰）" value={amego.appKey} onChangeText={(value) => updateAmegoCredential("appKey", value)} placeholder="請輸入 APP Key" secureTextEntry editable={credentialsLoaded} />
+        <Field label="APP Key（API 密鑰）" value={amego.appKey} onChangeText={(value) => updateAmegoCredential("appKey", value)} placeholder="請輸入 APP Key" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
         <Text style={styles.note}>測試與正式憑證分開保存在此裝置，不會寫入 POS 訂單或 USB 整機備份。</Text>
         {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
       </View>}
@@ -228,6 +251,26 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
           <Text style={styles.authorizationButtonText}>前往授權設定</Text>
         </FeedbackPressable>
       </View>}
+    </Section>
+
+    <Section title="雲端發票載具掃碼測試" detail="可用掃碼槍或手動輸入手機條碼；按 Enter／測試只驗證格式，不會呼叫服務商，也不會開立發票。">
+      <Text style={styles.label}>手機條碼（斜線開頭共 8 碼）</Text>
+      <TextInput
+        value={carrierScanValue}
+        onChangeText={(value) => { setCarrierScanValue(value.toUpperCase().replace(/\s/g, "").slice(0, 8)); setCarrierScanResult(null); }}
+        placeholder="掃描或輸入，例如 /AB12C3D"
+        autoCapitalize="characters"
+        autoCorrect={false}
+        maxLength={8}
+        returnKeyType="done"
+        onSubmitEditing={testCarrierScan}
+        style={styles.input}
+        accessibilityLabel="雲端發票手機條碼掃碼測試"
+      />
+      <FeedbackPressable accessibilityRole="button" onPress={testCarrierScan} style={styles.secondaryButton}>
+        <Text style={styles.secondaryText}>測試掃描碼（只驗格式）</Text>
+      </FeedbackPressable>
+      {!!carrierScanResult && <Text accessibilityLiveRegion="polite" style={[styles.scanResult, carrierScanResult.success ? styles.scanSuccess : styles.scanError]}>{carrierScanResult.message}</Text>}
     </Section>
 
     <Section title="常用愛心碼清單" detail="每行輸入「名稱,代碼」，例如：公益團體,實際核可碼；代碼須由店家向服務商核對。">
@@ -277,8 +320,8 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
   return <View style={styles.controlBlock}><Text style={styles.label}>{label}</Text><View style={styles.choiceRow}>{options.map((option) => <FeedbackPressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={[styles.choice, value === option.value && styles.choiceSelected]}><Text style={[styles.choiceText, value === option.value && styles.choiceTextSelected]}>{option.label}</Text></FeedbackPressable>)}</View></View>;
 }
 
-function Field({ label, value, onChangeText, placeholder, keyboardType = "default", secureTextEntry = false, editable = true }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address"; secureTextEntry?: boolean; editable?: boolean }) {
-  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} secureTextEntry={secureTextEntry} editable={editable} style={[styles.input, !editable && styles.disabled]} /></View>;
+function Field({ label, value, onChangeText, placeholder, keyboardType = "default", secureTextEntry = false, editable = true, autoCapitalize, autoCorrect }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address"; secureTextEntry?: boolean; editable?: boolean; autoCapitalize?: "none" | "sentences" | "words" | "characters"; autoCorrect?: boolean }) {
+  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={autoCapitalize ?? (keyboardType === "email-address" ? "none" : "sentences")} autoCorrect={autoCorrect ?? keyboardType !== "email-address"} secureTextEntry={secureTextEntry} editable={editable} style={[styles.input, !editable && styles.disabled]} /></View>;
 }
 
 const statusStyles: Record<"failed" | "pending" | "success", { card: ViewStyle; halo: ViewStyle; lamp: ViewStyle; title: TextStyle }> = {
@@ -307,6 +350,13 @@ const styles = StyleSheet.create({
   subTitle: { color: C.ink, fontSize: 11, fontWeight: "900" },
   note: { color: C.muted, fontSize: 10, lineHeight: 15 },
   productionWarning: { color: C.red, fontSize: 10, lineHeight: 15, fontWeight: "800" },
+  liveIssueCard: { minHeight: 66, borderRadius: 11, borderWidth: 1.5, borderColor: "#E6A27B", backgroundColor: "#FFF2E8", padding: 10, flexDirection: "row", alignItems: "center", gap: 10 },
+  liveIssueCopy: { flex: 1, gap: 4 },
+  liveIssueTitle: { color: C.red, fontSize: 12, fontWeight: "900" },
+  liveIssueHint: { color: C.ink, fontSize: 10, lineHeight: 15 },
+  scanResult: { fontSize: 11, lineHeight: 16, fontWeight: "800" },
+  scanSuccess: { color: C.green },
+  scanError: { color: C.red },
   missingList: { gap: 3, paddingTop: 2 },
   missingItem: { color: C.red, fontSize: 10, lineHeight: 15, fontWeight: "700" },
   connectionCard: { minHeight: 74, borderRadius: 15, borderWidth: 1.5, padding: 12, flexDirection: "row", alignItems: "center", gap: 12 },

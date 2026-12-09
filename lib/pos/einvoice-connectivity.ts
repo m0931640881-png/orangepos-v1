@@ -114,7 +114,11 @@ async function testEcpayCredentials(
     return result(false, httpCode, message);
   }
   if (outer.TransCode !== 1) {
-    return result(false, `TransCode=${outer.TransCode}`, responseMessage(outer, ["TransMsg"]) || "綠界未接受此查詢請求。");
+    const message = responseMessage(outer, ["TransMsg"]) || "綠界未接受此查詢請求。";
+    const actionableMessage = outer.TransCode === 115
+      ? `${message}；請確認測試環境使用官方測試特店編號 2000132 與配套金鑰，或聯繫綠界開通電子發票功能。`
+      : message;
+    return result(false, `TransCode=${outer.TransCode}`, actionableMessage);
   }
   if (typeof outer.Data !== "string" || !outer.Data.trim()) {
     return result(false, "TransCode=1", responseMessage(outer, ["TransMsg"]) || "綠界回應未包含加密查詢結果。");
@@ -141,7 +145,9 @@ async function testAmegoCredentials(
   signal: AbortSignal,
 ): Promise<ConnectionProbeResult> {
   const time = String(Math.floor(Date.now() / 1000));
-  const data = JSON.stringify({ Page: 1, Limit: 1 });
+  const { year, month, day } = taiwanDateParts();
+  const today = `${year}${month}${day}`;
+  const data = JSON.stringify({ date_select: 1, date_start: today, date_end: today, limit: 20, page: 1 });
   const sign = CryptoJS.MD5(data + time + credentials.appKey.trim()).toString(CryptoJS.enc.Hex).toLowerCase();
   const body = new URLSearchParams({
     invoice: credentials.sellerTaxId.trim(),

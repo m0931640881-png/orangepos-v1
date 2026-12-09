@@ -605,6 +605,9 @@ function formatEscPos(job: PrinterBatchJob): string {
       const noteColumns = Math.max(1, Math.floor(width / horizontalScale(size)));
       for (const row of wrapColumns(`備註：${note}`, noteColumns)) rowLine("kitchen", "note", row, "doubleHeight");
     }
+    dividerLine();
+    const totalQuantity = job.lines.reduce((sum, item) => sum + Math.max(0, Math.trunc(item.quantity)), 0);
+    line(`商品總數：${totalQuantity} 份`, "center", "doubleWidthHeight", true);
   }
   return `${lines.join("")}${ESC}2\x1b\x64\x04\x1d\x56\x42\x00`;
 }

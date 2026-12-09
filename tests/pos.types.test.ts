@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cartTotal, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, lineTotal, normalizePosState } from "../lib/pos/types";
+import { calculateModifierUnitPrice, cartTotal, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, lineTotal, lineUnitTotal, normalizePosState } from "../lib/pos/types";
 import type { CartLine, HeldOrder, PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
 
@@ -18,6 +18,62 @@ const line: CartLine = {
 describe("POS 本機訂單金額計算", () => {
   it("依客製選項份數計算單件客製總價並乘商品數量", () => {
     expect(lineTotal(line)).toBe(630);
+  });
+
+  it("多個單選群組、免費選項與複選加料份數會精確加總", () => {
+    const combo: CartLine = {
+      ...line,
+      unitPrice: 260,
+      quantity: 3,
+      choices: [
+        { groupId: "spice", groupName: "辣度", optionId: "medium", optionName: "中辣", unitPrice: 0, quantity: 1 },
+        { groupId: "size", groupName: "尺寸", optionId: "large", optionName: "大份", unitPrice: 35, quantity: 1 },
+        { groupId: "ice", groupName: "冰塊", optionId: "less", optionName: "少冰", unitPrice: 0, quantity: 1 },
+        { groupId: "extra", groupName: "加料", optionId: "cheese", optionName: "加起司", unitPrice: 20, quantity: 2 },
+        { groupId: "extra", groupName: "加料", optionId: "meat", optionName: "加肉片", unitPrice: 50, quantity: 1 },
+        { groupId: "extra", groupName: "加料", optionId: "egg", optionName: "加蛋", unitPrice: 15, quantity: 1 },
+      ],
+    };
+    expect(calculateModifierUnitPrice(combo.unitPrice, combo.choices)).toBe(400);
+    expect(lineUnitTotal(combo)).toBe(400);
+    expect(lineTotal(combo)).toBe(1200);
+    expect(cartTotal([combo])).toBe(1200);
+  });
+
+  it("時價商品以輸入本體價格為基礎，免費選項不加價且多份加料照份數計算", () => {
+    const choices: CartLine["choices"] = [
+      { groupId: "sugar", groupName: "甜度", optionId: "none", optionName: "無糖", unitPrice: 0, quantity: 1 },
+      { groupId: "extra", groupName: "加料", optionId: "syrup", optionName: "加糖漿", unitPrice: 22, quantity: 2 },
+      { groupId: "extra", groupName: "加料", optionId: "pudding", optionName: "加布丁", unitPrice: 15, quantity: 1 },
+    ];
+    expect(calculateModifierUnitPrice(187, choices)).toBe(246);
+    expect(lineTotal({ ...line, unitPrice: 187, quantity: 2, choices })).toBe(492);
+  });
+
+  it("贈送時只折抵商品本體，多組加料仍依選取份數計價", () => {
+    const giftedLine: CartLine = {
+      id: "gifted-combo",
+      productId: "hotpot-1",
+      name: "[贈]梅花豬鍋",
+      unitPrice: 0,
+      baseUnitPrice: 260,
+      gifted: true,
+      quantity: 2,
+      choices: [
+        { groupId: "extra", groupName: "加料", optionId: "cheese", optionName: "加起司", unitPrice: 20, quantity: 2 },
+        { groupId: "extra", groupName: "加料", optionId: "egg", optionName: "加蛋", unitPrice: 15, quantity: 1 },
+      ],
+    };
+    expect(calculateModifierUnitPrice(260, giftedLine.choices, true)).toBe(55);
+    expect(lineUnitTotal(giftedLine)).toBe(55);
+    expect(lineTotal(giftedLine)).toBe(110);
+    expect(cartTotal([giftedLine])).toBe(110);
+  });
+
+  it("編輯購物車多份品項時，即時計價函式回傳單件價格而非整列小計", () => {
+    const existingLine: CartLine = { ...line, quantity: 4 };
+    expect(calculateModifierUnitPrice(existingLine.unitPrice, existingLine.choices)).toBe(315);
+    expect(lineTotal(existingLine)).toBe(1260);
   });
 
   it("以同一購物車多筆明細加總應收", () => {

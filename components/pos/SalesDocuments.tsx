@@ -10,15 +10,17 @@ import { buildSalesDocumentWorkbook, getSalesDocumentEmailBody, getSalesDocument
 import { lineTotal, money } from "@/lib/pos/types";
 import { orderDiscountAmount, orderPayableTotal } from "@/lib/pos/order-money";
 import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
-import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
-import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
+import { sortOrderLinesByCategory, type PrinterReprintKind } from "@/lib/pos/printer-routing";
+import type { Category, EmailRecipientGroups, Order, OrderStatus, Product } from "@/lib/pos/types";
 import { canVoidConfirmedInvoice, hasCompleteInvoiceProof } from "@/lib/pos/einvoice-lifecycle";
 
 type Filter = (typeof ORDER_FILTERS)[number];
 type ReversalStatus = "已反結帳";
 type SalesDocumentsProps = {
+  categories: readonly Category[];
   emailGroups: EmailRecipientGroups;
   einvoiceAuthorized: boolean;
+  products: readonly Product[];
   onStatusChange: (orderId: string) => Promise<void>;
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
   onReprint: (order: Order, kind: PrinterReprintKind) => Promise<void>;
@@ -66,7 +68,7 @@ const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
 const ORDER_PAGE_SIZE = 50;
 
-export function SalesDocuments({ emailGroups, einvoiceAuthorized, onStatusChange, onItemReturn, onReprint, onReprintInvoice }: SalesDocumentsProps) {
+export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, products, onStatusChange, onItemReturn, onReprint, onReprintInvoice }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -344,7 +346,7 @@ export function SalesDocuments({ emailGroups, einvoiceAuthorized, onStatusChange
           <Text style={styles.receiptMeta}>{orderContext(selectedOrder)}</Text>
           <Text style={styles.receiptMeta}>狀態：{status}</Text>
           <View style={styles.receiptDivider} />
-          {selectedOrder.lines.map((line, index) => <View key={`${line.id}-${index}`} style={styles.receiptLine}>
+          {sortOrderLinesByCategory(selectedOrder.lines, products, categories).map((line, index) => <View key={`${line.id}-${index}`} style={styles.receiptLine}>
             <View style={styles.receiptLineInfo}>
               <Text style={styles.receiptProduct}>{line.name} × {line.quantity}{returnedQuantity(selectedOrder, line.id) > 0 ? ` · 已退 ${returnedQuantity(selectedOrder, line.id)}` : ""}</Text>
               {line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.receiptChoice}>{choice.groupName}：{choice.optionName}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}

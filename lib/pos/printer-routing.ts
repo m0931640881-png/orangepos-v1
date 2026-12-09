@@ -1,4 +1,4 @@
-import type { Order, PrinterBatchJob, PrinterProfile, Product } from "./types";
+import type { Category, Order, PrinterBatchJob, PrinterProfile, Product } from "./types";
 import { lineTotal } from "./types";
 import { orderPayableTotal } from "./order-money";
 import { getPrinterRole } from "./printer-role";
@@ -61,13 +61,31 @@ export function selectPrinterForShiftReport(
   return enabledEscpos.find((profile) => (profile.paperWidth ?? 80) === 80) ?? enabledEscpos[0];
 }
 
-export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string): PrinterBatchJob[] {
+/** Sort order lines by the current category order; preserve order within a category and place uncategorized items last. */
+export function sortOrderLinesByCategory<T extends { productId: string }>(
+  lines: readonly T[],
+  products: readonly Product[],
+  categories: readonly Category[],
+): T[] {
+  const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
+  const categoryRank = new Map([...categories].sort((a, b) => a.sort - b.sort).map((category, index) => [category.id, index]));
+  return lines.map((line, index) => ({ line, index })).sort((a, b) =>
+    (categoryRank.get(categoryByProductId.get(a.line.productId) ?? "") ?? Number.MAX_SAFE_INTEGER)
+      - (categoryRank.get(categoryByProductId.get(b.line.productId) ?? "") ?? Number.MAX_SAFE_INTEGER)
+    || a.index - b.index,
+  ).map(({ line }) => line);
+}
+
+export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string, categories: readonly Category[] = []): PrinterBatchJob[] {
   const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
   return profiles.flatMap((profile): PrinterBatchJob[] => {
     if (profile.enabled === false || getPrinterRole(profile) === "einvoice") return [];
     const printFullOrder = profile.printFullOrder === true;
     const allowedCategories = new Set(profile.categoryIds ?? []);
-    const lines = order.lines.filter((line) => printFullOrder || allowedCategories.has(categoryByProductId.get(line.productId) ?? ""));
+    const selectedLines = order.lines.filter((line) => printFullOrder || allowedCategories.has(categoryByProductId.get(line.productId) ?? ""));
+    const lines = getPrinterRole(profile) === "receipt" || getPrinterRole(profile) === "kitchen"
+      ? sortOrderLinesByCategory(selectedLines, products, categories)
+      : selectedLines;
     if (lines.length === 0) return [];
     const copiedLines = lines.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) }));
     const totalAmount = printFullOrder ? orderPayableTotal(order) : copiedLines.reduce((sum, line) => sum + lineTotal(line), 0);

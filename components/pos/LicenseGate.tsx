@@ -81,7 +81,7 @@ export function LicenseGate({ children }: Props) {
   return <View style={s.screen}>
     <View style={s.card}>
       <Text style={s.title}>OrangePOS 本機授權</Text>
-      <Text style={s.subtitle}>首次啟用後會保存授權狀態；接著請建立店長資料與 4 位數 PIN。</Text>
+      <Text style={s.subtitle}>輸入本機授權碼以啟用 OrangePOS。</Text>
       <TextInput
         accessibilityLabel="今日授權碼"
         autoCapitalize="none"

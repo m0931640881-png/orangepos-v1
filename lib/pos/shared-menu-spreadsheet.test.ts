@@ -6,7 +6,7 @@ import type { FirebaseSharedMenu } from "./firebase-realtime-model";
 const menu: FirebaseSharedMenu = {
   categories: [{ id: "cat-drink", name: "飲料", color: "#fff", sort: 0 }],
   products: [{ id: "p-tea", name: "紅茶", subtitle: "", price: 35, categoryId: "cat-drink", imageUri: "file:///private/local.jpg", groupIds: ["g-sugar"], active: true }],
-  groups: [{ id: "g-sugar", name: "甜度", required: true, multi: false, options: [{ id: "o-half", name: "半糖", price: 0 }, { id: "o-extra", name: "加料", price: 10 }] }],
+  groups: [{ id: "g-sugar", name: "甜度", required: true, multi: true, maxSelect: 2, options: [{ id: "o-half", name: "半糖", price: 0 }, { id: "o-extra", name: "加料", price: 10 }] }],
 };
 
 describe("shared menu XLSX", () => {
@@ -15,8 +15,38 @@ describe("shared menu XLSX", () => {
     expect(imported.categories.map(({ name }) => name)).toEqual(["飲料"]);
     expect(imported.products[0]).toMatchObject({ name: "紅茶", price: 35, groupIds: ["g-sugar"] });
     expect(imported.products[0]).not.toHaveProperty("imageUri");
-    expect(imported.groups[0]).toMatchObject({ name: "甜度", required: true, multi: false });
+    expect(imported.groups[0]).toMatchObject({ name: "甜度", required: true, multi: true, maxSelect: 2 });
     expect(imported.groups[0].options.map((option) => [option.name, option.price])).toEqual([["半糖", 0], ["加料", 10]]);
+    const workbook = XLSX.read(buildSharedMenuWorkbook(menu), { type: "array" });
+    const modifierRows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets["客製選項"], { header: 1 });
+    expect(modifierRows[0]).toContain("最多可選數量");
+    expect(modifierRows.slice(1).every((row) => row[5] === 2)).toBe(true);
+  });
+
+  it("imports zero as unlimited and keeps existing limits when reading an older sheet without the column", () => {
+    const workbook = XLSX.read(buildSharedMenuWorkbook(menu), { type: "array" });
+    const sheet = workbook.Sheets["客製選項"];
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
+    rows.forEach((row) => row.splice(5, 1));
+    workbook.Sheets["客製選項"] = XLSX.utils.aoa_to_sheet(rows);
+    const legacyBytes = XLSX.write(workbook, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+    expect(parseSharedMenuWorkbook(new Uint8Array(legacyBytes), menu).groups[0].maxSelect).toBe(2);
+
+    const currentWorkbook = XLSX.read(buildSharedMenuWorkbook(menu), { type: "array" });
+    const currentRows = XLSX.utils.sheet_to_json<unknown[]>(currentWorkbook.Sheets["客製選項"], { header: 1 });
+    currentRows.slice(1).forEach((row) => { row[5] = 0; });
+    currentWorkbook.Sheets["客製選項"] = XLSX.utils.aoa_to_sheet(currentRows);
+    const unlimitedBytes = XLSX.write(currentWorkbook, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+    expect(parseSharedMenuWorkbook(new Uint8Array(unlimitedBytes), menu).groups[0]).not.toHaveProperty("maxSelect");
+  });
+
+  it("rejects fractional or negative maxSelect values from Excel", () => {
+    const workbook = XLSX.read(buildSharedMenuWorkbook(menu), { type: "array" });
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets["客製選項"], { header: 1 });
+    rows[1]![5] = 1.5;
+    workbook.Sheets["客製選項"] = XLSX.utils.aoa_to_sheet(rows);
+    const bytes = XLSX.write(workbook, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+    expect(() => parseSharedMenuWorkbook(new Uint8Array(bytes), menu)).toThrow("最多可選數量");
   });
 
   it("imports legacy branch sheets with only category, product and amount", () => {

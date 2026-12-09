@@ -1,9 +1,9 @@
 export type Category = { id: string; name: string; color: string; sort: number };
 export type Option = { id: string; name: string; price: number };
-export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; options: Option[] };
-export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[] };
+export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; maxSelect?: number; options: Option[] };
+export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean };
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
-export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[] };
+export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[]; gifted?: boolean; baseUnitPrice?: number };
 export type HeldOrder = { id: string; heldAt: string; mode: DiningMode; tableName?: string; phoneNumber?: string; note: string; lines: CartLine[] };
 export type DiningMode = "內用" | "外帶" | "電話";
 export type OrderStatus = "待接單" | "已接單" | "已結帳" | "已反結帳" | "已退貨";
@@ -319,7 +319,7 @@ export type PrinterProfile = {
   temporaryDelegateToId?: string;
 };
 
-export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "unitPrice" | "quantity" | "choices">;
+export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "unitPrice" | "quantity" | "choices" | "gifted" | "baseUnitPrice">;
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
@@ -814,7 +814,9 @@ export const emptyPosState: PosState = {
   einvoiceSettings: createDefaultElectronicInvoiceSettings(),
   peerOrderingSettings: createDefaultPeerOrderingSettings(),
 };
-export const lineUnitTotal = (line: CartLine) => line.unitPrice + line.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
+export const calculateModifierUnitPrice = (baseUnitPrice: number, choices: readonly Pick<Choice, "unitPrice" | "quantity">[], gifted = false) =>
+  (gifted ? 0 : baseUnitPrice) + choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
+export const lineUnitTotal = (line: CartLine) => calculateModifierUnitPrice(line.unitPrice, line.choices);
 export const lineTotal = (line: CartLine) => lineUnitTotal(line) * line.quantity;
 export const cartTotal = (lines: CartLine[]) => lines.reduce((sum, line) => sum + lineTotal(line), 0);
 export const money = (value: number) => `NT$ ${Math.round(value).toLocaleString("zh-TW")}`;

@@ -14,13 +14,13 @@ export function buildSharedMenuWorkbook(menu: Pick<FirebaseSharedMenu, "categori
     ...menu.products.map((product) => [categoryName.get(product.categoryId) ?? "未分類", product.name, product.price, product.groupIds.map((id) => groupName.get(id)).filter(Boolean).join("、")]),
   ]);
   productSheet["!cols"] = [{ wch: 22 }, { wch: 30 }, { wch: 12 }, { wch: 34 }];
-  const modifierRows: (string | number)[][] = [["客製群組", "選項名稱", "加價", "必選", "多選", "適用商品"]];
+  const modifierRows: (string | number)[][] = [["客製群組", "選項名稱", "加價", "必選", "多選", "最多可選數量", "適用商品"]];
   for (const group of menu.groups) for (const option of group.options) {
     const linkedProducts = menu.products.filter((product) => product.groupIds.includes(group.id)).map((product) => product.name).join("、");
-    modifierRows.push([group.name, option.name, option.price, group.required ? "是" : "否", group.multi ? "是" : "否", linkedProducts]);
+    modifierRows.push([group.name, option.name, option.price, group.required ? "是" : "否", group.multi ? "是" : "否", group.maxSelect ?? 0, linkedProducts]);
   }
   const modifierSheet = XLSX.utils.aoa_to_sheet(modifierRows);
-  modifierSheet["!cols"] = [{ wch: 24 }, { wch: 24 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 48 }];
+  modifierSheet["!cols"] = [{ wch: 24 }, { wch: 24 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 16 }, { wch: 48 }];
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, productSheet, "商品清單");
   XLSX.utils.book_append_sheet(workbook, modifierSheet, "客製選項");
@@ -130,7 +130,7 @@ export function parseSharedMenuWorkbook(bytes: Uint8Array, current?: Pick<Fireba
   if (optionSheetName) {
     const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[optionSheetName], { header: 1, raw: true, defval: "" });
     const hs = (rows[0] ?? []).map((value) => String(value ?? "").trim());
-    const gi = hs.indexOf("客製群組"), oi = hs.indexOf("選項名稱"), pi = hs.indexOf("加價"), ri = hs.indexOf("必選"), mi = hs.indexOf("多選"), ai = hs.indexOf("適用商品");
+    const gi = hs.indexOf("客製群組"), oi = hs.indexOf("選項名稱"), pi = hs.indexOf("加價"), ri = hs.indexOf("必選"), mi = hs.indexOf("多選"), mxi = hs.indexOf("最多可選數量"), ai = hs.indexOf("適用商品");
     if ([gi, oi, pi].some((index) => index < 0)) throw new Error("客製選項工作表需包含「客製群組、選項名稱、加價」欄位。");
     for (const [index, row] of rows.slice(1).entries()) {
       const name = String(row[gi] ?? "").trim(), optionName = String(row[oi] ?? "").trim();
@@ -138,8 +138,18 @@ export function parseSharedMenuWorkbook(bytes: Uint8Array, current?: Pick<Fireba
       const price = typeof row[pi] === "number" ? row[pi] as number : Number(String(row[pi] ?? "").replace(/[NT$,$\s]/g, ""));
       if (!name || !optionName || !Number.isFinite(price) || price < 0) throw new Error(`客製選項第 ${index + 2} 列資料無效。`);
       const old = current?.groups.find((group) => group.name.toLowerCase() === name.toLowerCase());
+      let maxSelect = old?.maxSelect;
+      if (mxi >= 0) {
+        const rawMaxSelect = row[mxi];
+        const parsedMaxSelect = rawMaxSelect === "" || rawMaxSelect === null || rawMaxSelect === undefined
+          ? 0
+          : typeof rawMaxSelect === "number" ? rawMaxSelect : Number(String(rawMaxSelect).trim());
+        if (!Number.isSafeInteger(parsedMaxSelect) || parsedMaxSelect < 0) throw new Error(`客製選項第 ${index + 2} 列「最多可選數量」須為大於或等於 0 的整數。`);
+        maxSelect = parsedMaxSelect > 0 ? parsedMaxSelect : undefined;
+      }
       let group = groupsByName.get(name.toLowerCase());
-      if (!group) { group = { id: old?.id ?? `group-${slug(name)}`, name, required: ri >= 0 ? bool(row[ri]) : false, multi: mi >= 0 ? bool(row[mi]) : false, options: [] }; groupsByName.set(name.toLowerCase(), group); }
+      if (!group) { group = { id: old?.id ?? `group-${slug(name)}`, name, required: ri >= 0 ? bool(row[ri]) : false, multi: mi >= 0 ? bool(row[mi]) : false, ...(maxSelect ? { maxSelect } : {}), options: [] }; groupsByName.set(name.toLowerCase(), group); }
+      else if (group.maxSelect !== maxSelect) throw new Error(`客製群組「${name}」的「最多可選數量」欄位必須在所有選項列保持一致。`);
       const oldOption = old?.options.find((option) => option.name.toLowerCase() === optionName.toLowerCase());
       group.options.push({ id: oldOption?.id ?? `option-${slug(name)}-${slug(optionName)}`, name: optionName, price });
       const applicable = ai >= 0 ? String(row[ai] ?? "").split(/[、,，;；]/).map((item) => item.trim().toLowerCase()).filter(Boolean) : [];

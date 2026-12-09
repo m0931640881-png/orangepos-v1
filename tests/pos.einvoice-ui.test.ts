@@ -2,12 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
   createInvoiceCheckoutDraft,
   formatRocInvoicePeriod,
+  isInvoiceEnvironmentAllowed,
   invoiceRequiresPaper,
+  normalizeCarrierCode,
+  validateMobileCarrierCode,
   validateInvoiceCheckoutDraft,
 } from "../lib/pos/einvoice-ui";
 import { buildCode39Segments } from "../lib/pos/einvoice-print";
 
 describe("electronic invoice checkout validation", () => {
+  it("requires explicit local permission before production invoice issue but leaves test mode available", () => {
+    expect(isInvoiceEnvironmentAllowed("production", false, false)).toBe(false);
+    expect(isInvoiceEnvironmentAllowed("production", true, false)).toBe(false);
+    expect(isInvoiceEnvironmentAllowed("production", true, true)).toBe(true);
+    expect(isInvoiceEnvironmentAllowed("test", true, false)).toBe(true);
+  });
+
   it("accepts the general no-carrier mode and requires paper for general/business invoices", () => {
     const draft = createInvoiceCheckoutDraft();
     expect(validateInvoiceCheckoutDraft(draft)).toBeNull();
@@ -22,6 +32,13 @@ describe("electronic invoice checkout validation", () => {
     expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "carrier", carrierCode: "/AB12C3D" })).toBeNull();
     expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "carrier", carrierCode: "/AB12C3" })).toContain("共 8 碼");
     expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "carrier", carrierCode: "AB12C3D4" })).toContain("以 / 開頭");
+  });
+
+  it("normalizes scanner input and validates the cloud mobile carrier code without issuing an invoice", () => {
+    expect(normalizeCarrierCode("  /ab12c3d  ")).toBe("/AB12C3D");
+    expect(validateMobileCarrierCode("  /ab12c3d  ")).toBeNull();
+    expect(validateMobileCarrierCode("/AB12 C3D")).toContain("共 8 碼");
+    expect(validateMobileCarrierCode("/AB12C3界")).toContain("英數字");
   });
 
   it("requires numeric donation codes and exactly eight buyer tax-id digits", () => {

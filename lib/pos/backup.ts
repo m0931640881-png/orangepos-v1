@@ -25,6 +25,8 @@ const lineSchema = z.object({
   name: z.string(),
   unitPrice: amount,
   quantity: z.number().int().positive(),
+  gifted: z.boolean().optional(),
+  baseUnitPrice: amount.optional(),
   choices: z.array(choiceSchema).max(100),
 }).strict();
 const orderStatusSchema = z.enum(["待接單", "已接單", "已結帳", "已反結帳", "已退貨"]);
@@ -260,12 +262,14 @@ const stateSchema = z.object({
     active: z.boolean(),
     printLabel: z.boolean().optional(),
     kitchenPrinterIds: z.array(id).max(100).optional(),
+    isVariablePrice: z.boolean().optional(),
   }).strict()).max(10000),
   groups: z.array(z.object({
     id,
     name: z.string(),
     required: z.boolean(),
     multi: z.boolean(),
+    maxSelect: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     options: z.array(z.object({ id, name: z.string(), price: amount }).strict()).max(500),
   }).strict()).max(1000),
   tables: z.array(z.string()).max(1000),

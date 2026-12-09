@@ -54,6 +54,17 @@ describe("e-invoice credential verification", () => {
     expect(fetcher.mock.calls[0]?.[0]).toBe("https://einvoice.ecpay.com.tw/B2CInvoice/GetGovInvoiceWordSetting");
   });
 
+  it("explains that ECPay TransCode 115 requires the invoice feature or matching test merchant credentials", async () => {
+    const fetcher = vi.fn<EInvoiceFetcher>().mockResolvedValue(jsonResponse({ TransCode: 115, TransMsg: "B2C/B2B功能尚未開通，請聯繫所屬業務。" }));
+
+    const result = await probeEInvoiceConnection("ecpay", "test", ecpayCredentials, fetcher);
+
+    expect(result.success).toBe(false);
+    expect(result.serverCode).toBe("TransCode=115");
+    expect(result.serverMessage).toContain("官方測試特店編號 2000132");
+    expect(result.serverMessage).toContain("B2C/B2B功能尚未開通");
+  });
+
   it("posts the AMEGO invoice_list query with the documented MD5 signature and accepts code 0", async () => {
     const fetcher = vi.fn<EInvoiceFetcher>().mockResolvedValue(jsonResponse({ code: 0, msg: "", data_total: 0, data: [] }));
 
@@ -69,7 +80,12 @@ describe("e-invoice credential verification", () => {
     const form = new URLSearchParams(String(init.body));
     expect(form.get("invoice")).toBe(amegoCredentials.sellerTaxId.trim());
     const rawData = form.get("data")!;
-    expect(rawData).toBe(JSON.stringify({ Page: 1, Limit: 1 }));
+    const query = JSON.parse(rawData) as { date_select: number; date_start: string; date_end: string; limit: number; page: number };
+    expect(query.date_select).toBe(1);
+    expect(query.date_start).toMatch(/^\d{8}$/);
+    expect(query.date_end).toBe(query.date_start);
+    expect(query.limit).toBe(20);
+    expect(query.page).toBe(1);
     const time = form.get("time")!;
     expect(Number(time)).toBeGreaterThan(1_700_000_000);
     expect(form.get("sign")).toBe(CryptoJS.MD5(rawData + time + amegoCredentials.appKey.trim()).toString(CryptoJS.enc.Hex).toLowerCase());
