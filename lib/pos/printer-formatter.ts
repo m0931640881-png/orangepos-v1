@@ -14,7 +14,7 @@ import { encodeBig5 } from "./big5-codec";
 import { encodeGBK } from "./gbk-codec";
 import { Converter } from "opencc-js";
 import { buildCode39Segments } from "./einvoice-print";
-import { buildInvoiceBarcodeString } from "./einvoice-proof";
+import { buildInvoiceBarcodeString, formatTaiwanInvoicePeriod } from "./einvoice-proof";
 import QRCode from "qrcode";
 
 const toSimplifiedChinese = Converter({ from: "tw", to: "cn" });
@@ -165,13 +165,7 @@ function getEInvoiceTextParts(job: PrinterBatchJob): EInvoiceTextParts {
     const left = fitColumns(cleanText(leftValue), Math.max(1, columns - displayWidth(right) - 1));
     return `${left}${" ".repeat(Math.max(1, columns - displayWidth(left) - displayWidth(right)))}${right}${LF}`;
   };
-  const period = invoice.invoicePeriod?.trim() || (() => {
-    const date = new Date(invoice.issuedAt);
-    if (!Number.isFinite(date.getTime())) return "";
-    const month = date.getMonth() + 1;
-    const firstMonth = Math.floor((month - 1) / 2) * 2 + 1;
-    return `${date.getFullYear() - 1911}年 ${String(firstMonth).padStart(2, "0")}-${String(firstMonth + 1).padStart(2, "0")}月`;
-  })();
+  const period = invoice.invoicePeriod?.trim() || formatTaiwanInvoicePeriod(invoice.issuedAt);
   const issueDate = new Date(invoice.issuedAt);
   const issuedAt = Number.isFinite(issueDate.getTime())
     ? `${issueDate.getFullYear()}/${String(issueDate.getMonth() + 1).padStart(2, "0")}/${String(issueDate.getDate()).padStart(2, "0")} ${String(issueDate.getHours()).padStart(2, "0")}:${String(issueDate.getMinutes()).padStart(2, "0")}`

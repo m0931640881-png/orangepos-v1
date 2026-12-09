@@ -58,12 +58,12 @@ import { encodeCsv } from "@/lib/pos/usb-csv";
 import { requestLocalStorageDirectory, writeTextFileToLocalStorageDirectory } from "@/lib/pos/usb-storage";
 import { calculateDiscountAmount, hasCashPayment, orderPayableTotal } from "@/lib/pos/order-money";
 import { EInvoiceApiError, issueEInvoice as issueEInvoiceApi, voidEInvoice as voidEInvoiceApi } from "@/lib/pos/einvoice-api";
-import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData, resolveInvoiceQrAesKey } from "@/lib/pos/einvoice-proof";
+import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData, formatTaiwanInvoicePeriod, resolveInvoiceQrAesKey } from "@/lib/pos/einvoice-proof";
 import { buildAmegoIssuePayload, buildEcpayIssuePayload } from "@/lib/pos/einvoice-payload";
 import { formatEInvoicePrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
 import { hasRequiredEInvoiceCredentials, loadEInvoiceCredentials } from "@/lib/pos/einvoice-credentials";
-import { invoiceRequiresPaper, formatRocInvoicePeriod } from "@/lib/pos/einvoice-ui";
+import { invoiceRequiresPaper } from "@/lib/pos/einvoice-ui";
 import { canVoidConfirmedInvoice, createPendingInvoiceSnapshot, hasCompleteInvoiceProof } from "@/lib/pos/einvoice-lifecycle";
 import { sendHandoverBackupEmail } from "@/lib/pos/handover-backup-email";
 import { SalesDocuments } from "@/components/pos/SalesDocuments";
@@ -1296,7 +1296,7 @@ export default function HomeScreen() {
               ? await issueEInvoiceApi("ecpay", checkoutInvoiceEnvironment, invoiceCredentials.ecpay[checkoutInvoiceEnvironment], buildEcpayIssuePayload(order, invoiceDraft, invoiceCredentials.ecpay[checkoutInvoiceEnvironment].merchantId, current.merchantProfile?.email ?? "", current.merchantProfile?.address ?? ""))
               : await issueEInvoiceApi("amego", checkoutInvoiceEnvironment, invoiceCredentials.amego[checkoutInvoiceEnvironment], buildAmegoIssuePayload(order, invoiceDraft));
             const issuedAt = result.issuedAt;
-            const issuedAtDate = new Date(issuedAt);
+            const proofFallbackDate = new Date();
             const sellerName = current.merchantProfile?.businessName?.trim() ?? "";
             const sellerTaxId = checkoutInvoiceProvider === "ecpay"
               ? current.merchantProfile?.taxId?.trim() ?? ""
@@ -1320,19 +1320,19 @@ export default function HomeScreen() {
                   ...(buyerTaxId ? { buyerTaxId } : {}),
                   qrAesKey: resolveInvoiceQrAesKey(checkoutInvoiceEnvironment, selectedCredentials.qrAesKey),
                   lines: proofLines,
-                });
+                }, proofFallbackDate);
               } catch (error) {
                 proofBuildError = error instanceof Error ? error.message : String(error);
               }
             }
             let barcodeFallback = "";
-            try { barcodeFallback = buildInvoiceBarcodeString(result.invoiceNumber, issuedAt, result.randomCode); } catch { /* Keep confirmed invoice data; printing will show the missing proof field. */ }
+            try { barcodeFallback = buildInvoiceBarcodeString(result.invoiceNumber, issuedAt, result.randomCode, proofFallbackDate); } catch { /* Keep confirmed invoice data; printing will show the missing proof field. */ }
             const issuedSnapshot: ElectronicInvoiceOrderSnapshot = {
               ...order.einvoice!,
               issueStatus: "issued",
               invoiceNumber: result.invoiceNumber,
               issuedAt,
-              ...(Number.isFinite(issuedAtDate.getTime()) ? { invoicePeriod: formatRocInvoicePeriod(issuedAtDate) } : {}),
+              invoicePeriod: formatTaiwanInvoicePeriod(issuedAt, proofFallbackDate),
               sellerName,
               sellerTaxId,
               randomCode: result.randomCode,

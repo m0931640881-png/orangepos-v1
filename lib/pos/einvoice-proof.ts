@@ -1,7 +1,7 @@
 import CryptoJS from "crypto-js";
 import type { InvoicePrintLine } from "./einvoice-print";
 
-type TaiwanDateParts = { year: number; month: number; day: number };
+export type TaiwanDateParts = { year: number; month: number; day: number };
 
 export type TaiwanInvoiceProofInput = {
   invoiceNumber: string;
@@ -36,27 +36,35 @@ function validCalendarDate(year: number, month: number, day: number): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-function taiwanDateParts(value: string): TaiwanDateParts {
+export function parseTaiwanInvoiceDateParts(value: string, fallbackDate = new Date()): TaiwanDateParts {
   const text = value.trim();
-  const localFields = /^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.exec(text);
+  const localFields = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.exec(text);
   if (localFields) {
     const parts = { year: Number(localFields[1]), month: Number(localFields[2]), day: Number(localFields[3]) };
-    if (!validCalendarDate(parts.year, parts.month, parts.day)) throw new Error("電子發票日期不是有效日期。");
-    return parts;
+    if (validCalendarDate(parts.year, parts.month, parts.day)) return parts;
   }
 
   const date = new Date(text);
-  if (!Number.isFinite(date.getTime())) throw new Error("電子發票日期格式無效。");
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Taipei",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const part = (type: "year" | "month" | "day") => Number(parts.find((item) => item.type === type)?.value);
-  const result = { year: part("year"), month: part("month"), day: part("day") };
-  if (!validCalendarDate(result.year, result.month, result.day)) throw new Error("電子發票日期不是有效日期。");
-  return result;
+  if (Number.isFinite(date.getTime())) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Taipei",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const part = (type: "year" | "month" | "day") => Number(parts.find((item) => item.type === type)?.value);
+    const result = { year: part("year"), month: part("month"), day: part("day") };
+    if (validCalendarDate(result.year, result.month, result.day)) return result;
+  }
+
+  const safeFallback = Number.isFinite(fallbackDate.getTime()) ? fallbackDate : new Date();
+  return { year: safeFallback.getFullYear(), month: safeFallback.getMonth() + 1, day: safeFallback.getDate() };
+}
+
+export function formatTaiwanInvoicePeriod(value: string, fallbackDate = new Date()): string {
+  const { year, month } = parseTaiwanInvoiceDateParts(value, fallbackDate);
+  const firstMonth = Math.floor((month - 1) / 2) * 2 + 1;
+  return `${year - 1911}年${String(firstMonth).padStart(2, "0")}-${String(firstMonth + 1).padStart(2, "0")}月`;
 }
 
 function normalizedInvoiceNumber(value: string): string {
@@ -71,10 +79,10 @@ function normalizedRandomCode(value: string): string {
   return randomCode;
 }
 
-export function buildInvoiceBarcodeString(invoiceNumber: string, issuedAt: string, randomCode: string): string {
+export function buildInvoiceBarcodeString(invoiceNumber: string, issuedAt: string, randomCode: string, fallbackDate = new Date()): string {
   const invoice = normalizedInvoiceNumber(invoiceNumber);
   const random = normalizedRandomCode(randomCode);
-  const date = taiwanDateParts(issuedAt);
+  const date = parseTaiwanInvoiceDateParts(issuedAt, fallbackDate);
   const rocYear = date.year - 1911;
   if (rocYear < 1 || rocYear > 999) throw new Error("電子發票民國年份超出條碼格式範圍。");
   const periodMonth = Math.ceil(date.month / 2) * 2;
@@ -130,10 +138,10 @@ function itemName(value: string): string {
  * `salesAmount` is pre-tax; for consumer invoices whose tax cannot be separated,
  * pass 0 as specified by MOF. The AES key must be the merchant's MOF QR key.
  */
-export function buildTaiwanInvoiceProofData(input: TaiwanInvoiceProofInput): TaiwanInvoiceProofData {
+export function buildTaiwanInvoiceProofData(input: TaiwanInvoiceProofInput, fallbackDate = new Date()): TaiwanInvoiceProofData {
   const invoice = normalizedInvoiceNumber(input.invoiceNumber);
   const random = normalizedRandomCode(input.randomCode);
-  const date = taiwanDateParts(input.issuedAt);
+  const date = parseTaiwanInvoiceDateParts(input.issuedAt, fallbackDate);
   const rocYear = date.year - 1911;
   if (rocYear < 1 || rocYear > 999) throw new Error("電子發票民國年份超出 QR 格式範圍。");
   if (!Number.isSafeInteger(input.totalAmount) || input.totalAmount <= 0) throw new Error("電子發票總計額必須是正整數。");
@@ -164,7 +172,7 @@ export function buildTaiwanInvoiceProofData(input: TaiwanInvoiceProofInput): Tai
   const leftQrString = `${fixed77}:**********:${items.length}:${items.length}:1:`;
   const rightQrString = `**${items.join(":")}`;
   return {
-    barcodeString: buildInvoiceBarcodeString(invoice, input.issuedAt, random),
+    barcodeString: buildInvoiceBarcodeString(invoice, input.issuedAt, random, fallbackDate),
     leftQrString,
     rightQrString,
   };

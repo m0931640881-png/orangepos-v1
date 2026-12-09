@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import CryptoJS from "crypto-js";
-import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData, MOF_TEST_QR_AES_SEED, resolveInvoiceQrAesKey } from "./einvoice-proof";
+import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData, formatTaiwanInvoicePeriod, MOF_TEST_QR_AES_SEED, parseTaiwanInvoiceDateParts, resolveInvoiceQrAesKey } from "./einvoice-proof";
 
 const aesKey = "00112233445566778899aabbccddeeff";
 
@@ -25,6 +25,25 @@ describe("Taiwan MOF invoice proof data", () => {
       .toBe("11512AE300531874821");
     expect(buildInvoiceBarcodeString("AE30053187", "2026-11-30T17:00:00.000Z", "4821"))
       .toBe("11512AE300531874821");
+  });
+
+  it("safely parses local, slash-separated and ISO invoice dates into Taiwan calendar periods", () => {
+    const fallback = new Date(2025, 0, 2, 12, 0, 0);
+    expect(parseTaiwanInvoiceDateParts("2026-12-09 21:39:52", fallback)).toEqual({ year: 2026, month: 12, day: 9 });
+    expect(parseTaiwanInvoiceDateParts("2026/12/09", fallback)).toEqual({ year: 2026, month: 12, day: 9 });
+    expect(parseTaiwanInvoiceDateParts("2026-12-08T16:00:00.000Z", fallback)).toEqual({ year: 2026, month: 12, day: 9 });
+    expect(formatTaiwanInvoicePeriod("2026/12/09", fallback)).toBe("115年11-12月");
+  });
+
+  it("falls back to the local current date when a provider date cannot be parsed", () => {
+    const fallback = new Date(2026, 11, 9, 12, 0, 0);
+    expect(parseTaiwanInvoiceDateParts("invalid provider date", fallback)).toEqual({ year: 2026, month: 12, day: 9 });
+    expect(buildInvoiceBarcodeString("AE30053187", "invalid provider date", "4821", fallback))
+      .toBe("11512AE300531874821");
+    expect(formatTaiwanInvoicePeriod("invalid provider date", fallback)).toBe("115年11-12月");
+    const proof = buildTaiwanInvoiceProofData({ ...input, issuedAt: "invalid provider date" }, fallback);
+    expect(proof.leftQrString.slice(10, 17)).toBe("1151209");
+    expect(proof.barcodeString).toBe("11512AE300531874821");
   });
 
   it("matches an independent AES-128-CBC/PKCS7 vector with the MOF IV and HEX key", () => {
@@ -66,11 +85,10 @@ describe("Taiwan MOF invoice proof data", () => {
     expect(resolveInvoiceQrAesKey("production", "a".repeat(32))).toBe("a".repeat(32));
   });
 
-  it("rejects unconfirmed invoice fields, seller IDs, dates, and amount overflow", () => {
+  it("rejects unconfirmed invoice fields, seller IDs, and amount overflow", () => {
     expect(() => buildTaiwanInvoiceProofData({ ...input, invoiceNumber: "" })).toThrow(/服務商回傳/);
     expect(() => buildTaiwanInvoiceProofData({ ...input, randomCode: "12" })).toThrow(/4 位數/);
     expect(() => buildTaiwanInvoiceProofData({ ...input, sellerTaxId: "97176270x" })).toThrow(/賣方統一編號/);
-    expect(() => buildTaiwanInvoiceProofData({ ...input, issuedAt: "2026-02-30" })).toThrow(/有效日期/);
     expect(() => buildTaiwanInvoiceProofData({ ...input, totalAmount: 0 })).toThrow(/總計額/);
     expect(() => buildTaiwanInvoiceProofData({ ...input, totalAmount: 0x100000000 })).toThrow(/總計額/);
   });
