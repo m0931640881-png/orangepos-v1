@@ -9,7 +9,7 @@ import { probeEInvoiceConnection, type ConnectionProbeCredentials } from "@/lib/
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", red: "#A9472A", green: "#3B8D65" };
 type Provider = "ecpay" | "amego";
-type ConnectionTest = { provider: Provider; environment: EInvoiceEnvironment; checkedAt?: string; error?: string };
+type ConnectionTest = { provider: Provider; environment: EInvoiceEnvironment; checkedAt?: string; success?: boolean; serverCode?: string; serverMessage?: string; error?: string };
 type Props = {
   settings: ElectronicInvoiceSettings;
   merchantProfile: MerchantProfile;
@@ -106,17 +106,19 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
       : apiCredentials.amego[settings.environment];
     setConnectionBusy(true);
     setConnectionTest(null);
-    setCredentialNotice("正在保存憑證並測試服務商 API 主機…");
+    setCredentialNotice("正在保存憑證並驗證服務商帳密…");
     try {
       await credentialWriteQueue.current;
       await saveEInvoiceCredentials(apiCredentials);
       const result = await probeEInvoiceConnection(provider, settings.environment, credentials as ConnectionProbeCredentials[typeof provider]);
-      setConnectionTest({ provider, environment: settings.environment, checkedAt: result.checkedAt });
-      setCredentialNotice("憑證已保存至本機；連線探測完成。");
+      setConnectionTest({ provider, environment: settings.environment, ...result });
+      setCredentialNotice(result.success
+        ? "憑證已保存至本機；服務商已驗證商家帳密。"
+        : "憑證已保存至本機；帳密驗證失敗，請查看伺服器回應。");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "服務商 API 主機連線失敗。";
+      const message = error instanceof Error ? error.message : "服務商帳密驗證失敗。";
       setConnectionTest({ provider, environment: settings.environment, checkedAt: new Date().toISOString(), error: message });
-      setCredentialNotice("憑證已保存在本機；連線探測失敗，請查看狀態卡原因。");
+      setCredentialNotice("憑證已保存在本機；帳密驗證失敗，請查看狀態卡原因。");
     } finally {
       setConnectionBusy(false);
     }
@@ -152,9 +154,9 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
   const currentTest = connectionTest && connectionTest.provider === activeProvider && connectionTest.environment === settings.environment
     ? connectionTest
     : null;
-  const statusKind: "failed" | "pending" | "success" = !credentialsLoaded || providerCredentialMissing || currentTest?.error
+  const statusKind: "failed" | "pending" | "success" = !credentialsLoaded || providerCredentialMissing || currentTest?.error || (currentTest && !currentTest.success)
     ? "failed"
-    : currentTest?.checkedAt ? "success" : "pending";
+    : currentTest?.success ? "success" : "pending";
   const providerLabel = activeProvider === "ecpay" ? "綠界（ECPay）" : activeProvider === "amego" ? "光貿（AMEGO）" : "電子發票服務商";
   const environmentLabel = settings.environment === "test" ? "測試環境" : "正式環境";
   const testedAtLabel = currentTest?.checkedAt
@@ -166,10 +168,12 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
       ? "憑證已填寫・請按下方按鈕測試連線"
       : "尚未連線（請填寫憑證或檢查錯誤）";
   const statusDetail = statusKind === "success"
-    ? `${environmentLabel} · 最後探測 ${testedAtLabel}。僅確認 API 主機可達，不會驗證商家帳密。`
+    ? `商家帳密驗證通過（伺服器回應：成功） · ${currentTest?.serverCode ?? ""} ${currentTest?.serverMessage ?? ""} · ${environmentLabel} · 驗證時間 ${testedAtLabel}`
     : statusKind === "pending"
-      ? `${environmentLabel} · 尚未執行連線探測。`
-      : currentTest?.error ?? (credentialsLoaded ? providerCredentialMissing : "正在讀取本機憑證…");
+      ? `${environmentLabel} · 尚未執行商家帳密驗證。`
+      : currentTest
+        ? `${currentTest.serverCode ? `伺服器回應 ${currentTest.serverCode}：` : ""}${currentTest.serverMessage ?? currentTest.error ?? "驗證未成功。"} · ${environmentLabel}${testedAtLabel ? ` · 驗證時間 ${testedAtLabel}` : ""}`
+        : credentialsLoaded ? providerCredentialMissing : "正在讀取本機憑證…";
   const missing = [
     settings.integrationMode === "none" ? "尚未選擇電子發票服務商" : "",
     settings.integrationMode === "ecpay" && !merchantProfile.taxId.trim() ? "商家統一編號尚未填寫（紙本證明聯賣方資料）" : "",
@@ -216,7 +220,7 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
         <FeedbackPressable accessibilityRole="button" disabled={testButtonDisabled} onPress={() => void saveAndTestConnection()} style={[styles.testButton, testButtonDisabled && styles.disabled]}>
           <Text style={styles.testButtonText}>{connectionBusy ? "正在保存憑證並測試…" : "儲存憑證並測試連線"}</Text>
         </FeedbackPressable>
-        <Text style={styles.testDisclaimer}>連線測試只送出不含憑證的 GET 探測，不會開立或作廢發票；服務商帳密仍須以正式 API 交易結果確認。</Text>
+        <Text style={styles.testDisclaimer}>測試會使用目前憑證呼叫服務商唯讀查詢 API；不會開立或作廢發票。只有綠界 RtnCode=1 或光貿 code=0 才顯示驗證成功。</Text>
         {!!missing.length && <View style={styles.missingList}>{missing.map((item) => <Text key={item} style={styles.missingItem}>• {item}</Text>)}</View>}
       </> : <View style={styles.lockedCard}>
         <Text style={styles.lockedTitle}>🔒 電子發票模組尚未開通</Text>
