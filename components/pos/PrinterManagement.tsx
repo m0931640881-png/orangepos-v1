@@ -199,6 +199,9 @@ function createTestJob(
   profile: PrinterProfile,
   merchantProfile?: MerchantProfile,
 ): PrinterBatchJob {
+  if (getPrinterRole(profile) === "einvoice") {
+    throw new Error("電子發票機僅能在服務商回傳完整真實證明資料後列印，不提供示意發票測試工作。");
+  }
   const createdAt = new Date().toISOString();
   return {
     id: `printer-test:${profile.id}:${Date.now()}`,
@@ -248,22 +251,6 @@ function createTestJob(
       },
     ],
     printFullOrder: profile.printFullOrder === true,
-    ...(getPrinterRole(profile) === "einvoice" ? {
-      einvoice: {
-        preview: true,
-        sellerName: merchantProfile?.businessName?.trim() || "橘點小館",
-        invoicePeriod: "115年 11-12月",
-        invoiceNumber: "AB12345678",
-        issuedAt: createdAt,
-        randomCode: "1234",
-        totalAmount: 150,
-        sellerTaxId: merchantProfile?.taxId?.trim() || "12345678",
-        barcodeString: "AB1234567811512091234150",
-        leftQrString: "",
-        rightQrString: "",
-        lines: [{ name: "珍珠奶茶", quantity: 2, amount: 150 }],
-      },
-    } : {}),
   };
 }
 
@@ -597,6 +584,10 @@ export function PrinterManagement({
         const message = "測試電子發票機需要先開通電子發票二次授權。";
         setNotice(message);
         onRequestEInvoiceAuthorization?.();
+        return;
+      }
+      if (getPrinterRole(profile) === "einvoice") {
+        setNotice("電子發票機不提供示意測試列印；只有服務商回傳完整真實證明資料後才會送印。");
         return;
       }
       if (Platform.OS !== "android")
@@ -1777,8 +1768,8 @@ export function PrinterManagement({
               <View style={{ gap: 10 }}>
                 {isEInvoiceDraft ? (
                   <View style={{ padding: 12, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "white" }}>
-                    <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>電子發票證明聯預覽</Text>
-                    <Text style={{ color: C.muted, fontSize: 9, marginTop: 5 }}>實際內容由發票服務回傳的發票號碼、隨機碼、條碼與 QR 資料產生；此處不以一般收據資料代替正式發票。使用「測試列印」送出的資料會標記為非正式發票。</Text>
+                    <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>電子發票證明聯送印規則</Text>
+                    <Text style={{ color: C.muted, fontSize: 9, marginTop: 5 }}>不提供示意發票預覽或測試列印。只有服務商真實成功回傳完整發票號碼、隨機碼、Code39 條碼與左右雙 QR 後，才會送出 58mm 證明聯。</Text>
                   </View>
                 ) : (
                   <PrinterLayoutPreview profile={draft} merchantProfile={merchantProfile} />

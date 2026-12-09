@@ -107,6 +107,16 @@ describe("ECPay AES transport", () => {
     }, fetcher)).rejects.toThrow(/恰為 10 個字元/);
     expect(fetcher).not.toHaveBeenCalled();
   });
+
+  it("rejects ECPay void reasons longer than the documented 20 characters", async () => {
+    const fetcher = vi.fn<EInvoiceFetcher>();
+    await expect(voidEInvoice("ecpay", "test", ecpayCredentials, {
+      invoiceNumber: "AB12345678",
+      invoiceDate: "2026-02-03",
+      reason: "X".repeat(21),
+    }, fetcher)).rejects.toThrow(/不可超過 20 個字元/);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });
 
 describe("AMEGO form transport", () => {
@@ -130,7 +140,7 @@ describe("AMEGO form transport", () => {
     const form = new URLSearchParams(String(fetcher.mock.calls[0][1].body));
     const rawJson = JSON.stringify(amegoIssuePayload);
     expect(form.get("invoice")).toBe(amegoCredentials.sellerTaxId);
-    expect(form.get("data")).toBe(encodeURIComponent(rawJson));
+    expect(form.get("data")).toBe(rawJson);
     expect(form.get("time")).toBe("1800000000");
     expect(form.get("sign")).toBe(CryptoJS.MD5(rawJson + "1800000000" + amegoCredentials.appKey).toString());
     expect(result).toEqual({
@@ -152,7 +162,7 @@ describe("AMEGO form transport", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe("https://invoice-api.amego.tw/json/f0501");
     const form = new URLSearchParams(String(fetcher.mock.calls[0][1].body));
-    expect(JSON.parse(decodeURIComponent(form.get("data") ?? ""))).toEqual([
+    expect(JSON.parse(form.get("data") ?? "")).toEqual([
       { CancelInvoiceNumber: "AB12345678", CancelReason: "退貨" },
     ]);
     expect(result).toEqual({
@@ -186,6 +196,17 @@ describe("AMEGO form transport", () => {
     }));
     const result = await issueEInvoice("amego", "test", amegoCredentials, amegoIssuePayload, fetcher);
     expect(result.issuedAt).toBe("2027-01-15T08:00:00.000Z");
+  });
+
+  it("preserves a successful invoice response with missing proof fields but leaves every proof value blank", async () => {
+    const fetcher = vi.fn<EInvoiceFetcher>(async () => responseJson({
+      code: 0,
+      invoice_number: "AB12345678",
+      invoice_time: "2026-12-09 12:00:00",
+      random_number: "2468",
+    }));
+    const result = await issueEInvoice("amego", "test", amegoCredentials, amegoIssuePayload, fetcher);
+    expect(result).toMatchObject({ invoiceNumber: "AB12345678", randomCode: "2468", barcodeString: "", leftQrString: "", rightQrString: "" });
   });
 });
 

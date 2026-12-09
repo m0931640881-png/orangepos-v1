@@ -2,7 +2,7 @@ import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
 import { getDateAuthorizationCode, getMachineBoundAuthorizationCode } from "@/lib/pos/license-code";
-import { hasLocalActivation, saveLocalActivation, subscribeLocalActivation } from "@/lib/pos/license";
+import { readLocalActivation, saveLocalActivation, subscribeLocalActivation } from "@/lib/pos/license";
 import { getMachineCode } from "@/lib/pos/machine-code";
 import { isPublicLicenseRoute } from "@/lib/pos/browser-route";
 import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
@@ -11,6 +11,8 @@ type Props = { children: ReactNode };
 
 export function LicenseGate({ children }: Props) {
   const [active, setActive] = useState<boolean | null>(null);
+  const [activationReadError, setActivationReadError] = useState("");
+  const [readAttempt, setReadAttempt] = useState(0);
   const [today, setToday] = useState(() => new Date());
   const [code, setCode] = useState("");
   const [machineCode, setMachineCode] = useState("");
@@ -21,17 +23,27 @@ export function LicenseGate({ children }: Props) {
   useEffect(() => {
     if (isPublicLicenseRoute()) return;
     let mounted = true;
-    const unsubscribe = subscribeLocalActivation(setActive);
-    void hasLocalActivation()
-      .then((value) => { if (mounted) setActive(value); })
-      .catch(() => { if (mounted) setActive(false); });
+    let activationChanges = 0;
+    const unsubscribe = subscribeLocalActivation((value) => {
+      activationChanges += 1;
+      setActive(value);
+      setActivationReadError("");
+    });
+    const readVersion = activationChanges;
+    void readLocalActivation()
+      .then((value) => { if (mounted && activationChanges === readVersion) setActive(value); })
+      .catch((error: unknown) => {
+        if (mounted && activationChanges === readVersion) {
+          setActivationReadError(error instanceof Error ? error.message : "無法讀取本機授權狀態。");
+        }
+      });
     void getMachineCode()
       .then((machine) => { if (mounted) setMachineCode(machine); })
       .catch(() => { if (mounted) setMessage("無法讀取本機申請碼，請檢查裝置儲存空間後重試。"); })
       .finally(() => { if (mounted) setMachineCodeReady(true); });
     const timer = setInterval(() => setToday(new Date()), 60_000);
     return () => { mounted = false; unsubscribe(); clearInterval(timer); };
-  }, []);
+  }, [readAttempt]);
 
   if (isPublicLicenseRoute()) return <>{children}</>;
 
@@ -54,10 +66,22 @@ export function LicenseGate({ children }: Props) {
   };
 
   if (active === true) return <>{children}</>;
-  if (active === null || (active === false && !machineCodeReady)) return <View style={s.screen}><ActivityIndicator color="#F15A24" /></View>;
+  if (activationReadError) return <View style={s.screen}>
+    <View style={s.card}>
+      <Text style={s.title}>無法讀取本機授權狀態</Text>
+      <Text accessibilityRole="alert" style={s.error}>{activationReadError}</Text>
+      <Text style={s.subtitle}>系統不會將儲存讀取錯誤當成未授權。請確認裝置儲存空間正常後重試。</Text>
+      <FeedbackPressable onPress={() => { setActive(null); setActivationReadError(""); setReadAttempt((attempt) => attempt + 1); }} style={s.button}>
+        <Text style={s.buttonText}>重試讀取授權狀態</Text>
+      </FeedbackPressable>
+    </View>
+  </View>;
+  if (active === null || !machineCodeReady) return <View style={s.screen}><ActivityIndicator color="#F15A24" /></View>;
 
   return <View style={s.screen}>
     <View style={s.card}>
+      <Text style={s.title}>OrangePOS 本機授權</Text>
+      <Text style={s.subtitle}>首次啟用後會保存授權狀態；接著請建立店長資料與 4 位數 PIN。</Text>
       <TextInput
         accessibilityLabel="今日授權碼"
         autoCapitalize="none"

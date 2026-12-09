@@ -227,6 +227,7 @@ function validateVoidPayload(provider: EInvoiceProvider, payload: EcpayVoidPaylo
   requireText(payload.reason, `${provider} 作廢原因`);
   if (provider === "ecpay") {
     if (payload.invoiceNumber.length !== 10) throw new Error("ECPay 作廢發票號碼必須恰為 10 個字元。");
+    if (payload.reason.length > 20) throw new Error("ECPay 作廢原因不可超過 20 個字元。");
     normalizeEcpayInvoiceDate((payload as EcpayVoidPayload).invoiceDate);
   }
 }
@@ -234,8 +235,8 @@ function validateVoidPayload(provider: EInvoiceProvider, payload: EcpayVoidPaylo
 function makeAmegoFormBody(invoice: string, rawJson: string, appKey: string, timestamp: number): string {
   const time = String(timestamp);
   const sign = CryptoJS.MD5(rawJson + time + appKey).toString(CryptoJS.enc.Hex);
-  // The API's data value is URL-encoded JSON inside an application/x-www-form-urlencoded form.
-  return new URLSearchParams({ invoice, data: encodeURIComponent(rawJson), time, sign }).toString();
+  // Sign the original JSON and let URLSearchParams form-encode it exactly once.
+  return new URLSearchParams({ invoice, data: rawJson, time, sign }).toString();
 }
 
 async function post(
@@ -298,8 +299,12 @@ function providerRejected(provider: EInvoiceProvider, operation: "issue" | "void
 }
 
 function requireResponseText(value: unknown, provider: EInvoiceProvider, operation: "issue" | "void", field: string): string {
-  if (typeof value !== "string") throw invalidResponse(provider, operation, `缺少 ${field}`);
+  if (typeof value !== "string" || !value.trim()) throw invalidResponse(provider, operation, `缺少 ${field}`);
   return value;
+}
+
+function optionalProofText(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 function decodeEcpayResponse(
@@ -343,9 +348,9 @@ function amegoResult(data: Record<string, unknown>, operation: "issue" | "void")
     invoiceNumber,
     issuedAt: normalizeAmegoInvoiceTime(data.invoice_time, operation),
     randomCode: requireResponseText(data.random_number, "amego", operation, "random_number"),
-    barcodeString: requireResponseText(data.barcode, "amego", operation, "barcode"),
-    leftQrString: requireResponseText(data.qrcode_left, "amego", operation, "qrcode_left"),
-    rightQrString: requireResponseText(data.qrcode_right, "amego", operation, "qrcode_right"),
+    barcodeString: optionalProofText(data.barcode),
+    leftQrString: optionalProofText(data.qrcode_left),
+    rightQrString: optionalProofText(data.qrcode_right),
   };
 }
 

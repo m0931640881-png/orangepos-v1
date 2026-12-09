@@ -48,4 +48,11 @@ describe("Android 啟動錯誤保護", () => {
     expect(application).toContain("ClipData.newPlainText");
     expect(application).toContain("previousHandler.uncaughtException(thread, error)");
   });
+
+  it("授權狀態讀取錯誤不降級成未授權，且商家閘門訂閱啟用變更", () => {
+    expect(licenseGate).toContain("readLocalActivation()");
+    expect(licenseGate).toContain("setActivationReadError");
+    expect(licenseGate).not.toContain("catch(() => { if (mounted) setActive(false); })");
+    expect(storeGate).toContain("subscribeLocalActivation");
+  });
 });

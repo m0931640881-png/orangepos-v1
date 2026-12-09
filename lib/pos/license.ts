@@ -30,7 +30,11 @@ function browserStorage(): Storage | null {
 }
 
 async function getStoredValue(key: string): Promise<string | null> {
-  if (Platform.OS === "web") return browserStorage()?.getItem(key) ?? null;
+  if (Platform.OS === "web") {
+    const storage = browserStorage();
+    if (!storage) throw new Error("目前無法讀取瀏覽器本機儲存。");
+    return storage.getItem(key);
+  }
   return AsyncStorage.getItem(key);
 }
 
@@ -44,20 +48,26 @@ async function setStoredValues(entries: ActivationValue[]): Promise<void> {
   await AsyncStorage.multiSet(entries);
 }
 
-export async function hasLocalActivation(): Promise<boolean> {
-  try {
-    const value = await getStoredValue(ACTIVATION_KEY);
-    if (value === "true") {
-      activationGrantedForCurrentProcess = true;
-      return true;
-    }
-
-    // Upgrade installations that stored only the original activation marker.
-    const legacyValue = await getStoredValue(LEGACY_ACTIVATION_KEY);
-    if (legacyValue !== "activated") return false;
-    await setStoredValues([[ACTIVATION_KEY, "true"], [ACTIVATION_MODE_KEY, "configured"]]);
+/** Reads the permanent local marker and propagates storage failures to startup gates. */
+export async function readLocalActivation(): Promise<boolean> {
+  const value = await getStoredValue(ACTIVATION_KEY);
+  if (value === "true") {
     activationGrantedForCurrentProcess = true;
     return true;
+  }
+
+  // Upgrade installations that stored only the original activation marker.
+  const legacyValue = await getStoredValue(LEGACY_ACTIVATION_KEY);
+  if (legacyValue !== "activated") return false;
+  await setStoredValues([[ACTIVATION_KEY, "true"], [ACTIVATION_MODE_KEY, "configured"]]);
+  activationGrantedForCurrentProcess = true;
+  return true;
+}
+
+/** Best-effort compatibility helper for non-gating callers; startup gates use readLocalActivation. */
+export async function hasLocalActivation(): Promise<boolean> {
+  try {
+    return await readLocalActivation();
   } catch {
     return false;
   }

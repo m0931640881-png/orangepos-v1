@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
 import type { EInvoiceEnvironment } from "@/lib/pos/einvoice-credentials";
-import { EInvoicePrintView } from "@/components/pos/EInvoicePrintView";
 import { createEmptyEInvoiceCredentials, loadEInvoiceCredentials, saveEInvoiceCredentials, type EInvoiceCredentialStore } from "@/lib/pos/einvoice-credentials";
 import { probeEInvoiceConnection, type ConnectionProbeCredentials } from "@/lib/pos/einvoice-connectivity";
 
@@ -264,23 +263,8 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
       {!!profileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{profileNotice}</Text>}
     </Section>
 
-    <Section title="58mm 熱感應版面預覽" detail="此預覽使用示意發票號碼與 QR 字串，不是正式發票，不會送出開立請求。">
-      <EInvoicePrintView
-        preview
-        invoice={{
-          sellerName: profileDraft.businessName.trim() || "示意營業人",
-          invoiceNumber: "AB12345678",
-          issuedAt: new Date().toISOString(),
-          randomCode: "4821",
-          totalAmount: 280,
-          sellerTaxId: profileDraft.taxId.trim() || "00000000",
-          buyerTaxId: "12345678",
-          barcodeString: "AB12345678",
-          leftQrString: "DEMO-LEFT-QR-NOT-AN-INVOICE",
-          rightQrString: "DEMO-RIGHT-QR-NOT-AN-INVOICE",
-          lines: [{ name: "示意餐點", quantity: 2, amount: 280 }],
-        }}
-      />
+    <Section title="58mm 電子發票證明聯列印" detail="使用服務商成功回傳的真實資料列印，不產生示意發票。">
+      <Text style={styles.notice}>發票號碼、隨機碼、Code39 條碼與左右雙 QR 任一缺漏時，系統會拒絕送印；ECPay Issue 回應未提供條碼與 QR 資料時，也不會自行合成。</Text>
     </Section>
   </View>;
 }

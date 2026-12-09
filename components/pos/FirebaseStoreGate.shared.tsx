@@ -7,7 +7,7 @@ import { getOrCreateDeviceId } from "@/lib/pos/device-id";
 import { withTimeout } from "@/lib/pos/timeout";
 import { clearLocalFirebaseStoreInfo, clearPendingMenuSync, clearPendingStoreLogin, queueStoreRegistration, readLocalFirebaseStoreInfo, readPendingMenuSync, readPendingStoreLogin, readPendingStoreRegistrations, readStoreMenuCache, removePendingStoreRegistration, removeStoreMenuCache, saveLocalFirebaseStoreInfo, savePendingMenuSync, savePendingStoreLogin, saveStoreMenuCache, type LocalFirebaseStoreInfo, type PendingStoreLogin, type PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
 import { isDateAuthorizationCodeValid } from "@/lib/pos/license-code";
-import { hasLocalActivation, saveLocalActivation } from "@/lib/pos/license";
+import { readLocalActivation, saveLocalActivation, subscribeLocalActivation } from "@/lib/pos/license";
 import { resetLocalDatabaseForStore, saveLocalState, setActiveLocalBranchId } from "@/lib/pos/database";
 import { getMachineCode } from "@/lib/pos/machine-code";
 import type { PosState } from "@/lib/pos/types";
@@ -33,7 +33,31 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   const [deviceId, setDeviceId] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [cloudOnline, setCloudOnline] = useState(false), [hydrating, setHydrating] = useState(true), [sessionVerified, setSessionVerified] = useState(true);
   const [localLicenseChecked, setLocalLicenseChecked] = useState(false), [localLicenseActive, setLocalLicenseActive] = useState(false);
-  useEffect(() => { let mounted = true; void hasLocalActivation().then((value) => { if (mounted) { setLocalLicenseActive(value); setLocalLicenseChecked(true); } }); return () => { mounted = false; }; }, []);
+  const [localLicenseReadError, setLocalLicenseReadError] = useState("");
+  useEffect(() => {
+    let mounted = true;
+    let activationChanges = 0;
+    const unsubscribe = subscribeLocalActivation((active) => {
+      activationChanges += 1;
+      setLocalLicenseActive(active);
+      setLocalLicenseReadError("");
+      setLocalLicenseChecked(true);
+    });
+    const readVersion = activationChanges;
+    void readLocalActivation().then((active) => {
+      if (mounted && activationChanges === readVersion) {
+        setLocalLicenseActive(active);
+        setLocalLicenseReadError("");
+        setLocalLicenseChecked(true);
+      }
+    }).catch((cause: unknown) => {
+      if (mounted && activationChanges === readVersion) {
+        setLocalLicenseReadError(cause instanceof Error ? cause.message : "無法讀取本機授權狀態。");
+        setLocalLicenseChecked(true);
+      }
+    });
+    return () => { mounted = false; unsubscribe(); };
+  }, []);
   const cloudRef = useRef(false), generationRef = useRef(0), sessionRevisionRef = useRef(0), revokedRef = useRef(false);
   const pendingLoginRef = useRef<(PendingStoreLogin & { attempt: number; verifiedRecord?: FirebaseStoreRecord }) | null>(null);
   const pendingLoginReadyRef = useRef(false), pendingLoginInFlightRef = useRef(false);
@@ -364,6 +388,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
   }) : null, [store, menu, cloudOnline, sessionVerified, syncLocalMenu, getSessionRevision, isSessionRevisionCurrent, ensureStoreActive, logout]);
   if (external) return <>{children}</>;
   if (!store && (hydrating || !localLicenseChecked)) return <View style={s.root}/>;
+  if (!store && localLicenseReadError) return <View style={s.root}><View style={s.card}><Text style={s.title}>無法讀取本機授權狀態</Text><Text accessibilityRole="alert" style={s.error}>{localLicenseReadError}</Text><Text style={s.copy}>請確認裝置儲存空間正常後重試；系統不會將讀取錯誤當成未授權。</Text><FeedbackPressable onPress={() => { setLocalLicenseChecked(false); setLocalLicenseReadError(""); void readLocalActivation().then((active) => { setLocalLicenseActive(active); setLocalLicenseChecked(true); }).catch((cause: unknown) => { setLocalLicenseReadError(cause instanceof Error ? cause.message : "無法讀取本機授權狀態。"); setLocalLicenseChecked(true); }); }} style={s.button}><Text style={s.buttonText}>重試讀取授權狀態</Text></FeedbackPressable></View></View>;
   if (!store && localLicenseActive) return <SessionContext.Provider value={null}><View style={{ flex: 1 }}>{children}</View></SessionContext.Provider>;
   if (!store) return <View style={s.root}>
     <View style={s.card}>
