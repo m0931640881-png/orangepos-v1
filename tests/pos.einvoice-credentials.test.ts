@@ -9,6 +9,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 import {
   E_INVOICE_CREDENTIALS_STORAGE_KEY,
   createEmptyEInvoiceCredentials,
+  hasRequiredEInvoiceCredentials,
   loadEInvoiceCredentials,
   saveEInvoiceCredentials,
 } from "../lib/pos/einvoice-credentials";
@@ -43,5 +44,26 @@ describe("電子發票 API 憑證本機保存", () => {
     const loaded = await loadEInvoiceCredentials();
     expect(loaded.ecpay.test).toMatchObject({ merchantId: "2000132", qrAesKey: "" });
     expect(loaded.amego.production.qrAesKey).toBe("");
+  });
+
+  it("光貿只要求賣方統編和 APP Key，空白 QR AES Key 不會阻擋結帳", () => {
+    expect(hasRequiredEInvoiceCredentials("amego", { sellerTaxId: "12345678", appKey: "amego-app", qrAesKey: "" })).toBe(true);
+    expect(hasRequiredEInvoiceCredentials("amego", { sellerTaxId: "  ", appKey: "amego-app", qrAesKey: "" })).toBe(false);
+    expect(hasRequiredEInvoiceCredentials("amego", { sellerTaxId: "12345678", appKey: "  ", qrAesKey: "" })).toBe(false);
+  });
+
+  it("綠界的 MerchantID、HashKey、HashIV 必填；QR AES Key 選填", () => {
+    expect(hasRequiredEInvoiceCredentials("ecpay", { merchantId: "2000132", hashKey: "key", hashIV: "iv", qrAesKey: "" })).toBe(true);
+    expect(hasRequiredEInvoiceCredentials("ecpay", { merchantId: "2000132", hashKey: " ", hashIV: "iv", qrAesKey: "" })).toBe(false);
+  });
+
+  it("設定關閉後結帳載入憑證會等待已排入的最新保存完成", async () => {
+    const credentials = createEmptyEInvoiceCredentials();
+    credentials.amego.test = { sellerTaxId: "12345678", appKey: "latest-app-key", qrAesKey: "" };
+    const pendingSave = saveEInvoiceCredentials(credentials);
+    const loaded = await loadEInvoiceCredentials();
+    await pendingSave;
+    expect(loaded.amego.test).toEqual(credentials.amego.test);
+    expect(hasRequiredEInvoiceCredentials("amego", loaded.amego.test)).toBe(true);
   });
 });

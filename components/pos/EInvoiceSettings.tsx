@@ -1,5 +1,5 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, Switch, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
 import type { EInvoiceEnvironment } from "@/lib/pos/einvoice-credentials";
@@ -15,7 +15,7 @@ type Props = {
   merchantProfile: MerchantProfile;
   einvoiceAuthorized: boolean;
   onRequestAuthorization: () => void;
-  onSettingsChange: (settings: ElectronicInvoiceSettings) => void;
+  onSettingsChange: (patch: Partial<ElectronicInvoiceSettings>) => void;
   onSaveMerchant: (profile: MerchantProfile) => Promise<void>;
   productionIssueEnabled: boolean;
   productionIssuePermissionLoaded: boolean;
@@ -36,7 +36,6 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [carrierScanValue, setCarrierScanValue] = useState("");
   const [carrierScanResult, setCarrierScanResult] = useState<{ success: boolean; message: string } | null>(null);
-  const credentialWriteQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     setProfileDraft(merchantProfile);
@@ -61,14 +60,13 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
 
   useEffect(() => { setConnectionTest(null); }, [settings.integrationMode, settings.environment]);
 
-  const updateInvoice = (patch: Partial<ElectronicInvoiceSettings>) => onSettingsChange({ ...settings, ...patch });
+  const updateInvoice = (patch: Partial<ElectronicInvoiceSettings>) => onSettingsChange(patch);
   const persistApiCredentials = (next: EInvoiceCredentialStore) => {
     if (!credentialsLoaded) return;
     setApiCredentials(next);
     setConnectionTest(null);
     setCredentialNotice("正在保存本機憑證…");
-    credentialWriteQueue.current = credentialWriteQueue.current.catch(() => undefined).then(() => saveEInvoiceCredentials(next));
-    void credentialWriteQueue.current.then(
+    void saveEInvoiceCredentials(next).then(
       () => setCredentialNotice("API 憑證已保存至本機。"),
       () => setCredentialNotice("API 憑證保存失敗，請再修改一次欄位重試。"),
     );
@@ -120,7 +118,6 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
     setConnectionTest(null);
     setCredentialNotice("正在保存憑證並驗證服務商帳密…");
     try {
-      await credentialWriteQueue.current;
       await saveEInvoiceCredentials(apiCredentials);
       const result = await probeEInvoiceConnection(provider, settings.environment, credentials as ConnectionProbeCredentials[typeof provider]);
       setConnectionTest({ provider, environment: settings.environment, ...result });
@@ -146,7 +143,7 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
       return label && /^\d{1,16}$/.test(code) ? [{ label, code }] : [];
     }).filter((item, index, values) => values.findIndex((candidate) => candidate.code === item.code) === index).slice(0, 100);
     const skipped = rows.length - donationCodes.length;
-    onSettingsChange({ ...settings, donationCodes });
+    onSettingsChange({ donationCodes });
     setDonationCodeNotice(skipped ? `已保存 ${donationCodes.length} 組；${skipped} 行格式錯誤或重複，已略過。` : `已保存 ${donationCodes.length} 組常用愛心碼。請使用服務商核可的代碼。`);
   };
 

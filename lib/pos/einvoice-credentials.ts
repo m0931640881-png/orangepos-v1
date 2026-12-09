@@ -8,7 +8,21 @@ export type EInvoiceCredentialStore = {
   amego: Record<EInvoiceEnvironment, AmegoCredentials>;
 };
 
+export type EInvoiceCredentialProvider = "ecpay" | "amego";
+
+export function hasRequiredEInvoiceCredentials(
+  provider: EInvoiceCredentialProvider,
+  credentials: EcpayCredentials | AmegoCredentials,
+): boolean {
+  const requiredFields = provider === "ecpay"
+    ? ["merchantId", "hashKey", "hashIV"]
+    : ["sellerTaxId", "appKey"];
+  const values = credentials as unknown as Record<string, unknown>;
+  return requiredFields.every((field) => typeof values[field] === "string" && (values[field] as string).trim().length > 0);
+}
+
 export const E_INVOICE_CREDENTIALS_STORAGE_KEY = "orangepos.einvoice-api-credentials.v1";
+let credentialWriteQueue: Promise<void> = Promise.resolve();
 
 export function createEmptyEInvoiceCredentials(): EInvoiceCredentialStore {
   const emptyEcpay = (): EcpayCredentials => ({ merchantId: "", hashKey: "", hashIV: "", qrAesKey: "" });
@@ -57,6 +71,7 @@ export function normalizeEInvoiceCredentials(value: unknown): EInvoiceCredential
 }
 
 export async function loadEInvoiceCredentials(): Promise<EInvoiceCredentialStore> {
+  await credentialWriteQueue.catch(() => undefined);
   const stored = await AsyncStorage.getItem(E_INVOICE_CREDENTIALS_STORAGE_KEY);
   if (!stored) return createEmptyEInvoiceCredentials();
   try {
@@ -67,5 +82,9 @@ export async function loadEInvoiceCredentials(): Promise<EInvoiceCredentialStore
 }
 
 export async function saveEInvoiceCredentials(credentials: EInvoiceCredentialStore): Promise<void> {
-  await AsyncStorage.setItem(E_INVOICE_CREDENTIALS_STORAGE_KEY, JSON.stringify(credentials));
+  const write = credentialWriteQueue.catch(() => undefined).then(() =>
+    AsyncStorage.setItem(E_INVOICE_CREDENTIALS_STORAGE_KEY, JSON.stringify(credentials)),
+  );
+  credentialWriteQueue = write;
+  await write;
 }
