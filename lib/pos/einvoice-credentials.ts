@@ -1,8 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type EInvoiceEnvironment = "test" | "production";
-export type EcpayCredentials = { merchantId: string; hashKey: string; hashIV: string };
-export type AmegoCredentials = { sellerTaxId: string; appKey: string };
+export type EcpayCredentials = { merchantId: string; hashKey: string; hashIV: string; qrAesKey?: string };
+export type AmegoCredentials = { sellerTaxId: string; appKey: string; qrAesKey?: string };
 export type EInvoiceCredentialStore = {
   ecpay: Record<EInvoiceEnvironment, EcpayCredentials>;
   amego: Record<EInvoiceEnvironment, AmegoCredentials>;
@@ -11,8 +11,8 @@ export type EInvoiceCredentialStore = {
 export const E_INVOICE_CREDENTIALS_STORAGE_KEY = "orangepos.einvoice-api-credentials.v1";
 
 export function createEmptyEInvoiceCredentials(): EInvoiceCredentialStore {
-  const emptyEcpay = (): EcpayCredentials => ({ merchantId: "", hashKey: "", hashIV: "" });
-  const emptyAmego = (): AmegoCredentials => ({ sellerTaxId: "", appKey: "" });
+  const emptyEcpay = (): EcpayCredentials => ({ merchantId: "", hashKey: "", hashIV: "", qrAesKey: "" });
+  const emptyAmego = (): AmegoCredentials => ({ sellerTaxId: "", appKey: "", qrAesKey: "" });
   return {
     ecpay: { test: emptyEcpay(), production: emptyEcpay() },
     amego: { test: emptyAmego(), production: emptyAmego() },
@@ -39,6 +39,7 @@ export function normalizeEInvoiceCredentials(value: unknown): EInvoiceCredential
       merchantId: text(item.merchantId, 100),
       hashKey: text(item.hashKey),
       hashIV: text(item.hashIV),
+      qrAesKey: text(item.qrAesKey, 64),
     };
   };
   const normalizeAmego = (environment: EInvoiceEnvironment): AmegoCredentials => {
@@ -46,6 +47,7 @@ export function normalizeEInvoiceCredentials(value: unknown): EInvoiceCredential
     return {
       sellerTaxId: text(item.sellerTaxId, 20),
       appKey: text(item.appKey),
+      qrAesKey: text(item.qrAesKey, 64),
     };
   };
   return {

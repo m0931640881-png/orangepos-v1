@@ -64,13 +64,14 @@ describe("ECPay AES transport", () => {
     expect(fetcher.mock.calls[0][1].headers).toEqual({ "Content-Type": "application/json" });
     const outer = decodeOuterBody(String(fetcher.mock.calls[0][1].body));
     expect(outer.MerchantID).toBe(ecpayCredentials.merchantId);
-    expect(outer.RqHeader.Timestamp).toBe(Math.floor(Date.now() / 1000));
+    expect(outer.RqHeader.Timestamp).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1000) - 1);
+    expect(outer.RqHeader.Timestamp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
     expect(decryptEcpayData(outer.Data, ecpayCredentials.hashKey, ecpayCredentials.hashIV)).toEqual({ RelateNumber: "order-1" });
     expect(result).toEqual({
       invoiceNumber: "AB12345678",
       issuedAt: "2026-12-09 12:34:56",
       randomCode: "5678",
-      barcodeString: "",
+      barcodeString: "11512AB123456785678",
       leftQrString: "",
       rightQrString: "",
     });
@@ -96,6 +97,24 @@ describe("ECPay AES transport", () => {
       Reason: "退貨",
     });
     expect(result.invoiceNumber).toBe("AB12345678");
+  });
+
+  it("uses optional ECPay proof fields when present", async () => {
+    const invoiceData = {
+      RtnCode: 1,
+      InvoiceNo: "AE30053187",
+      InvoiceDate: "2026-12-09 12:34:56",
+      RandomNumber: "4821",
+      barcode: "11512AE300531874821",
+      qrcode_left: "AE30053187" + "0".repeat(67),
+      qrcode_right: "**品項:1:190",
+    };
+    const fetcher = vi.fn<EInvoiceFetcher>(async () => responseJson({
+      TransCode: 1,
+      Data: encryptEcpayData(invoiceData, ecpayCredentials.hashKey, ecpayCredentials.hashIV),
+    }));
+    await expect(issueEInvoice("ecpay", "test", ecpayCredentials, { RelateNumber: "order-1" }, fetcher))
+      .resolves.toMatchObject({ barcodeString: invoiceData.barcode, leftQrString: invoiceData.qrcode_left, rightQrString: invoiceData.qrcode_right });
   });
 
   it("rejects malformed void inputs before making a request", async () => {

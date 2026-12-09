@@ -73,11 +73,11 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
       () => setCredentialNotice("API 憑證保存失敗，請再修改一次欄位重試。"),
     );
   };
-  const updateEcpayCredential = (field: "merchantId" | "hashKey" | "hashIV", value: string) => {
+  const updateEcpayCredential = (field: "merchantId" | "hashKey" | "hashIV" | "qrAesKey", value: string) => {
     const environment = settings.environment;
     persistApiCredentials({ ...apiCredentials, ecpay: { ...apiCredentials.ecpay, [environment]: { ...apiCredentials.ecpay[environment], [field]: value } } });
   };
-  const updateAmegoCredential = (field: "sellerTaxId" | "appKey", value: string) => {
+  const updateAmegoCredential = (field: "sellerTaxId" | "appKey" | "qrAesKey", value: string) => {
     const environment = settings.environment;
     persistApiCredentials({ ...apiCredentials, amego: { ...apiCredentials.amego, [environment]: { ...apiCredentials.amego[environment], [field]: value } } });
   };
@@ -221,6 +221,8 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
         <Field label="特店編號（MerchantID）" value={ecpay.merchantId} onChangeText={(value) => updateEcpayCredential("merchantId", value)} placeholder="請輸入 MerchantID" editable={credentialsLoaded} />
         <Field label="HashKey" value={ecpay.hashKey} onChangeText={(value) => updateEcpayCredential("hashKey", value)} placeholder="請輸入 HashKey" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
         <Field label="HashIV" value={ecpay.hashIV} onChangeText={(value) => updateEcpayCredential("hashIV", value)} placeholder="請輸入 HashIV" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
+        <Field label="財政部 QR Code AES 金鑰（32 位 HEX，選填）" value={ecpay.qrAesKey ?? ""} onChangeText={(value) => updateEcpayCredential("qrAesKey", value)} placeholder="輸入店家從財政部取得的 AES Key" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
+        <Text style={styles.note}>此欄只用於本機組合證明聯 QR，不是綠界 HashKey。需要自行向財政部取得該賣方的 QR AES 金鑰；服務商若已回傳完整雙 QR，可不填。</Text>
         <Text style={styles.note}>測試與正式憑證分開保存在此裝置，不會寫入 POS 訂單或 USB 整機備份。</Text>
         {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
       </View>}
@@ -228,6 +230,8 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
         <Text style={styles.subTitle}>光貿 API 憑證（{environmentLabel}）</Text>
         <Field label="賣方統一編號（Invoice Tax ID）" value={amego.sellerTaxId} onChangeText={(value) => updateAmegoCredential("sellerTaxId", value)} placeholder="請輸入賣方統一編號" keyboardType="numeric" editable={credentialsLoaded} />
         <Field label="APP Key（API 密鑰）" value={amego.appKey} onChangeText={(value) => updateAmegoCredential("appKey", value)} placeholder="請輸入 APP Key" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
+        <Field label="財政部 QR Code AES 金鑰（32 位 HEX，選填）" value={amego.qrAesKey ?? ""} onChangeText={(value) => updateAmegoCredential("qrAesKey", value)} placeholder="輸入店家從財政部取得的 AES Key" secureTextEntry editable={credentialsLoaded} autoCapitalize="none" autoCorrect={false} />
+        <Text style={styles.note}>此欄只用於本機組合證明聯 QR，不是光貿 APP Key。需要自行向財政部取得該賣方的 QR AES 金鑰；服務商若已回傳完整雙 QR，可不填。</Text>
         <Text style={styles.note}>測試與正式憑證分開保存在此裝置，不會寫入 POS 訂單或 USB 整機備份。</Text>
         {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
       </View>}
@@ -307,7 +311,7 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
     </Section>
 
     <Section title="58mm 電子發票證明聯列印" detail="使用服務商成功回傳的真實資料列印，不產生示意發票。">
-      <Text style={styles.notice}>發票號碼、隨機碼、Code39 條碼與左右雙 QR 任一缺漏時，系統會拒絕送印；ECPay Issue 回應未提供條碼與 QR 資料時，也不會自行合成。</Text>
+      <Text style={styles.notice}>只在服務商確認開立並回傳真實發票號碼與隨機碼後列印。缺少服務商 QR 時，系統可用店家實際統編、訂單明細與財政部 AES Key 組合；金鑰或必要資料不足時會明確拒印。財政部金鑰不是通用值，不能用服務商 API 密鑰代替。</Text>
     </Section>
   </View>;
 }

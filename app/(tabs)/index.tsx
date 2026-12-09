@@ -58,6 +58,7 @@ import { encodeCsv } from "@/lib/pos/usb-csv";
 import { requestLocalStorageDirectory, writeTextFileToLocalStorageDirectory } from "@/lib/pos/usb-storage";
 import { calculateDiscountAmount, hasCashPayment, orderPayableTotal } from "@/lib/pos/order-money";
 import { EInvoiceApiError, issueEInvoice as issueEInvoiceApi, voidEInvoice as voidEInvoiceApi } from "@/lib/pos/einvoice-api";
+import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData } from "@/lib/pos/einvoice-proof";
 import { buildAmegoIssuePayload, buildEcpayIssuePayload } from "@/lib/pos/einvoice-payload";
 import { formatEInvoicePrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
@@ -1293,6 +1294,32 @@ export default function HomeScreen() {
             const sellerTaxId = invoiceProvider === "ecpay"
               ? current.merchantProfile?.taxId?.trim() ?? ""
               : invoiceCredentials.amego[invoiceEnvironment].sellerTaxId.trim();
+            const buyerTaxId = invoiceDraft.mode === "business" ? invoiceDraft.buyerTaxId.trim() : "";
+            const proofLines = [
+              ...order.lines.map((line) => ({ name: line.name, quantity: line.quantity, amount: lineTotal(line) })),
+              ...(order.discountAmount ? [{ name: order.discountLabel || "整單折讓", quantity: 1, amount: -order.discountAmount }] : []),
+            ];
+            let generatedQr: ReturnType<typeof buildTaiwanInvoiceProofData> | undefined;
+            let proofBuildError = "";
+            if (!result.leftQrString.trim() || !result.rightQrString.trim()) {
+              try {
+                generatedQr = buildTaiwanInvoiceProofData({
+                  invoiceNumber: result.invoiceNumber,
+                  issuedAt,
+                  randomCode: result.randomCode,
+                  totalAmount: orderPayableTotal(order),
+                  salesAmount: buyerTaxId ? Math.round(orderPayableTotal(order) / 1.05) : 0,
+                  sellerTaxId,
+                  ...(buyerTaxId ? { buyerTaxId } : {}),
+                  qrAesKey: selectedCredentials.qrAesKey ?? "",
+                  lines: proofLines,
+                });
+              } catch (error) {
+                proofBuildError = error instanceof Error ? error.message : String(error);
+              }
+            }
+            let barcodeFallback = "";
+            try { barcodeFallback = buildInvoiceBarcodeString(result.invoiceNumber, issuedAt, result.randomCode); } catch { /* Keep confirmed invoice data; printing will show the missing proof field. */ }
             const issuedSnapshot: ElectronicInvoiceOrderSnapshot = {
               ...order.einvoice!,
               issueStatus: "issued",
@@ -1302,9 +1329,9 @@ export default function HomeScreen() {
               sellerName,
               sellerTaxId,
               randomCode: result.randomCode,
-              barcodeString: result.barcodeString,
-              leftQrString: result.leftQrString,
-              rightQrString: result.rightQrString,
+              barcodeString: result.barcodeString || barcodeFallback,
+              leftQrString: result.leftQrString || generatedQr?.leftQrString || "",
+              rightQrString: result.rightQrString || generatedQr?.rightQrString || "",
               lastMessage: undefined,
             };
             try {
@@ -1320,7 +1347,8 @@ export default function HomeScreen() {
             }
             if (invoiceRequiresPaper(invoiceDraft.mode)) {
               if (!hasCompleteInvoiceProof(issuedSnapshot)) {
-                setPrinterSnackbar(`發票 ${result.invoiceNumber} 已開立，但服務商證明資料或賣方資料不完整，未送印且未補造任何欄位。`);
+                const detail = proofBuildError ? `（${proofBuildError}）` : "（請檢查賣方統編及服務商回傳資料）";
+                setPrinterSnackbar(`發票 ${result.invoiceNumber} 已開立，但證明聯 QR/賣方資料不足，未送印${detail}`);
               } else {
                 const invoicePrinter = selectPrinterForEInvoice(current.printerProfiles ?? []);
                 if (!invoicePrinter) setPrinterSnackbar(`發票 ${result.invoiceNumber} 已開立，但尚無已啟用的電子發票機。`);
@@ -1333,14 +1361,11 @@ export default function HomeScreen() {
                     randomCode: result.randomCode,
                     totalAmount: orderPayableTotal(order),
                     sellerTaxId: issuedSnapshot.sellerTaxId ?? "",
-                    ...(invoiceDraft.mode === "business" ? { buyerTaxId: invoiceDraft.buyerTaxId.trim() } : {}),
-                    barcodeString: result.barcodeString,
-                    leftQrString: result.leftQrString,
-                    rightQrString: result.rightQrString,
-                    lines: [
-                      ...order.lines.map((line) => ({ name: line.name, quantity: line.quantity, amount: lineTotal(line) })),
-                      ...(order.discountAmount ? [{ name: order.discountLabel || "整單折讓", quantity: 1, amount: -order.discountAmount }] : []),
-                    ],
+                    ...(buyerTaxId ? { buyerTaxId } : {}),
+                    barcodeString: issuedSnapshot.barcodeString ?? "",
+                    leftQrString: issuedSnapshot.leftQrString ?? "",
+                    rightQrString: issuedSnapshot.rightQrString ?? "",
+                    lines: proofLines,
                   };
                   const invoiceJob = createEInvoicePrinterJob(proof, invoicePrinter);
                   try {

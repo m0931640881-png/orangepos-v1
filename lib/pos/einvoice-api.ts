@@ -1,5 +1,6 @@
 import CryptoJS from "crypto-js";
 import type { AmegoCredentials, EInvoiceEnvironment, EcpayCredentials } from "./einvoice-credentials";
+import { buildInvoiceBarcodeString } from "./einvoice-proof";
 
 export type EInvoiceProvider = "ecpay" | "amego";
 
@@ -307,6 +308,22 @@ function optionalProofText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+function optionalProofField(data: Record<string, unknown>, ...fields: string[]): string {
+  for (const field of fields) {
+    const value = optionalProofText(data[field]);
+    if (value.trim()) return value;
+  }
+  return "";
+}
+
+function barcodeFallback(invoiceNumber: string, issuedAt: string, randomCode: string): string {
+  try {
+    return buildInvoiceBarcodeString(invoiceNumber, issuedAt, randomCode);
+  } catch {
+    return "";
+  }
+}
+
 function decodeEcpayResponse(
   response: unknown,
   credentials: EcpayCredentials,
@@ -339,16 +356,6 @@ function normalizeAmegoInvoiceTime(value: unknown, operation: "issue" | "void"):
   return requireResponseText(value, "amego", operation, "invoice_time");
 }
 
-function buildAmegoBarcodeString(invoiceNumber: string, issuedAt: string, randomCode: string): string {
-  if (!/^[A-Z]{2}\d{8}$/i.test(invoiceNumber) || !/^\d{4}$/.test(randomCode)) return "";
-  const date = new Date(issuedAt);
-  if (!Number.isFinite(date.getTime())) return "";
-  const rocYear = date.getFullYear() - 1911;
-  if (rocYear < 1 || rocYear > 999) return "";
-  const invoicePeriodMonth = Math.ceil((date.getMonth() + 1) / 2) * 2;
-  return `${String(rocYear).padStart(3, "0")}${String(invoicePeriodMonth).padStart(2, "0")}${invoiceNumber.toUpperCase()}${randomCode}`;
-}
-
 function amegoResult(data: Record<string, unknown>, operation: "issue" | "void"): NormalizedEInvoiceResult {
   const invoiceNumber = requireResponseText(data.invoice_number, "amego", operation, "invoice_number");
   if (operation === "void") {
@@ -360,9 +367,9 @@ function amegoResult(data: Record<string, unknown>, operation: "issue" | "void")
     invoiceNumber,
     issuedAt,
     randomCode,
-    barcodeString: optionalProofText(data.barcode) || buildAmegoBarcodeString(invoiceNumber, issuedAt, randomCode),
-    leftQrString: optionalProofText(data.qrcode_left),
-    rightQrString: optionalProofText(data.qrcode_right),
+    barcodeString: optionalProofField(data, "barcode") || barcodeFallback(invoiceNumber, issuedAt, randomCode),
+    leftQrString: optionalProofField(data, "qrcode_left", "QRCodeLeft", "QRCode_Left"),
+    rightQrString: optionalProofField(data, "qrcode_right", "QRCodeRight", "QRCode_Right"),
   };
 }
 
@@ -381,14 +388,19 @@ function resultFromEcpay(data: Record<string, unknown>, operation: "issue" | "vo
   if (operation === "void") {
     return { invoiceNumber, issuedAt: "", randomCode: "", barcodeString: "", leftQrString: "", rightQrString: "" };
   }
+  const nested = isRecord(data.data) ? data.data : {};
+  const result = { ...data, ...nested };
+  const realInvoiceNumber = requireResponseText(result.InvoiceNo, "ecpay", operation, "InvoiceNo");
+  const issuedAt = requireResponseText(result.InvoiceDate, "ecpay", operation, "InvoiceDate");
+  const randomCode = requireResponseText(result.RandomNumber, "ecpay", operation, "RandomNumber");
   return {
-    invoiceNumber: requireResponseText(data.InvoiceNo, "ecpay", operation, "InvoiceNo"),
-    issuedAt: requireResponseText(data.InvoiceDate, "ecpay", operation, "InvoiceDate"),
-    randomCode: requireResponseText(data.RandomNumber, "ecpay", operation, "RandomNumber"),
-    // ECPay's documented Issue response has no barcode or QR fields; never synthesize them.
-    barcodeString: "",
-    leftQrString: "",
-    rightQrString: "",
+    invoiceNumber: realInvoiceNumber,
+    issuedAt,
+    randomCode,
+    // ECPay documents no proof strings; use its actual InvoiceNo/Date/RandomNumber only for the barcode.
+    barcodeString: optionalProofField(result, "barcode", "Barcode", "BarCode") || barcodeFallback(realInvoiceNumber, issuedAt, randomCode),
+    leftQrString: optionalProofField(result, "qrcode_left", "QRCodeLeft", "QRCode_Left"),
+    rightQrString: optionalProofField(result, "qrcode_right", "QRCodeRight", "QRCode_Right"),
   };
 }
 

@@ -14,6 +14,7 @@ import { encodeBig5 } from "./big5-codec";
 import { encodeGBK } from "./gbk-codec";
 import { Converter } from "opencc-js";
 import { buildCode39Segments } from "./einvoice-print";
+import { buildInvoiceBarcodeString } from "./einvoice-proof";
 import QRCode from "qrcode";
 
 const toSimplifiedChinese = Converter({ from: "tw", to: "cn" });
@@ -141,10 +142,13 @@ function getEInvoiceTextParts(job: PrinterBatchJob): EInvoiceTextParts {
   }
   if (invoice.buyerTaxId?.trim() && !/^\d{8}$/.test(invoice.buyerTaxId.trim())) throw new Error("買方統編格式無效，無法列印證明聯。");
   const barcode = invoice.barcodeString.trim().toUpperCase().replaceAll("*", "");
-  if (!buildCode39Segments(barcode) || barcode.length > 240) throw new Error("電子發票條碼不是有效的 Code39 資料，請勿列印不完整證明聯。");
+  let expectedBarcode = "";
+  try { expectedBarcode = buildInvoiceBarcodeString(invoice.invoiceNumber, invoice.issuedAt, invoice.randomCode); } catch { /* Report the proof validation below. */ }
+  if (!buildCode39Segments(barcode) || barcode.length !== 19 || barcode !== expectedBarcode) throw new Error("電子發票條碼不是與服務商發票資料相符的 19 碼 Code39 資料，請勿列印不完整證明聯。");
   for (const qr of [invoice.leftQrString, invoice.rightQrString]) {
-    if (!qr.trim() || !/^[\x20-\x7e]+$/.test(qr) || qr.length > 700) throw new Error("電子發票缺少有效的服務商 QR 資料，拒絕列印不完整證明聯。");
+    if (!qr.trim() || /[\u0000-\u001f\u007f]/.test(qr) || qr.length > 700) throw new Error("電子發票缺少有效的服務商 QR 資料，拒絕列印不完整證明聯。");
   }
+  if (!invoice.leftQrString.startsWith(invoice.invoiceNumber) || !invoice.rightQrString.startsWith("**")) throw new Error("電子發票左右 QR 字串不符合財政部證明聯格式。");
   const columns = job.profile.paperWidth === 80 ? 42 : 32;
   const centered = (text: string, size: EscPosFontSize = "standard", bold = false) => {
     const capacity = Math.max(1, Math.floor(columns / horizontalScale(size)));
@@ -168,6 +172,7 @@ function getEInvoiceTextParts(job: PrinterBatchJob): EInvoiceTextParts {
     ? `${issueDate.getFullYear()}/${String(issueDate.getMonth() + 1).padStart(2, "0")}/${String(issueDate.getDate()).padStart(2, "0")} ${String(issueDate.getHours()).padStart(2, "0")}:${String(issueDate.getMinutes()).padStart(2, "0")}`
     : cleanText(invoice.issuedAt);
   let beforeBarcode = `${ESC}@${job.profile.fontMode === "utf8" ? "" : "\x1c&"}`;
+  if (invoice.testSample) beforeBarcode += centered("【出單機排版測試樣張】", "standard", true);
   if (invoice.preview) beforeBarcode += centered("測試示意資料．非正式發票", "standard", true);
   beforeBarcode += centered(invoice.sellerName, "doubleHeight", true);
   beforeBarcode += centered("電子發票證明聯", "doubleHeight", true);
@@ -250,7 +255,7 @@ function concatBytes(...parts: Uint8Array[]): Uint8Array {
 
 function formatEInvoiceRawBytes(job: PrinterBatchJob): Uint8Array {
   if (!job.einvoice) throw new Error("電子發票機只能列印有效的電子發票證明聯資料。");
-  if (job.einvoice.preview) throw new Error("測試示意發票禁止送至實體印表機。");
+  if (job.einvoice.preview && !job.einvoice.testSample) throw new Error("測試示意發票禁止送至實體印表機。");
   const { beforeBarcode, afterBarcode } = getEInvoiceTextParts(job);
   const code39 = code39Command(job.einvoice.barcodeString);
   const qrs = horizontalQrRaster(job.einvoice.leftQrString, job.einvoice.rightQrString);

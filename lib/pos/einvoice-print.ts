@@ -1,6 +1,8 @@
 export type InvoicePrintLine = { name: string; quantity: number; amount: number };
 
 export type InvoicePrintData = {
+  /** Explicitly marks a printer-management layout sample; never a service-issued invoice. */
+  testSample?: boolean;
   sellerName: string;
   invoicePeriod?: string;
   invoiceNumber: string;

@@ -3,6 +3,7 @@ import { lineTotal } from "./types";
 import { orderPayableTotal } from "./order-money";
 import { getPrinterRole } from "./printer-role";
 import type { InvoicePrintData } from "./einvoice-print";
+import { buildInvoiceBarcodeString } from "./einvoice-proof";
 
 export type NativePrintResult = { id: string; success: boolean; bytesWritten?: number; error?: string };
 export type PrinterReprintKind = "receipt" | "kitchen" | "label" | "einvoice";
@@ -170,6 +171,57 @@ export function createEInvoicePrinterJob(invoice: InvoicePrintData, profile: Pri
     })),
     printFullOrder: true,
     einvoice: { ...invoice, lines: invoiceLines.map((line) => ({ ...line })) },
+  };
+}
+
+/** Create an isolated, clearly labeled layout sample using the published MOF example payload. */
+export function createEInvoiceTestSampleJob(profile: PrinterProfile): PrinterBatchJob {
+  if (getPrinterRole(profile) !== "einvoice") throw new Error("電子發票版面測試只能送至電子發票機。");
+  const invoiceNumber = "AB11223344";
+  const issuedAt = "2013-05-23T12:34:56+08:00";
+  const randomCode = "9999";
+  const invoice: InvoicePrintData = {
+    testSample: true,
+    sellerName: "測試商家",
+    invoicePeriod: "102年 05-06月",
+    invoiceNumber,
+    issuedAt,
+    randomCode,
+    totalAmount: 340,
+    sellerTaxId: "12345678",
+    barcodeString: buildInvoiceBarcodeString(invoiceNumber, issuedAt, randomCode),
+    leftQrString: `${invoiceNumber}1020523${randomCode}000001440000015400000000123456787ydXZt4LAN1UHN/j1juVcRA==:**********:3:3:1:乾電池:1:105:`,
+    rightQrString: "**口罩:1:210:牛奶:1:25",
+    lines: [
+      { name: "乾電池", quantity: 1, amount: 105 },
+      { name: "口罩", quantity: 1, amount: 210 },
+      { name: "牛奶", quantity: 1, amount: 25 },
+    ],
+  };
+  return {
+    id: `einvoice-test-sample:${profile.id}`,
+    profile: { ...profile, mode: "escpos", purpose: "einvoice", paperWidth: profile.paperWidth ?? 58, fontMode: profile.fontMode ?? "traditional-big5" },
+    order: {
+      id: `einvoice-test-sample:${profile.id}`,
+      number: "測試樣張",
+      createdAt: issuedAt,
+      mode: "外帶",
+      note: "測試專用，不是正式發票",
+      received: invoice.totalAmount,
+      change: 0,
+      subtotal: invoice.totalAmount,
+      totalAmount: invoice.totalAmount,
+    },
+    lines: invoice.lines!.map((line, index) => ({
+      id: `einvoice-test-line-${index}`,
+      productId: `einvoice-test-product-${index}`,
+      name: line.name,
+      quantity: line.quantity,
+      unitPrice: line.amount / line.quantity,
+      choices: [],
+    })),
+    printFullOrder: true,
+    einvoice: invoice,
   };
 }
 

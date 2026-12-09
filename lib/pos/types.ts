@@ -337,6 +337,7 @@ export type PrinterBatchJob = {
   /** Proof data for a dedicated electronic-invoice printer. */
   einvoice?: {
     preview?: boolean;
+    testSample?: boolean;
     sellerName: string;
     invoicePeriod?: string;
     invoiceNumber: string;

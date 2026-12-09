@@ -1,4 +1,5 @@
 import type { ElectronicInvoiceOrderSnapshot } from "./types";
+import { buildInvoiceBarcodeString } from "./einvoice-proof";
 
 export function createPendingInvoiceSnapshot(
   provider: ElectronicInvoiceOrderSnapshot["provider"],
@@ -18,6 +19,13 @@ export function canVoidConfirmedInvoice(
 export function hasCompleteInvoiceProof(
   invoice: Pick<ElectronicInvoiceOrderSnapshot, "invoiceNumber" | "issuedAt" | "sellerName" | "sellerTaxId" | "randomCode" | "barcodeString" | "leftQrString" | "rightQrString">,
 ): boolean {
+  let expectedBarcode = "";
+  try {
+    expectedBarcode = buildInvoiceBarcodeString(invoice.invoiceNumber ?? "", invoice.issuedAt ?? "", invoice.randomCode ?? "");
+  } catch {
+    return false;
+  }
+  const actualBarcode = (invoice.barcodeString ?? "").trim().toUpperCase().replaceAll("*", "");
   return Boolean(
     invoice.invoiceNumber?.trim()
     && invoice.issuedAt?.trim()
@@ -25,8 +33,8 @@ export function hasCompleteInvoiceProof(
     && invoice.sellerName?.trim()
     && /^\d{8}$/.test(invoice.sellerTaxId?.trim() ?? "")
     && /^\d{4}$/.test(invoice.randomCode?.trim() ?? "")
-    && invoice.barcodeString?.trim()
-    && invoice.leftQrString?.trim()
-    && invoice.rightQrString?.trim(),
+    && actualBarcode === expectedBarcode
+    && invoice.leftQrString?.trim().startsWith(invoice.invoiceNumber.trim())
+    && invoice.rightQrString?.trim().startsWith("**"),
   );
 }

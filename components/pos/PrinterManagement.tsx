@@ -29,6 +29,7 @@ import {
   type PrinterHealthTone,
 } from "@/lib/pos/printer-health-status";
 import {
+  createEInvoiceTestSampleJob,
   resolvePrinterProfileEndpoint,
   resolveTemporaryDelegateTarget,
 } from "@/lib/pos/printer-routing";
@@ -586,10 +587,7 @@ export function PrinterManagement({
         onRequestEInvoiceAuthorization?.();
         return;
       }
-      if (getPrinterRole(profile) === "einvoice") {
-        setNotice("電子發票機不提供示意測試列印；只有服務商回傳完整真實證明資料後才會送印。");
-        return;
-      }
+      const isEInvoicePrinter = getPrinterRole(profile) === "einvoice";
       if (Platform.OS !== "android")
         throw new Error(
           "原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。",
@@ -610,16 +608,19 @@ export function PrinterManagement({
           );
       }
       setBusy(true);
+      const job = isEInvoicePrinter
+        ? createEInvoiceTestSampleJob(routedProfile)
+        : createTestJob(routedProfile, merchantProfile);
       const result = (
-        await printPrinterBatch([createTestJob(routedProfile, merchantProfile)])
+        await printPrinterBatch([job])
       )[0];
       if (!result?.success)
         throw new Error(
           result?.error ?? "測試列印傳輸失敗，沒有收到原生模組結果。",
         );
       Alert.alert(
-        "測試列印資料已送出",
-        `已傳送 ${result.bytesWritten ?? 0} bytes。\n\n資料寫入傳輸通道不代表印表機已實際出紙，請檢查紙張與版面。`,
+        isEInvoicePrinter ? "電子發票排版測試樣張已送出" : "測試列印資料已送出",
+        `${isEInvoicePrinter ? "樣張內容為測試資料，並非正式發票。\n" : ""}已傳送 ${result.bytesWritten ?? 0} bytes。\n\n資料寫入傳輸通道不代表印表機已實際出紙，請檢查紙張與版面。`,
       );
     } catch (e) {
       const fullError = e instanceof Error ? e.toString() : String(e);
@@ -1769,7 +1770,7 @@ export function PrinterManagement({
                 {isEInvoiceDraft ? (
                   <View style={{ padding: 12, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "white" }}>
                     <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>電子發票證明聯送印規則</Text>
-                    <Text style={{ color: C.muted, fontSize: 9, marginTop: 5 }}>不提供示意發票預覽或測試列印。只有服務商真實成功回傳完整發票號碼、隨機碼、Code39 條碼與左右雙 QR 後，才會送出 58mm 證明聯。</Text>
+                    <Text style={{ color: C.muted, fontSize: 9, marginTop: 5 }}>「測試列印」會印出醒目標示的版面樣張，只供裝機測試，不是正式發票。正式證明聯僅在服務商確認開立後列印，並使用實際發票號碼、隨機碼及依財政部規格組成的條碼與左右雙 QR。</Text>
                   </View>
                 ) : (
                   <PrinterLayoutPreview profile={draft} merchantProfile={merchantProfile} />
