@@ -33,14 +33,15 @@ type Props = {
   value: InvoiceCheckoutDraft;
   onChange: (next: InvoiceCheckoutDraft) => void;
   donationOptions?: DonationCodeOption[];
+  provider?: "ecpay" | "amego" | "none";
 };
 
-export function EInvoiceCheckoutControls({ value, onChange, donationOptions = [] }: Props) {
+export function EInvoiceCheckoutControls({ value, onChange, donationOptions = [], provider = "none" }: Props) {
   const { width } = useWindowDimensions();
   const [showDonationOptions, setShowDonationOptions] = useState(false);
   const [scanValidation, setScanValidation] = useState<"success" | "error" | null>(null);
   const compact = width < 620;
-  const error = useMemo(() => validateInvoiceCheckoutDraft(value), [value]);
+  const error = useMemo(() => validateInvoiceCheckoutDraft(value, provider === "ecpay" || provider === "amego" ? provider : undefined), [value, provider]);
   const update = (patch: Partial<InvoiceCheckoutDraft>) => {
     setScanValidation(null);
     onChange({ ...value, ...patch });
@@ -162,6 +163,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
           <Text style={[styles.helper, value.buyerTaxId.length === 8 && !error && styles.validHelper]}>
             {value.buyerTaxId ? (error || "格式正確 · 紙本證明聯必印") : "統編模式會要求紙本證明聯"}
           </Text>
+          <TextInput value={value.buyerName} onChangeText={(buyerName) => update({ buyerName })} placeholder="公司抬頭（選填）" style={styles.input} accessibilityLabel="公司抬頭（選填）" />
         </View>
       )}
 
@@ -169,7 +171,6 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
         <Text style={styles.paperHint}>無載具模式：需列印紙本證明聯。</Text>
       )}
       {value.mode === "carrier" && scanValidation !== "error" && !!value.carrierCode && !!error && <Text style={styles.error}>{error}</Text>}
-      <Text style={styles.serviceWarning}>尚未串接電子發票加值中心：目前只驗證輸入資料，不會實際開立發票。</Text>
     </View>
   );
 }
@@ -193,7 +194,6 @@ const styles = StyleSheet.create({
   validHelper: { color: "#34784F", fontWeight: "800" },
   error: { color: colors.red, fontSize: 9, fontWeight: "800" },
   paperHint: { color: colors.orangeDark, fontSize: 9, fontWeight: "800" },
-  serviceWarning: { color: colors.red, fontSize: 9, lineHeight: 13, fontWeight: "700" },
   dropdownButton: { minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 7, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, paddingHorizontal: 10 },
   dropdownText: { flex: 1, color: colors.ink, fontSize: 10, fontWeight: "700" },
   dropdownArrow: { color: colors.orangeDark, fontSize: 18, fontWeight: "900" },

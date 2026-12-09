@@ -12,11 +12,13 @@ import { orderDiscountAmount, orderPayableTotal } from "@/lib/pos/order-money";
 import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
+import { canVoidConfirmedInvoice } from "@/lib/pos/einvoice-lifecycle";
 
 type Filter = (typeof ORDER_FILTERS)[number];
 type ReversalStatus = "已反結帳";
 type SalesDocumentsProps = {
   emailGroups: EmailRecipientGroups;
+  einvoiceAuthorized: boolean;
   onStatusChange: (orderId: string) => Promise<void>;
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
   onReprint: (order: Order, kind: PrinterReprintKind) => Promise<void>;
@@ -63,7 +65,7 @@ const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
 const ORDER_PAGE_SIZE = 50;
 
-export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onReprint }: SalesDocumentsProps) {
+export function SalesDocuments({ emailGroups, einvoiceAuthorized, onStatusChange, onItemReturn, onReprint }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -302,13 +304,24 @@ export function SalesDocuments({ emailGroups, onStatusChange, onItemReturn, onRe
       const returnLine = returningItem ? selectedOrder.lines.find((line) => line.id === pendingItemReturnId) : undefined;
       const returnQuantity = returnLine ? remainingReturnQuantity(selectedOrder, returnLine.id) : 0;
       const returnAmount = returnLine ? lineTotal({ ...returnLine, quantity: returnQuantity }) : 0;
+      const invoiceToVoid = einvoiceAuthorized && canVoidConfirmedInvoice(selectedOrder.einvoice) ? selectedOrder.einvoice : undefined;
+      const invoiceNumber = invoiceToVoid?.invoiceNumber ?? "";
+      const displayInvoiceNumber = /^[A-Z]{2}\d{8}$/i.test(invoiceNumber) ? `${invoiceNumber.slice(0, 2)}-${invoiceNumber.slice(2)}` : invoiceNumber;
+      const confirmationCopy = returningItem && returnLine
+        ? `僅退回「${returnLine.name}」× ${returnQuantity}，金額 ${money(returnAmount)}；其他商品與訂單付款紀錄不變。`
+        : invoiceToVoid
+          ? `此訂單已開立電子發票（${displayInvoiceNumber}），反結帳將同步向加值中心作廢該張發票並退回帳務，確定執行嗎？`
+          : "確定要將此筆訂單反結帳嗎？系統將退回本筆帳務紀錄，確定執行嗎？";
+      const confirmationNote = invoiceToVoid
+        ? "確認後會先保存反結帳狀態，再同步向服務商作廢電子發票；若服務商回應失敗，結果會保留在訂單中。"
+        : "確認後只更新此裝置的退貨／單據紀錄，不會呼叫外部金流或發起退款。";
       return <View style={styles.subPage}>
         <FeedbackPressable onPress={() => { setPendingStatus(null); setPendingItemReturnId(null); setView("details"); }} style={styles.backButton}><Text style={styles.backText}>‹　返回訂單詳情</Text></FeedbackPressable>
         <View style={styles.confirmCard}>
           <Text style={styles.confirmTitle}>{returningItem ? "確認單品項退貨" : "確認反結帳"}</Text>
           <Text style={styles.confirmOrder}>訂單 #{selectedOrder.number}</Text>
-          <Text style={styles.confirmCopy}>{returningItem && returnLine ? `僅退回「${returnLine.name}」× ${returnQuantity}，金額 ${money(returnAmount)}；其他商品與訂單付款紀錄不變。` : "此操作會將單據標記為「已反結帳」。"}</Text>
-          <Text style={styles.confirmNote}>確認後只更新此裝置的退貨／單據紀錄，原訂單及付款資料會保留；不會呼叫外部金流或發起退款。</Text>
+          <Text style={styles.confirmCopy}>{confirmationCopy}</Text>
+          <Text style={styles.confirmNote}>{confirmationNote}</Text>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <View style={styles.confirmActions}>
             <ActionButton label="取消" onPress={() => { setPendingStatus(null); setPendingItemReturnId(null); setView("details"); }} />

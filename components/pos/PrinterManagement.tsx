@@ -59,6 +59,8 @@ type Props = {
   onSaveAutoOpenCashDrawer: (enabled: boolean) => Promise<void>;
   onSaveDineInPrintSettings: (skipPickupTicket: boolean, skipProductLabels: boolean) => Promise<void>;
   onSavePickupTicketSettings: (enabled: boolean, printerId: string) => Promise<void>;
+  einvoiceAuthorized?: boolean;
+  onRequestEInvoiceAuthorization?: () => void;
 };
 const C = {
   ink: "#292724",
@@ -90,6 +92,7 @@ const PRINTER_ROLE_LABELS: Record<PrinterRole, string> = {
   receipt: "收據機",
   kitchen: "廚房機",
   label: "標籤機",
+  einvoice: "電子發票機",
 };
 const HEALTH_TONE_COLORS: Record<PrinterHealthTone, string> = {
   healthy: C.green,
@@ -245,6 +248,22 @@ function createTestJob(
       },
     ],
     printFullOrder: profile.printFullOrder === true,
+    ...(getPrinterRole(profile) === "einvoice" ? {
+      einvoice: {
+        preview: true,
+        sellerName: merchantProfile?.businessName?.trim() || "橘點小館",
+        invoicePeriod: "115年 11-12月",
+        invoiceNumber: "AB12345678",
+        issuedAt: createdAt,
+        randomCode: "1234",
+        totalAmount: 150,
+        sellerTaxId: merchantProfile?.taxId?.trim() || "12345678",
+        barcodeString: "AB1234567811512091234150",
+        leftQrString: "",
+        rightQrString: "",
+        lines: [{ name: "珍珠奶茶", quantity: 2, amount: 150 }],
+      },
+    } : {}),
   };
 }
 
@@ -272,6 +291,8 @@ export function PrinterManagement({
   onSaveAutoOpenCashDrawer,
   onSaveDineInPrintSettings,
   onSavePickupTicketSettings,
+  einvoiceAuthorized = false,
+  onRequestEInvoiceAuthorization,
 }: Props) {
   const [draft, setDraft] = useState<PrinterProfile | null>(null);
   const [layoutExpanded, setLayoutExpanded] = useState(true);
@@ -302,7 +323,7 @@ export function PrinterManagement({
   }, [skipDineInProductLabelsProp]);
   useEffect(() => { setAutoOpenCashDrawerEnabled(autoOpenCashDrawerProp !== false); }, [autoOpenCashDrawerProp]);
   const enabledEscPosProfiles = profiles.filter(
-    (profile) => profile.enabled !== false && profile.mode === "escpos",
+    (profile) => profile.enabled !== false && profile.mode === "escpos" && getPrinterRole(profile) !== "einvoice",
   );
   const draftDelegateTarget = draft
     ? resolveTemporaryDelegateTarget(draft, profiles)
@@ -312,12 +333,17 @@ export function PrinterManagement({
         (profile) =>
           profile.id !== draft.id &&
           profile.enabled !== false &&
-          profile.mode === draft.mode,
+          profile.mode === draft.mode &&
+          (getPrinterRole(draft) === "einvoice" ? getPrinterRole(profile) === "einvoice" : getPrinterRole(profile) !== "einvoice"),
       )
     : [];
   const selectedPickupTicketProfile = enabledEscPosProfiles.find(
     (profile) => profile.id === pickupTicketProfileId,
   );
+  const isLabelDraft = draft
+    ? draft.mode === "tspl" && getPrinterRole(draft) === "label"
+    : false;
+  const isEInvoiceDraft = draft ? getPrinterRole(draft) === "einvoice" : false;
   const patch = (p: Partial<PrinterProfile>) =>
     setDraft((d) => {
       if (!d) return d;
@@ -567,6 +593,12 @@ export function PrinterManagement({
   };
   const runTestPrint = async (profile: PrinterProfile) => {
     try {
+      if (getPrinterRole(profile) === "einvoice" && !einvoiceAuthorized) {
+        const message = "測試電子發票機需要先開通電子發票二次授權。";
+        setNotice(message);
+        onRequestEInvoiceAuthorization?.();
+        return;
+      }
       if (Platform.OS !== "android")
         throw new Error(
           "原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。",
@@ -649,6 +681,13 @@ export function PrinterManagement({
   };
   const saveDraft = async () => {
     if (!draft) return;
+    if (getPrinterRole(draft) === "einvoice" && !einvoiceAuthorized) {
+      const message = "新增或編輯電子發票機需要先開通電子發票二次授權。";
+      setNotice(message);
+      if (Platform.OS === "web") window.alert(message); else Alert.alert("需要電子發票授權", message);
+      onRequestEInvoiceAuthorization?.();
+      return;
+    }
     const validationError = getPrinterProfileValidationError(
       draft,
       pickupTicketPrinterId,
@@ -743,9 +782,9 @@ export function PrinterManagement({
         temporaryDelegateToId: draftDelegateTarget?.id,
         name: draft.name.trim(),
         enabled: draft.enabled !== false,
-        printFullOrder: draft.printFullOrder === true,
+        printFullOrder: getPrinterRole(draft) === "label" ? false : draft.printFullOrder === true,
         printHandoverReport: draft.printHandoverReport === true,
-        categoryIds: draft.printFullOrder
+        categoryIds: getPrinterRole(draft) !== "label" && draft.printFullOrder
           ? []
           : [...new Set(draft.categoryIds ?? [])],
         ...(draft.mode === "escpos"
@@ -833,6 +872,9 @@ export function PrinterManagement({
     try {
       const imported = await importPrinterProfiles(categories);
       if (!imported) return;
+      if (!einvoiceAuthorized && imported.some((profile) => getPrinterRole(profile) === "einvoice")) {
+        throw new Error("設定檔含電子發票機；請先開通電子發票二次授權後再匯入。");
+      }
       const apply = async () => {
         try {
           await onSave(imported);
@@ -1268,24 +1310,6 @@ export function PrinterManagement({
           )}
         </View>
       </View>
-      <View style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 9 }}>
-        <View>
-          <Text style={{ color: C.ink, fontSize: 12, fontWeight: "900" }}>標籤機（商品貼紙）</Text>
-          <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>只影響結帳自動派送的 TSPL 商品標籤；補印功能不受影響。</Text>
-        </View>
-        <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>內用不出貼紙（內用免印標籤貼紙）</Text>
-          <Switch
-            accessibilityRole="switch"
-            accessibilityLabel="內用不出貼紙，內用免印標籤貼紙"
-            value={dineInNoLabelsEnabled}
-            disabled={busy}
-            onValueChange={(enabled) => void saveDineInPrintSettings(dineInNoTicketEnabled, enabled)}
-            trackColor={{ false: C.line, true: "#F7B69E" }}
-            thumbColor={dineInNoLabelsEnabled ? C.orange : "#F4F3F1"}
-          />
-        </View>
-      </View>
       {!draft &&
         profiles.map((p) => (
           <View
@@ -1478,10 +1502,44 @@ export function PrinterManagement({
           {option(
             "出單機類型",
             getPrinterRole(draft),
-            ["receipt", "kitchen", "label"] as const,
+            ["receipt", "kitchen", "label", "einvoice"] as const,
             PRINTER_ROLE_LABELS,
-            (role: PrinterRole) => patch(getPrinterRoleSettings(role)),
+            (role: PrinterRole) => {
+              if (role === "einvoice" && !einvoiceAuthorized) {
+                const message = "電子發票機需要先開通電子發票二次授權。";
+                setNotice(message);
+                onRequestEInvoiceAuthorization?.();
+                return;
+              }
+              patch(getPrinterRoleSettings(role));
+            },
           )}
+          {isLabelDraft ? (
+            <View style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 9 }}>
+              <View>
+                <Text style={{ color: C.ink, fontSize: 12, fontWeight: "900" }}>標籤機（商品貼紙）</Text>
+                <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>只影響結帳自動派送的 TSPL 商品標籤；補印功能不受影響。</Text>
+              </View>
+              <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>內用不出貼紙（內用免印標籤貼紙）</Text>
+                <Switch
+                  accessibilityRole="switch"
+                  accessibilityLabel="內用不出貼紙，內用免印標籤貼紙"
+                  value={dineInNoLabelsEnabled}
+                  disabled={busy}
+                  onValueChange={(enabled) => void saveDineInPrintSettings(dineInNoTicketEnabled, enabled)}
+                  trackColor={{ false: C.line, true: "#F7B69E" }}
+                  thumbColor={dineInNoLabelsEnabled ? C.orange : "#F4F3F1"}
+                />
+              </View>
+            </View>
+          ) : null}
+          {isEInvoiceDraft ? (
+            <View style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 5 }}>
+              <Text style={{ color: C.ink, fontSize: 12, fontWeight: "900" }}>專用電子發票證明聯</Text>
+              <Text style={{ color: C.muted, fontSize: 10 }}>只接收已開立的發票資料，不參與一般收據、廚房單或商品貼紙分單。預設紙寬為 58 mm。</Text>
+            </View>
+          ) : null}
           {draft.mode === "escpos" && getPrinterRole(draft) === "receipt" && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>打印交接班／日結算報表</Text><Text style={{ color: C.muted, fontSize: 9 }}>勾選後，此啟用中的 ESC/POS 收據機可供報表使用。</Text></View><Switch value={draft.printHandoverReport === true} onValueChange={(printHandoverReport) => patch({ printHandoverReport })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft.printHandoverReport ? C.orange : "#F4F3F1"} /></View>}
           {draft.mode === "escpos" && getPrinterRole(draft) === "receipt" && <View style={{ gap: 6, padding: 8, borderWidth: 1, borderColor: C.line, borderRadius: 8, backgroundColor: "#FFFDFC" }}><Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>報表字級</Text><View style={{ flexDirection: "row", gap: 6 }}>{([{ value: "standard", label: "小字" }, { value: "doubleHeight", label: "中字" }] as const).map((option) => <FeedbackPressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected: (draft.handoverReportFontSize ?? "standard") === option.value }} onPress={() => patch({ handoverReportFontSize: option.value })} style={{ flex: 1, minHeight: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: (draft.handoverReportFontSize ?? "standard") === option.value ? C.orange : C.line, borderRadius: 7, backgroundColor: (draft.handoverReportFontSize ?? "standard") === option.value ? C.pale : "white" }}><Text style={{ color: (draft.handoverReportFontSize ?? "standard") === option.value ? C.orangeDark : C.ink, fontSize: 9, fontWeight: "800" }}>{option.label}</Text></FeedbackPressable>)}</View><Text style={{ color: C.muted, fontSize: 9 }}>中字採純雙高，不改變字格寬度與日期／數據對齊。</Text></View>}
           {draft.mode === "escpos" &&
@@ -1492,45 +1550,49 @@ export function PrinterManagement({
               { "58": "58 mm", "80": "80 mm" },
               (v) => patch({ paperWidth: Number(v) as 58 | 80 }),
             )}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              paddingVertical: 2,
-            }}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>
-                列印完整結帳總單（含所有品項與金額）
-              </Text>
-              <Text style={{ color: C.muted, fontSize: 9 }}>
-                開啟時忽略分類篩選，列印整筆訂單。
-              </Text>
-            </View>
-            <Switch
-              value={draft.printFullOrder === true}
-              onValueChange={(printFullOrder) =>
-                patch({
-                  printFullOrder,
-                  ...(printFullOrder ? { categoryIds: [] } : {}),
-                })
-              }
-              trackColor={{ false: C.line, true: "#F7B69E" }}
-              thumbColor={draft.printFullOrder ? C.orange : "#F4F3F1"}
-            />
-          </View>
-          {([ ["printOnHold", "掛單時自動列印單據"], ["printOnReversal", "反結帳時自動列印單據"] ] as const).map(([key, label]) => (
-            <View key={key} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>{label}</Text>
-                <Text style={{ color: C.muted, fontSize: 9 }}>只保存在此分店本機，不會同步至總店。</Text>
+          {!isLabelDraft && !isEInvoiceDraft ? (
+            <>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  paddingVertical: 2,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>
+                    列印完整結帳總單（含所有品項與金額）
+                  </Text>
+                  <Text style={{ color: C.muted, fontSize: 9 }}>
+                    開啟時忽略分類篩選，列印整筆訂單。
+                  </Text>
+                </View>
+                <Switch
+                  value={draft.printFullOrder === true}
+                  onValueChange={(printFullOrder) =>
+                    patch({
+                      printFullOrder,
+                      ...(printFullOrder ? { categoryIds: [] } : {}),
+                    })
+                  }
+                  trackColor={{ false: C.line, true: "#F7B69E" }}
+                  thumbColor={draft.printFullOrder ? C.orange : "#F4F3F1"}
+                />
               </View>
-              <Switch value={draft[key] === true} onValueChange={(value) => patch({ [key]: value })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft[key] ? C.orange : "#F4F3F1"} />
-            </View>
-          ))}
-          {!draft.printFullOrder && (
+              {([ ["printOnHold", "掛單時自動列印單據"], ["printOnReversal", "反結帳時自動列印單據"] ] as const).map(([key, label]) => (
+                <View key={key} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>{label}</Text>
+                    <Text style={{ color: C.muted, fontSize: 9 }}>只保存在此分店本機，不會同步至總店。</Text>
+                  </View>
+                  <Switch value={draft[key] === true} onValueChange={(value) => patch({ [key]: value })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={draft[key] ? C.orange : "#F4F3F1"} />
+                </View>
+              ))}
+            </>
+          ) : null}
+          {!isEInvoiceDraft && (!draft.printFullOrder || isLabelDraft) && (
             <View style={{ gap: 7 }}>
               <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
                 指定列印的餐點分類（多選）
@@ -1589,44 +1651,46 @@ export function PrinterManagement({
               )}
             </View>
           )}
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
-              臨時代印設備
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {[{ id: "", name: "不轉派" }, ...eligibleDraftDelegateTargets.map((target) => ({ id: target.id, name: target.name }))].map((target) => {
-                const selected = target.id
-                  ? draftDelegateTarget?.id === target.id
-                  : !draftDelegateTarget;
-                return (
-                  <FeedbackPressable
-                    key={target.id || "no-delegate"}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    onPress={() => patch({ temporaryDelegateToId: target.id || undefined })}
-                    style={{
-                      minHeight: 38,
-                      justifyContent: "center",
-                      paddingHorizontal: 10,
-                      borderRadius: 8,
-                      borderWidth: 1,
-                      borderColor: selected ? C.orange : C.line,
-                      backgroundColor: selected ? C.pale : "white",
-                    }}
-                  >
-                    <Text style={{ color: selected ? C.orange : C.ink, fontSize: 10, fontWeight: "800" }}>
-                      {target.name}
-                    </Text>
-                  </FeedbackPressable>
-                );
-              })}
-            </View>
-            {draftDelegateTarget ? (
-              <Text style={{ color: C.green, fontSize: 10, fontWeight: "700" }}>
-                已設定由【{draftDelegateTarget.name}】代印，將直接使用該設備的連線設定，無需重複選擇藍牙或 USB
+          {!isLabelDraft && !isEInvoiceDraft ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
+                臨時代印設備
               </Text>
-            ) : null}
-          </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {[{ id: "", name: "不轉派" }, ...eligibleDraftDelegateTargets.map((target) => ({ id: target.id, name: target.name }))].map((target) => {
+                  const selected = target.id
+                    ? draftDelegateTarget?.id === target.id
+                    : !draftDelegateTarget;
+                  return (
+                    <FeedbackPressable
+                      key={target.id || "no-delegate"}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      onPress={() => patch({ temporaryDelegateToId: target.id || undefined })}
+                      style={{
+                        minHeight: 38,
+                        justifyContent: "center",
+                        paddingHorizontal: 10,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: selected ? C.orange : C.line,
+                        backgroundColor: selected ? C.pale : "white",
+                      }}
+                    >
+                      <Text style={{ color: selected ? C.orange : C.ink, fontSize: 10, fontWeight: "800" }}>
+                        {target.name}
+                      </Text>
+                    </FeedbackPressable>
+                  );
+                })}
+              </View>
+              {draftDelegateTarget ? (
+                <Text style={{ color: C.green, fontSize: 10, fontWeight: "700" }}>
+                  已設定由【{draftDelegateTarget.name}】代印，將直接使用該設備的連線設定，無需重複選擇藍牙或 USB
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
           {!draftDelegateTarget ? (
             <>
               {option(
@@ -1711,11 +1775,15 @@ export function PrinterManagement({
             </FeedbackPressable>
             {layoutExpanded && (
               <View style={{ gap: 10 }}>
-                <PrinterLayoutPreview
-                  profile={draft}
-                  merchantProfile={merchantProfile}
-                />
-                {draft.mode === "escpos" ? (
+                {isEInvoiceDraft ? (
+                  <View style={{ padding: 12, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "white" }}>
+                    <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>電子發票證明聯預覽</Text>
+                    <Text style={{ color: C.muted, fontSize: 9, marginTop: 5 }}>實際內容由發票服務回傳的發票號碼、隨機碼、條碼與 QR 資料產生；此處不以一般收據資料代替正式發票。使用「測試列印」送出的資料會標記為非正式發票。</Text>
+                  </View>
+                ) : (
+                  <PrinterLayoutPreview profile={draft} merchantProfile={merchantProfile} />
+                )}
+                {draft.mode === "escpos" && !isEInvoiceDraft ? (
                   <View style={{ gap: 6, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
                     <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>
                       {getPrinterRole(draft) === "receipt" ? "收據單逐行列印開關" : "廚房／吧台單逐行列印開關"}
@@ -1755,7 +1823,7 @@ export function PrinterManagement({
                     </View>
                   </View>
                 ) : null}
-                {draft.mode === "escpos" ? (
+                {draft.mode === "escpos" && !isEInvoiceDraft ? (
                   <View style={{ gap: 6, padding: 9, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "#FFFDFC" }}>
                     <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>
                       {getPrinterRole(draft) === "receipt" ? "收據每列字級" : "廚房／吧台每列字級"}

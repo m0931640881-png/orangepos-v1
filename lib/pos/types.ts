@@ -10,6 +10,20 @@ export type OrderStatus = "待接單" | "已接單" | "已結帳" | "已反結�
 export type OrderStatusEvent = { status: OrderStatus; changedAt: string };
 export type OrderItemReturnEvent = { lineId: string; quantity: number; returnedAt: string };
 export type OrderSource = "pos" | "qr";
+export type ElectronicInvoiceOrderSnapshot = {
+  provider: "ecpay" | "amego";
+  environment: "test" | "production";
+  issueStatus: "issuing" | "issued" | "rejected" | "unknown";
+  invoiceNumber?: string;
+  issuedAt?: string;
+  invoicePeriod?: string;
+  randomCode?: string;
+  barcodeString?: string;
+  leftQrString?: string;
+  rightQrString?: string;
+  voidStatus?: "not-requested" | "voiding" | "voided" | "rejected" | "unknown";
+  lastMessage?: string;
+};
 export type PeerPaymentMethod = "cash" | "bank-transfer" | "line-pay";
 export type PeerPaymentStatus = "awaiting-collection" | "awaiting-verification" | "paid";
 export type PeerFulfillmentStatus = "待接單" | "製作中" | "已完成" | "已結案";
@@ -47,6 +61,8 @@ export type Order = {
   p2pPayment?: PeerOrderPayment;
   status?: OrderStatus;
   statusHistory?: OrderStatusEvent[];
+  /** Service result snapshot only; API credentials are stored separately on this device. */
+  einvoice?: ElectronicInvoiceOrderSnapshot;
   itemReturns?: OrderItemReturnEvent[];
   source?: OrderSource;
   clientRequestId?: string;
@@ -141,6 +157,7 @@ export type ScreenDisplayPreferences = { density: ScreenDensity; orientation: Sc
 export type PrinterMode = "escpos" | "tspl";
 export type PrinterFontMode = "traditional-big5" | "simplified-gbk" | "raster" | "utf8";
 export type PrinterConnection = "usb" | "bluetooth-spp" | "network";
+export type PrinterPurpose = "receipt" | "kitchen" | "label" | "einvoice";
 export type PrinterOrderSource = "桌邊掃碼" | "線上點餐" | "現場點餐";
 export type EscPosFontSize = "standard" | "doubleHeight" | "doubleWidthHeight";
 export type EscPosFontWeight = "bold" | "regular";
@@ -250,6 +267,8 @@ export const createDefaultPrinterLineFontWeights = (
 export type PrinterProfile = {
   id: string;
   name: string;
+  /** Explicit role survives editing and is authoritative over legacy mode/printFullOrder inference. */
+  purpose?: PrinterPurpose;
   enabled?: boolean;
   printFullOrder?: boolean;
   printHandoverReport?: boolean;
@@ -308,6 +327,22 @@ export type PrinterBatchJob = {
   delegatedFromName?: string;
   ticketType?: "pickup-ticket";
   payloadOverride?: string;
+  /** Proof data for a dedicated electronic-invoice printer. */
+  einvoice?: {
+    preview?: boolean;
+    sellerName: string;
+    invoicePeriod?: string;
+    invoiceNumber: string;
+    issuedAt: string;
+    randomCode: string;
+    totalAmount: number;
+    sellerTaxId: string;
+    buyerTaxId?: string;
+    barcodeString: string;
+    leftQrString: string;
+    rightQrString: string;
+    lines?: { name: string; quantity: number; amount: number }[];
+  };
 };
 export type PendingPrinterJob = {
   id: string;
@@ -598,11 +633,15 @@ export function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
     const source = asRecord(item);
     if (typeof source.id !== "string" || typeof source.name !== "string") return [];
     const connection: PrinterConnection = source.connection === "network" ? "network" : source.connection === "bluetooth-spp" || source.connection === "bluetooth" ? "bluetooth-spp" : "usb";
-    const mode: PrinterMode = source.mode === "escpos" || source.mode === "tspl"
-      ? source.mode
-      : source.purpose === "label" ? "tspl" : "escpos";
+    const legacyMode: PrinterMode = source.mode === "tspl" ? "tspl" : "escpos";
+    const purpose: PrinterPurpose = source.purpose === "einvoice" ? "einvoice"
+      : source.purpose === "receipt" ? "receipt"
+        : source.purpose === "kitchen" ? "kitchen"
+          : source.purpose === "label" || legacyMode === "tspl" ? "label"
+            : source.printFullOrder === true ? "receipt" : "kitchen";
+    const mode: PrinterMode = purpose === "label" ? "tspl" : "escpos";
     const port = typeof source.port === "number" && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535 ? source.port : undefined;
-    const paperWidth = source.paperWidth === 58 || source.paperWidth === "58" ? 58 : source.paperWidth === 80 || source.paperWidth === "80" ? 80 : 80;
+    const paperWidth = source.paperWidth === 58 || source.paperWidth === "58" ? 58 : source.paperWidth === 80 || source.paperWidth === "80" ? 80 : purpose === "einvoice" ? 58 : 80;
     const legacyTitleSize: EscPosFontSize = source.receiptTitleSize === "standard" || source.receiptTitleSize === "doubleHeight" || source.receiptTitleSize === "doubleWidthHeight" ? source.receiptTitleSize : "doubleWidthHeight";
     const legacyItemSize: EscPosFontSize = source.receiptItemSize === "standard" || source.receiptItemSize === "doubleHeight" || source.receiptItemSize === "doubleWidthHeight" ? source.receiptItemSize : "doubleHeight";
     const legacyTitleWeight: EscPosFontWeight = source.receiptTitleWeight === "regular" ? "regular" : "bold";
@@ -618,6 +657,7 @@ export function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
     return [{
       id: source.id.slice(0, 200),
       name: source.name.slice(0, 200),
+      purpose,
       enabled: typeof source.enabled === "boolean" ? source.enabled : true,
       ...(typeof source.temporaryDelegateToId === "string" && source.temporaryDelegateToId.length <= 200 ? { temporaryDelegateToId: source.temporaryDelegateToId } : {}),
       printFullOrder: source.printFullOrder === true,

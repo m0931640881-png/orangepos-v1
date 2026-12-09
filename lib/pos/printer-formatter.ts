@@ -13,6 +13,7 @@ import {
 import { encodeBig5 } from "./big5-codec";
 import { encodeGBK } from "./gbk-codec";
 import { Converter } from "opencc-js";
+import { buildCode39Segments } from "./einvoice-print";
 
 const toSimplifiedChinese = Converter({ from: "tw", to: "cn" });
 
@@ -123,6 +124,74 @@ function formatTime(value: string): string {
   if (!Number.isFinite(date.getTime())) return cleanText(value);
   const pad = (part: number) => String(part).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function qrCodeCommand(value: string): string {
+  if (!value) return "";
+  if (!/^[\x20-\x7e]+$/.test(value)) throw new Error("電子發票 QR 內容必須是可列印的 ASCII 字元；不會以替代內容列印。");
+  if (value.length > 700) throw new Error("電子發票 QR 內容過長，無法安全輸出至 ESC/POS 印表機。");
+  const length = value.length + 3;
+  return `${GS}(k\x04\x001A2\x00${GS}(k\x03\x001C\x04${GS}(k\x03\x001E\x30${GS}(k${String.fromCharCode(length & 0xff, length >> 8)}\x31P0${value}${GS}(k\x03\x001Q0`;
+}
+
+function formatEInvoice(job: PrinterBatchJob): string {
+  const invoice = job.einvoice;
+  if (job.profile.purpose !== "einvoice" || job.profile.mode !== "escpos") throw new Error("電子發票列印工作必須使用 ESC/POS 電子發票機。");
+  if (!invoice || !invoice.invoiceNumber.trim()) throw new Error("電子發票證明聯缺少有效發票資料。");
+  if (!Number.isFinite(invoice.totalAmount) || invoice.totalAmount < 0) throw new Error("電子發票總額無效，無法列印證明聯。");
+  const columns = job.profile.paperWidth === 80 ? 42 : 32;
+  const centered = (text: string, size: EscPosFontSize = "standard", bold = false) => {
+    const capacity = Math.max(1, Math.floor(columns / horizontalScale(size)));
+    return `${ESC}a\x01${scaledLine(fitColumns(cleanText(text), capacity), size, bold)}${LF}${ESC}a\x00${fontCommand("standard")}${ESC}E\x00`;
+  };
+  const row = (label: string, value: string) => {
+    const left = cleanText(label);
+    const right = cleanText(value);
+    const rightText = fitColumns(right, Math.max(1, columns - displayWidth(left) - 1));
+    return `${left}${" ".repeat(Math.max(1, columns - displayWidth(left) - displayWidth(rightText)))}${rightText}${LF}`;
+  };
+  const period = invoice.invoicePeriod?.trim() || (() => {
+    const date = new Date(invoice.issuedAt);
+    if (!Number.isFinite(date.getTime())) return "";
+    const month = date.getMonth() + 1;
+    const firstMonth = Math.floor((month - 1) / 2) * 2 + 1;
+    return `${date.getFullYear() - 1911}年 ${String(firstMonth).padStart(2, "0")}-${String(firstMonth + 1).padStart(2, "0")}月`;
+  })();
+  const issueDate = new Date(invoice.issuedAt);
+  const issuedAt = Number.isFinite(issueDate.getTime())
+    ? `${issueDate.getFullYear()}/${String(issueDate.getMonth() + 1).padStart(2, "0")}/${String(issueDate.getDate()).padStart(2, "0")} ${String(issueDate.getHours()).padStart(2, "0")}:${String(issueDate.getMinutes()).padStart(2, "0")}`
+    : cleanText(invoice.issuedAt);
+  let output = `${ESC}@${job.profile.fontMode === "utf8" ? "" : "\x1c&"}`;
+  if (invoice.preview) output += centered("測試示意資料．非正式發票", "standard", true);
+  output += centered(invoice.sellerName || job.order.storeName || "營業人名稱", "doubleHeight", true);
+  output += centered("電子發票證明聯", "doubleHeight", true);
+  if (period) output += centered(period);
+  output += `${"-".repeat(columns)}${LF}`;
+  output += centered("發票號碼");
+  output += centered(invoice.invoiceNumber, "doubleHeight", true);
+  output += row("開立時間", issuedAt);
+  output += row("隨機碼", invoice.randomCode);
+  output += `${"-".repeat(columns)}${LF}`;
+  for (const line of invoice.lines ?? []) {
+    const description = `${cleanText(line.name)} × ${Math.max(0, Math.trunc(line.quantity))}`;
+    const amount = Math.round(line.amount).toLocaleString("en-US");
+    const shownDescription = fitColumns(description, Math.max(1, columns - displayWidth(amount) - 1));
+    output += `${shownDescription}${" ".repeat(Math.max(1, columns - displayWidth(shownDescription) - displayWidth(amount)))}${fitColumns(amount, columns)}${LF}`;
+  }
+  output += `${"-".repeat(columns)}${LF}`;
+  output += centered(`總計金額  NT$ ${Math.round(invoice.totalAmount).toLocaleString("en-US")}`, "doubleHeight", true);
+  output += row("賣方統編", invoice.sellerTaxId || "—");
+  if (invoice.buyerTaxId?.trim()) output += row("買方統編", invoice.buyerTaxId);
+  const barcode = invoice.barcodeString.trim().toUpperCase().replaceAll("*", "");
+  if (barcode) {
+    if (!buildCode39Segments(barcode) || barcode.length > 240) throw new Error("電子發票條碼不是有效的 Code39 資料，請勿列印不完整證明聯。");
+    output += `${ESC}a\x01${GS}hP${GS}w\x02${GS}H\x02${GS}k\x04${String.fromCharCode(barcode.length + 2)}*${barcode}*${LF}${ESC}a\x00`;
+    output += centered(barcode);
+  }
+  if (invoice.leftQrString) output += `${qrCodeCommand(invoice.leftQrString)}${LF}`;
+  if (invoice.rightQrString) output += `${qrCodeCommand(invoice.rightQrString)}${LF}`;
+  output += centered("請保存本證明聯");
+  return `${output}${ESC}2${ESC}d\x04${GS}V\x42\x00`;
 }
 
 function placeCellText(cells: string[], start: number, value: string): void {
@@ -707,8 +776,9 @@ export function formatPrinterJob(
   job: PrinterBatchJob,
   now = new Date(),
 ): string {
-  if (!job.lines.length && !job.payloadOverride) throw new Error("分單後沒有商品，已略過空白出單。");
-  const payload = job.payloadOverride ?? (job.profile.mode === "tspl" ? formatTspl(job, now) : formatEscPos(job));
+  if (!job.lines.length && !job.payloadOverride && !job.einvoice) throw new Error("分單後沒有商品，已略過空白出單。");
+  if (job.profile.purpose === "einvoice" && !job.einvoice) throw new Error("電子發票機只能列印有效的電子發票證明聯資料。");
+  const payload = job.payloadOverride ?? (job.einvoice ? formatEInvoice(job) : job.profile.mode === "tspl" ? formatTspl(job, now) : formatEscPos(job));
   return job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk"
     ? toSimplifiedChinese(payload)
     : payload;

@@ -5,6 +5,10 @@ export type InvoiceCheckoutDraft = {
   carrierCode: string;
   donationCode: string;
   buyerTaxId: string;
+  buyerName: string;
+  buyerAddress: string;
+  buyerPhone: string;
+  buyerEmail: string;
 };
 
 export const createInvoiceCheckoutDraft = (): InvoiceCheckoutDraft => ({
@@ -12,11 +16,15 @@ export const createInvoiceCheckoutDraft = (): InvoiceCheckoutDraft => ({
   carrierCode: "",
   donationCode: "",
   buyerTaxId: "",
+  buyerName: "",
+  buyerAddress: "",
+  buyerPhone: "",
+  buyerEmail: "",
 });
 
 export const normalizeCarrierCode = (value: string) => value.trim().toUpperCase();
 
-export function validateInvoiceCheckoutDraft(draft: InvoiceCheckoutDraft): string | null {
+export function validateInvoiceCheckoutDraft(draft: InvoiceCheckoutDraft, _provider?: "ecpay" | "amego"): string | null {
   if (draft.mode === "carrier" && !/^\/[0-9A-Z.+-]{7}$/.test(normalizeCarrierCode(draft.carrierCode))) {
     return "手機條碼須以 / 開頭，並輸入共 8 碼（英數字或 +、-、.）。";
   }

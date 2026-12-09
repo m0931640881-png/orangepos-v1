@@ -23,6 +23,7 @@ import {
   type Category,
   type Choice,
   type DiningMode,
+  type ElectronicInvoiceOrderSnapshot,
   type Employee,
   type EmployeeRole,
   type EmployeePaySettings,
@@ -36,7 +37,7 @@ import {
   type Product,
   type ScreenOrientationPreference,
 } from "@/lib/pos/types";
-import { createPrinterBatchJobs, createPickupTicketJob, filterCheckoutJobsForDineIn, selectPrinterForPickupTicket, selectPrintersForReprint, type PrinterReprintKind } from "@/lib/pos/printer-routing";
+import { createEInvoicePrinterJob, createPrinterBatchJobs, createPickupTicketJob, filterCheckoutJobsForDineIn, selectPrinterForEInvoice, selectPrinterForPickupTicket, selectPrintersForReprint, type PrinterReprintKind } from "@/lib/pos/printer-routing";
 import { heldOrderToPrintOrder, mergeHeldOrders as mergeHeldOrderRecords, splitHeldOrder as splitHeldOrderRecord } from "@/lib/pos/held-order-operations";
 import { applyCashKeypadInput } from "@/lib/pos/payment-input";
 import { findOpenAttendanceRecord, generateEmployeeCardNumber, validateAttendanceRecordOverlap } from "@/lib/pos/attendance";
@@ -49,10 +50,14 @@ import { getEmployeeOffboardingError } from "@/lib/pos/employee-offboarding";
 import type { PayrollSummary } from "@/lib/pos/payroll";
 import { hasLocalActivation, markLocalStoreSetupComplete } from "@/lib/pos/license";
 import { createUsbPosBackupJson, restorePosBackup, saveUsbPosBackup, scanLatestUsbPosBackup, selectUsbPosBackupManually } from "@/lib/pos/usb-backup";
-import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 import { encodeCsv } from "@/lib/pos/usb-csv";
 import { requestLocalStorageDirectory, writeTextFileToLocalStorageDirectory } from "@/lib/pos/usb-storage";
-import { calculateDiscountAmount, hasCashPayment } from "@/lib/pos/order-money";
+import { calculateDiscountAmount, hasCashPayment, orderPayableTotal } from "@/lib/pos/order-money";
+import { EInvoiceApiError, issueEInvoice as issueEInvoiceApi, voidEInvoice as voidEInvoiceApi } from "@/lib/pos/einvoice-api";
+import { buildAmegoIssuePayload, buildEcpayIssuePayload } from "@/lib/pos/einvoice-payload";
+import { loadEInvoiceCredentials } from "@/lib/pos/einvoice-credentials";
+import { invoiceRequiresPaper, formatRocInvoicePeriod } from "@/lib/pos/einvoice-ui";
+import { canVoidConfirmedInvoice, createPendingInvoiceSnapshot, hasCompleteInvoiceProof } from "@/lib/pos/einvoice-lifecycle";
 import { sendHandoverBackupEmail } from "@/lib/pos/handover-backup-email";
 import { SalesDocuments } from "@/components/pos/SalesDocuments";
 import { HandoverReport } from "@/components/pos/HandoverReport";
@@ -159,6 +164,7 @@ export default function HomeScreen() {
   const [payMethod, setPayMethod] = useState("現金");
   const [invoiceDraft, setInvoiceDraft] = useState<InvoiceCheckoutDraft>(createInvoiceCheckoutDraft);
   const [busy, setBusy] = useState(false);
+  const checkoutProcessingRef = useRef(false);
   const [heldOrderBusy, setHeldOrderBusy] = useState(false);
   const [loadedHeldOrderId, setLoadedHeldOrderId] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
@@ -1062,7 +1068,14 @@ export default function HomeScreen() {
   const paid = paymentTotal+cashReceived;
   const change = Math.max(0,paid-payableTotal);
   const invoiceAuthorized = featureActivationStatus["e-invoice"] === true;
-  const invoiceError = invoiceAuthorized ? validateInvoiceCheckoutDraft(invoiceDraft) : null;
+  const invoiceProvider = data?.einvoiceSettings?.integrationMode === "ecpay" || data?.einvoiceSettings?.integrationMode === "amego"
+    ? data.einvoiceSettings.integrationMode
+    : "none";
+  const invoiceError = invoiceAuthorized
+    ? invoiceProvider === "none"
+      ? "請先在電子發票設定選擇綠界或光貿服務商。"
+      : validateInvoiceCheckoutDraft(invoiceDraft, invoiceProvider)
+    : null;
   const keypad = (v:string) => {
     const next = applyCashKeypadInput(receivedRef.current, receivedManualRef.current, v, replaceReceivedOnNextDigitRef.current);
     replaceReceivedOnNextDigitRef.current = false;
@@ -1072,10 +1085,15 @@ export default function HomeScreen() {
     setReceivedManual(next.manual);
   };
   const completePayment = async () => {
-    if (!data || !cart.length || paid<payableTotal || invoiceError || (mode === "電話" && !phoneNumber.trim())) return;
-    const createdAt = new Date().toISOString();
+    if (!data || !cart.length || paid < payableTotal || invoiceError || busy || checkoutProcessingRef.current || (mode === "電話" && !phoneNumber.trim())) return;
+    checkoutProcessingRef.current = true;
     const current = dataRef.current;
-    if (!current) return;
+    if (!current) { checkoutProcessingRef.current = false; return; }
+    const invoiceEnvironment = current.einvoiceSettings?.environment ?? "test";
+    if (invoiceAuthorized) {
+      if (invoiceProvider === "none") { checkoutProcessingRef.current = false; return; }
+    }
+    const createdAt = new Date().toISOString();
     let order: Order;
     let updatedData: PosState;
     if (loadedQrOrderIdRef.current) {
@@ -1096,12 +1114,18 @@ export default function HomeScreen() {
           updatedData = { ...settled.state, orders: settled.state.orders.map((item) => item.id === order.id ? order : item) };
         } else updatedData = settled.state;
       } catch (error) {
+        setBusy(false);
         Alert.alert("掃碼訂單狀態已變更", error instanceof Error ? error.message : "本次未完成付款。");
+        checkoutProcessingRef.current = false;
         return;
       }
     } else {
-      order = {id:uid(),number:orderNumber,createdAt,mode,tableName:mode==="內用"?table||undefined:undefined,pickupNumber:serialText,phoneNumber:mode==="電話"?phoneNumber.trim():undefined,lines:cart.map(l=>({...l,choices:[...l.choices]})),subtotal:total,...(appliedDiscount>0?{discountAmount:appliedDiscount,discountLabel:checkoutDiscountLabel||"手動折讓"}:{}),payments:[...payments,...(cashReceived? [{method:payMethod,amount:cashReceived}]:[])],received:paid,change,note,status:"已結帳",statusHistory:[{status:"已結帳",changedAt:createdAt}],source:"pos"};
+      order = { id: uid(), number: orderNumber, createdAt, mode, tableName: mode === "內用" ? table || undefined : undefined, pickupNumber: serialText, phoneNumber: mode === "電話" ? phoneNumber.trim() : undefined, lines: cart.map((line) => ({ ...line, choices: [...line.choices] })), subtotal: total, ...(appliedDiscount > 0 ? { discountAmount: appliedDiscount, discountLabel: checkoutDiscountLabel || "手動折讓" } : {}), payments: [...payments, ...(cashReceived ? [{ method: payMethod, amount: cashReceived }] : [])], received: paid, change, note, status: "已結帳", statusHistory: [{ status: "已結帳", changedAt: createdAt }], source: "pos" };
       updatedData = { ...current, orders: [order, ...current.orders] };
+    }
+    if (invoiceAuthorized && invoiceProvider !== "none") {
+      order = { ...order, einvoice: createPendingInvoiceSnapshot(invoiceProvider, invoiceEnvironment) };
+      updatedData = { ...updatedData, orders: updatedData.orders.map((item) => item.id === order.id ? order : item) };
     }
     if (order.source === "pos" && order.pickupNumber) {
       const currentNext = current.pickupNumberNext ?? {
@@ -1113,34 +1137,11 @@ export default function HomeScreen() {
     }
     if (loadedHeldOrderId) updatedData = { ...updatedData, heldOrders: (updatedData.heldOrders ?? []).filter((heldOrder) => heldOrder.id !== loadedHeldOrderId) };
     const actor = currentActor(current);
-    if (actor) updatedData = appendAuditEvent(updatedData, createAuditEvent(actor, "order.checkout", `訂單 ${order.number} 結帳 ${fmt(Math.max(0,order.subtotal-(order.discountAmount??0)))}${order.discountAmount?`（折讓 ${fmt(order.discountAmount)}）`:""}`, { targetType: "order", targetId: order.id, before: order.source === "qr" ? "已接單／未付款" : "購物車／未付款", after: JSON.stringify({ status: "已結帳", payments: order.payments, received: order.received, change: order.change }), result: "success" }));
-    const allPrinterRequests = createPrinterBatchJobs(order, current.printerProfiles ?? [], current.products, current.merchantProfile?.businessName, current.merchantProfile?.phone, current.merchantProfile?.address);
-    const autoPrintReceipt = current.autoPrintReceipt !== false;
-    const printerRequests = filterPrinterJobsByReceiptPreference(allPrinterRequests, autoPrintReceipt);
-    if (current.pickupTicketAutoPrint !== false) {
-      const customerReceipt = allPrinterRequests.find((request) => request.printFullOrder && request.ticketType !== "pickup-ticket");
-      if (customerReceipt && !printerRequests.some((request) => request.id === customerReceipt.id)) printerRequests.push(customerReceipt);
-      const ticketPrinter = selectPrinterForPickupTicket(current.printerProfiles ?? [], current.pickupTicketPrinterId ?? "");
-      if (ticketPrinter) printerRequests.push(createPickupTicketJob(order, ticketPrinter, current.merchantProfile?.businessName, current.merchantProfile?.phone, current.merchantProfile?.address));
-      else if (!(order.mode === "內用" && current.skipDineInPickupTicket === true)) setPrinterSnackbar("叫號單未列印：請先新增並啟用 ESC/POS 客戶聯出單機。");
-    }
-    const checkoutPrinterRequests = filterCheckoutJobsForDineIn(printerRequests, {
-      skipDineInPickupTicket: current.skipDineInPickupTicket,
-      skipDineInProductLabels: current.skipDineInProductLabels,
-    });
-    checkoutPrinterRequests.sort((a, b) => {
-      const rank = (job: PrinterBatchJob) => job.ticketType === "pickup-ticket" ? 1 : job.printFullOrder ? 0 : 2;
-      return rank(a) - rank(b);
-    });
-    setBusy(true);
+    if (actor) updatedData = appendAuditEvent(updatedData, createAuditEvent(actor, "order.checkout", `訂單 ${order.number} 結帳 ${fmt(Math.max(0, order.subtotal - (order.discountAmount ?? 0)))}${order.discountAmount ? `（折讓 ${fmt(order.discountAmount)}）` : ""}`, { targetType: "order", targetId: order.id, before: order.source === "qr" ? "已接單／未付款" : "購物車／未付款", after: JSON.stringify({ status: "已結帳", payments: order.payments, received: order.received, change: order.change }), result: "success" }));
     const sessionRevision = firebaseSession?.getSessionRevision();
     try {
-      if (firebaseSession && !(await firebaseSession.ensureStoreActive(sessionRevision))) return;
-      if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) return;
-      await saveLocalState(updatedData, firebaseSession ? { shouldCommit: () => firebaseSession.isSessionRevisionCurrent(sessionRevision!) } : undefined);
-      if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) return;
-      dataRef.current = updatedData;
-      commitData(updatedData);
+      setBusy(true);
+    } finally {
       setCart([]);
       setLoadedQrOrderId(null);
       loadedQrOrderIdRef.current = null;
@@ -1148,11 +1149,139 @@ export default function HomeScreen() {
       setPhoneNumber("");
       setNote("");
       setPanel(null);
-      setCompletedOrder(order);
-      dispatchNativePrinterBatch(checkoutPrinterRequests, autoPrintReceipt && current.autoOpenCashDrawer !== false && hasCashPayment(order.payments));
-    } catch (error) {
-      if (!firebaseSession || firebaseSession.isSessionRevisionCurrent(sessionRevision!)) Alert.alert("結帳未完成", error instanceof Error ? error.message : "保存訂單失敗，請確認商家狀態與本機資料後重試。");
-    } finally { setBusy(false); }
+      setCompletedOrder(null);
+    }
+    setTimeout(() => {
+      void (async () => {
+      try {
+        const allPrinterRequests = createPrinterBatchJobs(order, current.printerProfiles ?? [], current.products, current.merchantProfile?.businessName, current.merchantProfile?.phone, current.merchantProfile?.address);
+        const autoPrintReceipt = current.autoPrintReceipt !== false;
+        const printerRequests = filterPrinterJobsByReceiptPreference(allPrinterRequests, autoPrintReceipt);
+        if (current.pickupTicketAutoPrint !== false) {
+          const customerReceipt = allPrinterRequests.find((request) => request.printFullOrder && request.ticketType !== "pickup-ticket");
+          if (customerReceipt && !printerRequests.some((request) => request.id === customerReceipt.id)) printerRequests.push(customerReceipt);
+          const ticketPrinter = selectPrinterForPickupTicket(current.printerProfiles ?? [], current.pickupTicketPrinterId ?? "");
+          if (ticketPrinter) printerRequests.push(createPickupTicketJob(order, ticketPrinter, current.merchantProfile?.businessName, current.merchantProfile?.phone, current.merchantProfile?.address));
+          else if (!(order.mode === "內用" && current.skipDineInPickupTicket === true)) setPrinterSnackbar("叫號單未列印：請先新增並啟用 ESC/POS 客戶聯出單機。");
+        }
+        const checkoutPrinterRequests = filterCheckoutJobsForDineIn(printerRequests, {
+          skipDineInPickupTicket: current.skipDineInPickupTicket,
+          skipDineInProductLabels: current.skipDineInProductLabels,
+        });
+        checkoutPrinterRequests.sort((a, b) => {
+          const rank = (job: PrinterBatchJob) => job.ticketType === "pickup-ticket" ? 1 : job.printFullOrder ? 0 : 2;
+          return rank(a) - rank(b);
+        });
+        if (firebaseSession && !(await firebaseSession.ensureStoreActive(sessionRevision))) {
+          setPrinterSnackbar("商家目前未啟用，訂單尚未保存；請確認商家狀態後重新處理。");
+          return;
+        }
+        if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) {
+          setPrinterSnackbar("登入狀態已變更，訂單尚未保存。");
+          return;
+        }
+        await saveLocalState(updatedData, firebaseSession ? { shouldCommit: () => firebaseSession.isSessionRevisionCurrent(sessionRevision!) } : undefined);
+        if (firebaseSession && !firebaseSession.isSessionRevisionCurrent(sessionRevision!)) return;
+        dataRef.current = updatedData;
+        commitData(updatedData);
+        checkoutProcessingRef.current = false;
+        setBusy(false);
+        dispatchNativePrinterBatch(checkoutPrinterRequests, autoPrintReceipt && current.autoOpenCashDrawer !== false && hasCashPayment(order.payments));
+
+        if (invoiceAuthorized && invoiceProvider !== "none") {
+          const saveInvoiceSnapshot = async (snapshot: ElectronicInvoiceOrderSnapshot) => {
+            const latest = dataRef.current ?? updatedData;
+            const savedOrder = { ...order, einvoice: snapshot };
+            const next: PosState = { ...latest, orders: latest.orders.map((item) => item.id === order.id ? savedOrder : item) };
+            await saveLocalState(next);
+            order = savedOrder;
+            dataRef.current = next;
+            commitData(next);
+          };
+          try {
+            if (invoiceProvider === "ecpay" && !current.merchantProfile?.taxId?.trim()) throw new Error("請先在電子發票設定填寫賣方統一編號。");
+            const invoiceCredentials = await loadEInvoiceCredentials();
+            const selectedCredentials = invoiceProvider === "ecpay" ? invoiceCredentials.ecpay[invoiceEnvironment] : invoiceCredentials.amego[invoiceEnvironment];
+            if (Object.values(selectedCredentials).some((value) => !value.trim())) throw new Error("請先完成所選服務商目前環境的全部 API 憑證設定。");
+            const result = invoiceProvider === "ecpay"
+              ? await issueEInvoiceApi("ecpay", invoiceEnvironment, invoiceCredentials.ecpay[invoiceEnvironment], buildEcpayIssuePayload(order, invoiceDraft, invoiceCredentials.ecpay[invoiceEnvironment].merchantId))
+              : await issueEInvoiceApi("amego", invoiceEnvironment, invoiceCredentials.amego[invoiceEnvironment], buildAmegoIssuePayload(order, invoiceDraft));
+            const issuedAt = Number.isFinite(new Date(result.issuedAt).getTime()) ? result.issuedAt : createdAt;
+            const issuedSnapshot: ElectronicInvoiceOrderSnapshot = {
+              ...order.einvoice!,
+              issueStatus: "issued",
+              invoiceNumber: result.invoiceNumber,
+              issuedAt,
+              invoicePeriod: formatRocInvoicePeriod(new Date(issuedAt)),
+              randomCode: result.randomCode,
+              barcodeString: result.barcodeString,
+              leftQrString: result.leftQrString,
+              rightQrString: result.rightQrString,
+              lastMessage: undefined,
+            };
+            try {
+              await saveInvoiceSnapshot(issuedSnapshot);
+            } catch {
+              const latest = dataRef.current ?? updatedData;
+              const savedOrder = { ...order, einvoice: issuedSnapshot };
+              const next: PosState = { ...latest, orders: latest.orders.map((item) => item.id === order.id ? savedOrder : item) };
+              order = savedOrder;
+              dataRef.current = next;
+              commitData(next);
+              setPrinterSnackbar(`發票 ${result.invoiceNumber} 已由服務商確認開立，但本機保存失敗；請立即檢查裝置儲存空間。`);
+              return;
+            }
+            if (invoiceRequiresPaper(invoiceDraft.mode)) {
+              if (!hasCompleteInvoiceProof(issuedSnapshot)) {
+                setPrinterSnackbar(`發票 ${result.invoiceNumber} 已開立，但服務商未回傳完整條碼與雙 QR Code，無法列印完整證明聯；系統未補造任何條碼或 QR。`);
+              } else {
+                const invoicePrinter = selectPrinterForEInvoice(current.printerProfiles ?? []);
+                if (!invoicePrinter) setPrinterSnackbar(`發票 ${result.invoiceNumber} 已開立，但尚無已啟用的電子發票機。`);
+                else {
+                  const proof = {
+                    sellerName: current.merchantProfile?.businessName ?? "",
+                    invoicePeriod: issuedSnapshot.invoicePeriod,
+                    invoiceNumber: result.invoiceNumber,
+                    issuedAt,
+                    randomCode: result.randomCode,
+                    totalAmount: orderPayableTotal(order),
+                    sellerTaxId: invoiceProvider === "ecpay" ? current.merchantProfile?.taxId ?? "" : invoiceCredentials.amego[invoiceEnvironment].sellerTaxId,
+                    ...(invoiceDraft.mode === "business" ? { buyerTaxId: invoiceDraft.buyerTaxId.trim() } : {}),
+                    barcodeString: result.barcodeString,
+                    leftQrString: result.leftQrString,
+                    rightQrString: result.rightQrString,
+                    lines: [
+                      ...order.lines.map((line) => ({ name: line.name, quantity: line.quantity, amount: lineTotal(line) })),
+                      ...(order.discountAmount ? [{ name: order.discountLabel || "整單折讓", quantity: 1, amount: -order.discountAmount }] : []),
+                    ],
+                  };
+                  dispatchNativePrinterBatch([createEInvoicePrinterJob(proof, invoicePrinter)]);
+                }
+              }
+            }
+          } catch (error) {
+            const unknown = error instanceof EInvoiceApiError && error.outcomeUnknown;
+            const message = error instanceof Error ? error.message : String(error);
+            const failedSnapshot: ElectronicInvoiceOrderSnapshot = {
+              ...order.einvoice!,
+              issueStatus: unknown ? "unknown" : "rejected",
+              lastMessage: message,
+            };
+            try { await saveInvoiceSnapshot(failedSnapshot); }
+            catch { setPrinterSnackbar("電子發票結果未能保存至本機；請勿重送，先查詢服務商與本機訂單狀態。"); }
+            setPrinterSnackbar(unknown
+              ? `發票開立結果不明，系統未重送。請先向服務商查詢訂單 ${order.number} 的狀態。`
+              : `發票開立失敗：${message}`);
+          }
+        }
+      } catch (error) {
+        setPrinterSnackbar(`結帳背景處理失敗：${error instanceof Error ? error.message : "訂單保存失敗，請確認本機資料。"}`);
+      } finally {
+        checkoutProcessingRef.current = false;
+        setBusy(false);
+      }
+      })();
+    }, 0);
   };
 
   const finishNativePrinterBatch = async (requests: PrinterBatchJob[], results: PrinterBatchResult[], openDrawerAfterReceipt = false) => {
@@ -1248,13 +1377,61 @@ export default function HomeScreen() {
     if (!current) throw new Error("本機資料庫尚未就緒。");
     const currentOrder = await getLocalOrderById(orderId) ?? current.orders.find((order) => order.id === orderId);
     if (!currentOrder) throw new Error("找不到這筆本機單據。");
-    const changedOrder = transitionSettledOrder(currentOrder);
+    const invoiceToVoid = invoiceAuthorized && canVoidConfirmedInvoice(currentOrder.einvoice) ? currentOrder.einvoice : undefined;
+    const orderBeforeTransition = invoiceToVoid
+      ? { ...currentOrder, einvoice: { ...invoiceToVoid, voidStatus: "voiding" as const } }
+      : currentOrder;
+    const changedOrder = transitionSettledOrder(orderBeforeTransition);
     const hasOrder = current.orders.some((order) => order.id === orderId);
     let updatedData: PosState = { ...current, orders: hasOrder ? current.orders.map((order) => order.id === orderId ? changedOrder : order) : [changedOrder, ...current.orders] };
     const actor = currentActor(current);
     if (actor) updatedData = appendAuditEvent(updatedData, createAuditEvent(actor, "order.void", `訂單 ${currentOrder.number} 反結帳`, { targetType: "order", targetId: currentOrder.id, before: currentOrder.status ?? "已結帳", after: changedOrder.status ?? "已結帳", result: "success" }));
     await saveLocalState(updatedData);
     commitData(updatedData);
+    if (invoiceToVoid) {
+      try {
+        const credentials = await loadEInvoiceCredentials();
+        if (invoiceToVoid.provider === "ecpay") {
+          await voidEInvoiceApi("ecpay", invoiceToVoid.environment, credentials.ecpay[invoiceToVoid.environment], {
+            invoiceNumber: invoiceToVoid.invoiceNumber,
+            invoiceDate: invoiceToVoid.issuedAt,
+            reason: "反結帳",
+          });
+        } else {
+          await voidEInvoiceApi("amego", invoiceToVoid.environment, credentials.amego[invoiceToVoid.environment], {
+            invoiceNumber: invoiceToVoid.invoiceNumber,
+            reason: "反結帳",
+          });
+        }
+        const voidedOrder = { ...changedOrder, einvoice: { ...invoiceToVoid, voidStatus: "voided" as const, lastMessage: undefined } };
+        const latest = dataRef.current ?? updatedData;
+        const voidedData: PosState = { ...latest, orders: latest.orders.map((order) => order.id === orderId ? voidedOrder : order) };
+        await saveLocalState(voidedData);
+        commitData(voidedData);
+      } catch (error) {
+        const outcomeUnknown = error instanceof EInvoiceApiError && error.outcomeUnknown;
+        const message = error instanceof Error ? error.message : String(error);
+        const failedOrder = {
+          ...changedOrder,
+          einvoice: {
+            ...invoiceToVoid,
+            voidStatus: outcomeUnknown ? "unknown" as const : "rejected" as const,
+            lastMessage: message,
+          },
+        };
+        const latest = dataRef.current ?? updatedData;
+        const failedData: PosState = { ...latest, orders: latest.orders.map((order) => order.id === orderId ? failedOrder : order) };
+        try { await saveLocalState(failedData); } catch { /* The pre-request voiding state remains saved; never retry automatically. */ }
+        commitData(failedData);
+        setPrinterSnackbar(outcomeUnknown
+          ? `反結帳已保存，但發票作廢結果不明；系統未重送，請先查詢發票 ${invoiceToVoid.invoiceNumber}。`
+          : `反結帳已保存，但發票作廢失敗：${message}`);
+        if (Platform.OS === "web") window.alert(outcomeUnknown ? `發票作廢結果不明，系統未重送。\n${message}` : message);
+        else Alert.alert(outcomeUnknown ? "作廢結果不明，請先查詢" : "發票作廢失敗", message);
+      }
+    } else if (currentOrder.einvoice?.issueStatus === "unknown" || currentOrder.einvoice?.voidStatus === "unknown" || currentOrder.einvoice?.voidStatus === "voiding") {
+      setPrinterSnackbar("反結帳已保存；電子發票狀態不明或正在作廢，系統未重送，請先向服務商查詢。");
+    }
     if ((current.printerProfiles ?? []).some(profile => profile.enabled !== false && profile.printOnReversal === true)) {
       try { await reprintSalesOrder(changedOrder, "receipt", false, profile => profile.enabled !== false && profile.printOnReversal === true); }
       catch (printError) { Alert.alert("反結帳已保存，列印未完成", printError instanceof Error ? printError.message : "請檢查本機印表機設定。"); }
@@ -1326,7 +1503,7 @@ export default function HomeScreen() {
   }));
   const selectAllManagement = (kind: ManagementKind, ids: string[]) => setSelectedManagement(current => ({
     kind,
-    ids: current.kind === kind && current.ids.length === ids.length ? [] : ids,
+    ids: ids.length > 0 && current.kind === kind && ids.every(id => current.ids.includes(id)) ? [] : ids,
   }));
   const deleteSelectedManagement = (kind: ManagementKind, ids: string[]) => {
     if (ids.length) setBulkDeleteConfirmation({ kind, ids: [...ids] });
@@ -1483,7 +1660,7 @@ export default function HomeScreen() {
   };
 
   const cashDrawerCommandCount = countSuccessfulCashDrawerCommands(data?.auditEvents ?? [], data?.cashDrawerCommandCount ?? 0);
-  const Header=()=> <View style={[s.header,narrowPhone&&{height:openQrOrders.length>0?92:66,paddingHorizontal:4}]}><View style={[s.brand,narrowPhone&&{width:width<380?96:110,gap:5}]}><Image source={require("@/assets/images/icon.png")} style={[s.logoImage,narrowPhone&&{width:32,height:32}]}/><View><Text style={[s.brandTitle,narrowPhone&&{fontSize:14}]}>橘點 POS</Text>{!narrowPhone&&<Text style={s.brandSub}>離線收銀台 · 本機資料 · v1.0.46</Text>}</View></View>{openQrOrders.length>0&&<FeedbackPressable accessibilityRole="button" accessibilityLabel={`${openQrOrders.length} 筆未收款掃碼訂單`} onPress={()=>show("qr-orders")} style={[s.pendingQrPill,narrowPhone&&{position:"absolute",left:width<360?98:112,top:2,alignSelf:"auto",marginLeft:0,marginRight:0,paddingHorizontal:6,paddingVertical:2}]}><Text style={s.pendingQrText}>掃碼訂單　{openQrOrders.length}</Text></FeedbackPressable>}<FeedbackPressable accessibilityRole="button" accessibilityLabel="員工打卡" onPress={()=>show("staff")} style={[s.headerAction,s.headerActionProminent,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>◷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{narrowPhone?"打卡":"員工打卡"}</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>›</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={`手動開錢箱；已成功送出 ${cashDrawerCommandCount} 次`} accessibilityHint="將標準 ESC/POS 開箱脈衝送至已設定的櫃檯收據機；不代表印表機已確認實際開啟。" disabled={cashDrawerBusy} onPress={() => void openCashDrawer()} style={[s.headerAction,s.headerActionProminent,cashDrawerBusy&&{opacity:0.55},narrowPhone&&{minWidth:width<380?48:58,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>▣</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{cashDrawerBusy?(narrowPhone?"送出…":"開啟中…"):(narrowPhone?"錢箱":"開錢箱")}</Text>{!narrowPhone&&<Text style={[s.headerActionChevron,{fontSize:10}]}>{cashDrawerCommandCount}</Text>}</FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={adminOpen?"收合工作台管理選單":"開啟工作台管理選單"} style={[s.headerAction,s.headerActionProminent,adminOpen&&s.headerActionActive,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]} onPress={()=>setAdminOpen(v=>!v)}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>☷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]} >工作台</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>{adminOpen?"⌃":"⌄"}</Text></FeedbackPressable><View style={{minWidth:narrowPhone?72:140,alignItems:"flex-end",justifyContent:"center",marginLeft:6,paddingRight:16}}><Text numberOfLines={1} style={{color:"white",fontSize:narrowPhone?9:13,fontWeight:"700",opacity:0.9}}>{`${clockNow.getFullYear()}/${String(clockNow.getMonth()+1).padStart(2,"0")}/${String(clockNow.getDate()).padStart(2,"0")} (${"日一二三四五六"[clockNow.getDay()]})`}</Text><Text style={{color:"white",fontSize:narrowPhone?16:28,fontWeight:"900",lineHeight:narrowPhone?19:32}}>{clockNow.toLocaleTimeString("zh-TW",{hour12:false})}</Text></View></View>;
+  const Header=()=> <View style={[s.header,narrowPhone&&{height:openQrOrders.length>0?92:66,paddingHorizontal:4}]}><View style={[s.brand,narrowPhone&&{width:width<380?96:110,gap:5}]}><Image source={require("@/assets/images/icon.png")} style={[s.logoImage,narrowPhone&&{width:32,height:32}]}/><View><Text style={[s.brandTitle,narrowPhone&&{fontSize:14}]}>橘點 POS</Text>{!narrowPhone&&<Text style={s.brandSub}>離線收銀台 · 本機資料 · v1.0.47</Text>}</View></View>{openQrOrders.length>0&&<FeedbackPressable accessibilityRole="button" accessibilityLabel={`${openQrOrders.length} 筆未收款掃碼訂單`} onPress={()=>show("qr-orders")} style={[s.pendingQrPill,narrowPhone&&{position:"absolute",left:width<360?98:112,top:2,alignSelf:"auto",marginLeft:0,marginRight:0,paddingHorizontal:6,paddingVertical:2}]}><Text style={s.pendingQrText}>掃碼訂單　{openQrOrders.length}</Text></FeedbackPressable>}<FeedbackPressable accessibilityRole="button" accessibilityLabel="員工打卡" onPress={()=>show("staff")} style={[s.headerAction,s.headerActionProminent,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>◷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{narrowPhone?"打卡":"員工打卡"}</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>›</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={`手動開錢箱；已成功送出 ${cashDrawerCommandCount} 次`} accessibilityHint="將標準 ESC/POS 開箱脈衝送至已設定的櫃檯收據機；不代表印表機已確認實際開啟。" disabled={cashDrawerBusy} onPress={() => void openCashDrawer()} style={[s.headerAction,s.headerActionProminent,cashDrawerBusy&&{opacity:0.55},narrowPhone&&{minWidth:width<380?48:58,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>▣</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]}>{cashDrawerBusy?(narrowPhone?"送出…":"開啟中…"):(narrowPhone?"錢箱":"開錢箱")}</Text>{!narrowPhone&&<Text style={[s.headerActionChevron,{fontSize:10}]}>{cashDrawerCommandCount}</Text>}</FeedbackPressable><FeedbackPressable accessibilityRole="button" accessibilityLabel={adminOpen?"收合工作台管理選單":"開啟工作台管理選單"} style={[s.headerAction,s.headerActionProminent,adminOpen&&s.headerActionActive,narrowPhone&&{minWidth:width<380?78:90,height:38,paddingHorizontal:4,gap:3,marginLeft:2}]} onPress={()=>setAdminOpen(v=>!v)}><Text style={[s.headerActionIcon,narrowPhone&&{fontSize:14}]}>☷</Text><Text style={[s.headerActionText,{color:C.orangeDark,fontSize:narrowPhone?12:16}]} >工作台</Text><Text style={[s.headerActionChevron,narrowPhone&&{fontSize:11}]}>{adminOpen?"⌃":"⌄"}</Text></FeedbackPressable><View style={{minWidth:narrowPhone?72:140,alignItems:"flex-end",justifyContent:"center",marginLeft:6,paddingRight:16}}><Text numberOfLines={1} style={{color:"white",fontSize:narrowPhone?9:13,fontWeight:"700",opacity:0.9}}>{`${clockNow.getFullYear()}/${String(clockNow.getMonth()+1).padStart(2,"0")}/${String(clockNow.getDate()).padStart(2,"0")} (${"日一二三四五六"[clockNow.getDay()]})`}</Text><Text style={{color:"white",fontSize:narrowPhone?16:28,fontWeight:"900",lineHeight:narrowPhone?19:32}}>{clockNow.toLocaleTimeString("zh-TW",{hour12:false})}</Text></View></View>;
   const CategoryBar=()=> <View style={[s.categoryBar,{height:Math.round(44*densityScale)}]}><ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.categoryScroller}><FeedbackPressable android_ripple={{color:"#F3C6AF"}} onPress={()=>setCategoryId("all")} style={[s.catTab,{minWidth:Math.round(83*densityScale),paddingHorizontal:Math.round(15*densityScale)},categoryId==="all"&&s.catActive]}><Text style={[s.catText,categoryId==="all"&&s.catTextActive]}>{"全部"}</Text></FeedbackPressable>{data?.categories.map(c=><FeedbackPressable key={c.id} android_ripple={{color:"#F3C6AF"}} onPress={()=>setCategoryId(c.id)} style={[s.catTab,{minWidth:Math.round(83*densityScale),paddingHorizontal:Math.round(15*densityScale)},categoryId===c.id&&s.catActive]}><Text style={[s.catText,categoryId===c.id&&s.catTextActive]}>{c.name}</Text></FeedbackPressable>)}</ScrollView></View>;
   const HeaderProducts=()=> <View style={[s.sectionTop,{minHeight:Math.round(48*densityScale),marginBottom:Math.round(10*densityScale)}]}><View style={{flex:1,minWidth:0}}><Text style={s.sectionTitle}>選擇商品</Text><Text style={s.sectionCaption}>{cloudMenuMissing?"目前尚無菜單資料，請至總管後台匯入 Excel 菜單":`${visibleProducts.length} 項商品 · 輕點圖片客製，點商品名稱快速加入`}</Text></View>{adminOpen&&<FeedbackPressable android_ripple={{color:"#F3C6AF"}} onPress={()=>{setFormId(null);setFormImageUri(undefined);setFormName("");setFormPrice("");setFormSubtitle("");setFormCategory(data?.categories[0]?.id??"");setFormGroupIds([]);show("product-form")}} style={s.addProduct}><Text style={{color:"white",fontSize:18}}>＋ 新增商品</Text></FeedbackPressable>}</View>;
   const CartRow=({line}:{line:CartLine})=><View style={s.cartRow}><FeedbackPressable onPress={()=>{const p=data?.products.find(x=>x.id===line.productId);if(p)openProduct(p,line)}} style={s.cartItem}><View style={{flex:1}}><Text style={s.cartName}>{line.name} × {line.quantity}</Text><Text numberOfLines={1} style={s.cartMods}>{line.choices.map(c=>`${c.optionName}${c.quantity>1?` ×${c.quantity}`:""}`).join("、")||"無客製"}</Text></View><Text style={s.cartPrice}>{fmt(lineTotal(line))}</Text></FeedbackPressable><View style={s.qtyActions}><FeedbackPressable onPress={()=>changeQty(line.id,-1)} style={s.qtyCircle}><Text style={s.qtyGlyph}>−</Text></FeedbackPressable><Text style={s.qty}>{line.quantity}</Text><FeedbackPressable onPress={()=>changeQty(line.id,1)} style={s.qtyCircle}><Text style={s.qtyGlyph}>＋</Text></FeedbackPressable></View></View>;
@@ -1692,18 +1869,6 @@ export default function HomeScreen() {
     catch (error) { setCatalogNotice(`商品 Excel 匯出失敗：${error instanceof Error ? error.message : "未知錯誤"}`); }
     finally { setCatalogBusy(false); }
   };
-  const handleProductCsvExport = async () => {
-    if (!data || catalogBusy) return;
-    setCatalogBusy(true); setCatalogNotice("");
-    try {
-      const categoryById = new Map(data.categories.map((category) => [category.id, category.name]));
-      const rows = [["分類", "品項名稱", "售價"], ...data.products.map((product) => [categoryById.get(product.categoryId) ?? "", product.name, product.price] as (string | number)[])];
-      const now = new Date();
-      const localDate = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-      setCatalogNotice(await saveCsvToUsb(`OrangePOS_Menu_${localDate}.csv`, rows) ?? "已取消，CSV 未寫入。");
-    } catch (error) { setCatalogNotice(`菜單 CSV 匯出失敗：${error instanceof Error ? error.message : "未知錯誤"}`); }
-    finally { setCatalogBusy(false); }
-  };
   const confirmProductExcelImport = (fileName: string, rowCount: number) => {
     const message = `將從「${fileName}」匯入 ${rowCount} 筆商品。相同分類及商品名稱會更新金額，其他商品保留不刪除；是否繼續？`;
     if (Platform.OS === "web") return Promise.resolve(window.confirm(message));
@@ -1795,7 +1960,7 @@ export default function HomeScreen() {
     </View>
     <View style={{ flexDirection:"row", justifyContent:"space-between" }}><Text style={{ color:C.muted, fontSize:10 }}>原價 {fmt(total)}{appliedDiscount>0?`　折讓 −${appliedDiscount.toLocaleString("zh-TW")}`:""}</Text><Text style={{ color:C.orangeDark, fontWeight:"900", fontSize:11 }}>折後應收 {fmt(payableTotal)}</Text></View>
   </View>
-  {invoiceAuthorized && <EInvoiceCheckoutControls value={invoiceDraft} onChange={setInvoiceDraft} donationOptions={data?.einvoiceSettings?.donationCodes ?? []} />}
+  {invoiceAuthorized && <EInvoiceCheckoutControls value={invoiceDraft} onChange={setInvoiceDraft} donationOptions={data?.einvoiceSettings?.donationCodes ?? []} provider={invoiceProvider} />}
   <View style={[s.paymentModes,height<500&&!checkoutPhoneLayout&&s.paymentModesShort]}>
     <View style={{flexDirection:"row",gap:8}}>
       <FeedbackPressable onPress={()=>setPayMethod("組合支付")} style={[s.paymentType,payMethod==="組合支付"&&s.payTypeActive]}><Text style={[s.paymentTypeText,{fontSize:Math.round(13*cashierFontScale)},payMethod==="組合支付"&&{color:"white"}]}>組合支付</Text></FeedbackPressable>
@@ -1832,7 +1997,7 @@ export default function HomeScreen() {
     </View>
   </View>
 </View></View></>}
-      {["display","catalog","product-settings","products","categories","modifiers","tables","orders","qr-orders","account","staff","qr","einvoice","printers","held-orders"].includes(panel??"")&&<>{managementKind&&<FeedbackPressable accessibilityRole="button" onPress={()=>show("catalog")} style={s.catalogBack}><Text style={s.catalogBackText}>‹　商品區</Text></FeedbackPressable>}<ModalHeader title={({display:"畫面大小",catalog:"商品區",products:"商品管理",categories:"分類管理",modifiers:"客製化管理",tables:"桌號管理",orders:"銷售單據","qr-orders":"掃碼訂單",account:"帳號管理",staff:"員工打卡",qr:"掃碼點餐",einvoice:"電子發票設定",printers:"打印機管理","product-settings":"商品設置",audit:"稽核紀錄","held-orders":"掛單管理"} as any)[panel!]} subtitle={panel==="catalog"?"商品與點餐相關設定":panel==="product-settings"?"客製、廚房機與商品排列":panel==="display"?"套用較精簡、標準或較寬鬆尺寸到整個收銀畫面":panel==="orders"?"依日期與狀態查詢本機歷史單據":panel==="audit"?"僅管理角色可查閱的本機操作紀錄":panel==="qr-orders"?`${openQrOrders.length} 筆 QR 未收款訂單`:panel==="account"?"本機商家資料、備份與還原":panel==="printers"?"設備設定、列舉與測試資料只使用本機":panel==="einvoice"?"服務商與商家開票資料只保存於本機":panel==="staff"?"員工名冊、打卡時間與工時皆存於本機":panel==="held-orders"?"暫存中的內用、外帶與電話訂單；可補印、並單、分單或取回結帳":panel==="qr"?"Android 平板本機服務 · 僅同 Wi‑Fi":"管理資料儲存在此裝置"} onClose={()=>show(null)}/>{!!managementNotice&&managementKind&&<Text accessibilityLiveRegion="polite" style={{color:C.green,fontWeight:"800",paddingHorizontal:14,paddingVertical:8}}>{managementNotice}</Text>}<ScrollView style={s.modalScroll}>{panel==="held-orders"&&<HeldOrdersPanel orders={data.heldOrders??[]} canResume={!cart.length&&!loadedQrOrderId&&!heldOrderBusy} busy={heldOrderBusy} lockedOrderId={loadedHeldOrderId} onResume={resumeHeldOrder} onDelete={deleteHeldOrder} onPrint={reprintHeldOrder} onMerge={mergeHeldOrderRecordsInState} onSplit={splitHeldOrderInState}/>}{panel==="product-settings"&&<ProductSettings categories={data.categories} products={data.products} groups={data.groups} printers={data.printerProfiles??[]} onManageModifiers={()=>show("modifiers")} onManagePrinters={()=>show("printers")} onAssignModifiers={async(groupId,productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:syncModifierGroupProducts(current.products,groupId,productIds)};await saveLocalState(updated);commitData(updated);}} onAssignKitchen={async(productIds,printerIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:assignKitchenPrinters(current.products,productIds,printerIds)};await saveLocalState(updated);commitData(updated);}} onClearKitchen={async(productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:clearKitchenPrinters(current.products,productIds)};await saveLocalState(updated);commitData(updated);}} onSaveArrangement={async(categories,products)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,categories,products};await saveLocalState(updated);commitData(updated);}} onOpenArrangement={beginProductArrangement}/>}{panel==="catalog"&&<View style={s.catalogMenu}>{([ ["畫面大小","display","調整收銀畫面尺寸與密度"],["商品設置","product-settings","設定客製化、廚房機與商品排列"],["商品管理","products","管理商品資料、價格與販售狀態"],["分類管理","categories","建立與整理商品分類"],["客製化管理","modifiers","設定口味、加料與客製選項"],["桌號管理","tables","管理內用桌號"] ] as const).map(([label,key,detail])=><FeedbackPressable key={key} accessibilityRole="button" onPress={()=>show(key)} style={s.catalogMenuItem}><View style={{flex:1}}><Text style={s.catalogMenuTitle}>{label}</Text><Text style={s.sectionCaption}>{detail}</Text></View><Text style={s.adminArrow}>›</Text></FeedbackPressable>)}</View>}{managementKind&&<View style={s.managementToolbar}><FeedbackPressable accessibilityRole="button" accessibilityLabel={managementAllSelected?"取消全選":"全選"} onPress={()=>selectAllManagement(managementKind,managementIds)} disabled={!managementIds.length} style={[s.managementSelectAll,!managementIds.length&&{opacity:0.5}]}><Text style={s.managementSelectText}>{managementAllSelected?"取消全選":"全選"}</Text></FeedbackPressable><Text style={s.managementCount}>已選 {selectedManagementIds.length} / {managementIds.length}</Text><FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除已選 ${selectedManagementIds.length} 項`} disabled={!selectedManagementIds.length} onPress={()=>deleteSelectedManagement(managementKind,selectedManagementIds)} style={[s.managementDelete,!selectedManagementIds.length&&{opacity:0.45}]}><Text style={s.managementDeleteText}>批量刪除（{selectedManagementIds.length} 項）</Text></FeedbackPressable></View>}{panel==="display"&&<ScreenDisplayControls density={screenDisplay.density} orientation={screenDisplay.orientation} cashierFontSize={screenDisplay.cashierFontSize} orientationNotice={orientationNotice} onChange={updateScreenDisplay}/ >}{panel==="qr"&&<QrOrderingPanel supported={isLanOrderServerSupported} status={lanStatus} ipAddress={lanIpAddress} error={lanError} tables={data.tables} pendingCount={pendingQrOrderCount} onRefreshIp={()=>{void refreshLanIp().catch(()=>undefined);}} onStart={()=>{void startLanService();}} onStop={()=>{void stopLanService();}}/>}{panel==="qr-orders"&&<QrOrders orders={openQrOrders} onAccept={acceptQrOrder} cloudScanPermission={Boolean(firebaseSession?.store.enableScan)} cloudScanEnabled={Boolean(firebaseSession?.store.customerOrderingEnabled)} storeOpen={Boolean(firebaseSession?.store.isOpen)} onToggleCloudScan={(enabled) => firebaseSession ? firebaseSession.setCustomerOrderingEnabled(enabled) : Promise.resolve()}/>}{panel==="staff"&&<EmployeeAttendancePanel employees={data.employees??[]} attendanceRecords={data.attendanceRecords??[]} currentEmployeeId={currentEmployee.id} emailGroups={data.emailGroups??["",""]} printerProfiles={data.printerProfiles??[]} merchantName={data.merchantProfile?.businessName??""} onSaveEmployeeEmail={async(employeeId,email)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,employees:(current.employees??[]).map(employee=>employee.id===employeeId?{...employee,email}:employee)};await saveLocalState(updated);commitData(updated);}} canManageEmployees={hasPermission(currentEmployee.role,"staff:manage")} canAssignManager={currentEmployee.role==="owner"} onAddEmployee={async(name,role,pin,pay)=>{assertPermission(currentEmployee.role,"staff:manage");let created:{id:string;employeeNumber:string}|undefined;await requireOwnerApproval("新增員工／設定角色",async()=>{created=await addEmployee(name,pin??"",role,pay)});if(!created)throw new Error("新增員工未完成。");return created}} onSaveEmployeePay={async(employeeId,pay,email)=>{assertPermission(currentEmployee.role,"staff:manage");const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,employees:(current.employees??[]).map((employee)=>employee.id===employeeId?{...employee,...pay,email}:employee)};await saveLocalState(updated);commitData(updated)}} onResetManagerPin={async(employeeId,pin)=>{assertPermission(currentEmployee.role,"staff:manage");await requireOwnerApproval("重設店長登入 PIN",async()=>{if(!/^\d{4}$/.test(pin))throw new Error("店長 PIN 必須是 4 位數字。");const target=data.employees?.find((employee)=>employee.id===employeeId&&employee.role==="manager"&&employee.active!==false);if(!target)throw new Error("找不到有效店長帳戶。");await setEmployeePin(employeeId,pin);const updated=appendAuditEvent(data,createAuditEvent(currentEmployee,"settings.change",`重設店長登入 PIN：${target.name}`,{targetType:"employee",targetId:employeeId,after:"PIN 已更新",result:"success"}));await saveLocalState(updated);commitData(updated);});}} onOffboardEmployee={finalizeEmployeeOffboarding} onRestoreEmployee={(employeeId)=>{assertPermission(currentEmployee.role,"staff:manage");return requireOwnerApproval("還原員工",()=>setEmployeeActive(employeeId,true))}} onClockIn={clockInEmployee} onClockOut={clockOutEmployee} onAdjustAttendance={adjustAttendanceRecord}/ >}{panel==="products"&&<><ProductDisplayControls preferences={displayPreferences} onChange={updateProductDisplay}/><View style={{flexDirection:"row",gap:8}}><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelExport()}><Text style={s.secondaryText}>{catalogBusy?"處理中…":"匯出菜單 Excel（.xlsx）"}</Text></FeedbackPressable><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductCsvExport()}><Text style={s.secondaryText}>{catalogBusy?"處理中…":"匯出菜單 Excel（.csv）"}</Text></FeedbackPressable><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelImport()}><Text style={s.secondaryText}>匯入商品 Excel</Text></FeedbackPressable></View>{!!catalogNotice&&<Text accessibilityLiveRegion="polite" style={[s.sectionCaption,{color:C.orangeDark}]}>{catalogNotice}</Text>}<FeedbackPressable style={[s.addRow,{backgroundColor:"#FFF4EC",borderColor:"#F3D8C8"}]} onPress={beginQuickPriceAdjustment}><Text style={[s.addRowText,{color:C.orangeDark}]}>快速調價　·　回到點餐畫面選取商品</Text></FeedbackPressable><FeedbackPressable style={s.addRow} onPress={()=>openForm("product-form")}><Text style={s.addRowText}>＋ 新增商品</Text></FeedbackPressable>{data.products.map(p=><ManageRow key={p.id} name={p.name} detail={`${fmt(p.price)} · ${data.categories.find(c=>c.id===p.categoryId)?.name??"未分類"}`} active={p.active} onToggle={(active)=>patchData(s=>({...s,products:s.products.map(item=>item.id===p.id?{...item,active}:item)}))} onEdit={()=>openForm("product-form",p)} onDelete={()=>deleteSelectedManagement("products",[p.id])} selectable selected={selectedManagementIds.includes(p.id)} onSelect={()=>toggleManagementSelection("products",p.id)}/>)}</>}{panel==="categories"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("category-form")}><Text style={s.addRowText}>＋ 新增分類</Text></FeedbackPressable><Text style={s.sectionCaption}>{categoryArrangementSaving?"正在保存分類順序…":categoryArrangementSelectedId?"已反白分類；再點目標分類即可移動並立即保存。":"點一下分類卡片反白，再點目標卡片移動排序。"}</Text>{data.categories.map(c=><ManageRow key={c.id} name={c.name} detail="商品分類" onEdit={()=>openForm("category-form",c)} onDelete={()=>deleteSelectedManagement("categories",[c.id])} selected={categoryArrangementSelectedId===c.id} onRowPress={()=>void selectArrangementCategory(c.id)}/>)}</>}{panel==="modifiers"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("group-form")}><Text style={s.addRowText}>＋ 新增客製群組</Text></FeedbackPressable>{data.groups.map(g=><ManageRow key={g.id} name={g.name} detail={`${g.required?"必選":"非必選"} · ${g.multi?"多選":"單選"} · ${g.options.length} 個選項`} onEdit={()=>openForm("group-form",g)} onDelete={()=>deleteSelectedManagement("modifiers",[g.id])} selectable selected={selectedManagementIds.includes(g.id)} onSelect={()=>toggleManagementSelection("modifiers",g.id)}/>)}</>}{panel==="tables"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("table-form")}><Text style={s.addRowText}>＋ 新增桌號</Text></FeedbackPressable>{data.tables.map(t=><ManageRow key={t} name={t} detail="內用桌號" onEdit={()=>openForm("table-form",{id:t,name:t})} selectable selected={selectedManagementIds.includes(t)} onSelect={()=>toggleManagementSelection("tables",t)}/>)}</>}{panel==="orders"&&<SalesDocuments emailGroups={data.emailGroups??["",""]} onStatusChange={updateOrderStatus} onItemReturn={updateOrderItemReturn} onReprint={reprintSalesOrder}/>}{panel==="einvoice"&&<EInvoiceSettings settings={data.einvoiceSettings??createDefaultElectronicInvoiceSettings()} merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} onSettingsChange={(einvoiceSettings)=>patchData(state=>({...state,einvoiceSettings}))} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}}/>}{panel==="account"&&<AccountManagement merchantProfile={data.merchantProfile} ownerConfigured={ownerConfigured} onConfigureOwner={async(name,pin)=>{const owner=await createFirstOwnerLocally(name,pin);handleEmployeeLogin(owner.id);}} busy={backupBusy} notice={backupNotice} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}} onUsbBackup={handleUsbBackup} onScanUsbRestore={()=>handleUsbRestore("latest")} onManualUsbRestore={()=>handleUsbRestore("manual")}/>}{panel==="printers"&&<PrinterManagement merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} categories={data.categories} profiles={data.printerProfiles??[]} pickupTicketAutoPrint={data.pickupTicketAutoPrint} pickupTicketPrinterId={data.pickupTicketPrinterId} skipDineInPickupTicket={data.skipDineInPickupTicket} skipDineInProductLabels={data.skipDineInProductLabels} autoOpenCashDrawer={data.autoOpenCashDrawer} onSaveAutoOpenCashDrawer={async(enabled)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,autoOpenCashDrawer:enabled};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change",`收現金結帳自動開錢箱${enabled?"已啟用":"已停用"}`,{targetType:"cash-drawer-auto-open",before:current.autoOpenCashDrawer===false?"停用":"啟用",after:enabled?"啟用":"停用",result:"success"})):updated;await saveLocalState(audited);commitData(audited);}} onSaveDineInPrintSettings={async(skipTicket,skipLabels)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,skipDineInPickupTicket:skipTicket,skipDineInProductLabels:skipLabels};await saveLocalState(updated);commitData(updated);}} onSavePickupTicketSettings={async(enabled,printerId)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,pickupTicketAutoPrint:enabled,pickupTicketPrinterId:printerId};await saveLocalState(updated);commitData(updated);}} onSave={async(printerProfiles)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,printerProfiles};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存打印機設定",{targetType:"printer-settings",before:`${current.printerProfiles?.length??0} 台`,after:`${printerProfiles.length} 台`,result:"success"})):updated;await saveLocalState(audited);commitData(audited);}}/>}</ScrollView></>}
+      {["display","catalog","product-settings","products","categories","modifiers","tables","orders","qr-orders","account","staff","qr","einvoice","printers","held-orders"].includes(panel??"")&&<>{managementKind&&<FeedbackPressable accessibilityRole="button" onPress={()=>show("catalog")} style={s.catalogBack}><Text style={s.catalogBackText}>‹　商品區</Text></FeedbackPressable>}<ModalHeader title={({display:"畫面大小",catalog:"商品區",products:"商品管理",categories:"分類管理",modifiers:"客製化管理",tables:"桌號管理",orders:"銷售單據","qr-orders":"掃碼訂單",account:"帳號管理",staff:"員工打卡",qr:"掃碼點餐",einvoice:"電子發票設定",printers:"打印機管理","product-settings":"商品設置",audit:"稽核紀錄","held-orders":"掛單管理"} as any)[panel!]} subtitle={panel==="catalog"?"商品與點餐相關設定":panel==="product-settings"?"客製、廚房機與商品排列":panel==="display"?"套用較精簡、標準或較寬鬆尺寸到整個收銀畫面":panel==="orders"?"依日期與狀態查詢本機歷史單據":panel==="audit"?"僅管理角色可查閱的本機操作紀錄":panel==="qr-orders"?`${openQrOrders.length} 筆 QR 未收款訂單`:panel==="account"?"本機商家資料、備份與還原":panel==="printers"?"設備設定、列舉與測試資料只使用本機":panel==="einvoice"?"服務商與商家開票資料只保存於本機":panel==="staff"?"員工名冊、打卡時間與工時皆存於本機":panel==="held-orders"?"暫存中的內用、外帶與電話訂單；可補印、並單、分單或取回結帳":panel==="qr"?"Android 平板本機服務 · 僅同 Wi‑Fi":"管理資料儲存在此裝置"} onClose={()=>show(null)}/>{!!managementNotice&&managementKind&&<Text accessibilityLiveRegion="polite" style={{color:C.green,fontWeight:"800",paddingHorizontal:14,paddingVertical:8}}>{managementNotice}</Text>}<ScrollView style={s.modalScroll}>{panel==="held-orders"&&<HeldOrdersPanel orders={data.heldOrders??[]} canResume={!cart.length&&!loadedQrOrderId&&!heldOrderBusy} busy={heldOrderBusy} lockedOrderId={loadedHeldOrderId} onResume={resumeHeldOrder} onDelete={deleteHeldOrder} onPrint={reprintHeldOrder} onMerge={mergeHeldOrderRecordsInState} onSplit={splitHeldOrderInState}/>}{panel==="product-settings"&&<ProductSettings categories={data.categories} products={data.products} groups={data.groups} printers={data.printerProfiles??[]} onManageModifiers={()=>show("modifiers")} onManagePrinters={()=>show("printers")} onAssignModifiers={async(groupId,productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:syncModifierGroupProducts(current.products,groupId,productIds)};await saveLocalState(updated);commitData(updated);}} onAssignKitchen={async(productIds,printerIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:assignKitchenPrinters(current.products,productIds,printerIds)};await saveLocalState(updated);commitData(updated);}} onClearKitchen={async(productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:clearKitchenPrinters(current.products,productIds)};await saveLocalState(updated);commitData(updated);}} onSaveArrangement={async(categories,products)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,categories,products};await saveLocalState(updated);commitData(updated);}} onOpenArrangement={beginProductArrangement}/>}{panel==="catalog"&&<View style={s.catalogMenu}>{([ ["畫面大小","display","調整收銀畫面尺寸與密度"],["商品設置","product-settings","設定客製化、廚房機與商品排列"],["商品管理","products","管理商品資料、價格與販售狀態"],["分類管理","categories","建立與整理商品分類"],["客製化管理","modifiers","設定口味、加料與客製選項"],["桌號管理","tables","管理內用桌號"] ] as const).map(([label,key,detail])=><FeedbackPressable key={key} accessibilityRole="button" onPress={()=>show(key)} style={s.catalogMenuItem}><View style={{flex:1}}><Text style={s.catalogMenuTitle}>{label}</Text><Text style={s.sectionCaption}>{detail}</Text></View><Text style={s.adminArrow}>›</Text></FeedbackPressable>)}</View>}{managementKind&&<View style={s.managementToolbar}><FeedbackPressable accessibilityRole="button" accessibilityLabel={managementAllSelected?"取消全選":"全選"} onPress={()=>selectAllManagement(managementKind,managementIds)} disabled={!managementIds.length} style={[s.managementSelectAll,!managementIds.length&&{opacity:0.5}]}><Text style={s.managementSelectText}>{managementAllSelected?"取消全選":"全選"}</Text></FeedbackPressable><Text style={s.managementCount}>已選 {selectedManagementIds.length} / {managementIds.length}</Text><FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除已選 ${selectedManagementIds.length} 項`} disabled={!selectedManagementIds.length} onPress={()=>deleteSelectedManagement(managementKind,selectedManagementIds)} style={[s.managementDelete,!selectedManagementIds.length&&{opacity:0.45}]}><Text style={s.managementDeleteText}>批量刪除（{selectedManagementIds.length} 項）</Text></FeedbackPressable></View>}{panel==="display"&&<ScreenDisplayControls density={screenDisplay.density} orientation={screenDisplay.orientation} cashierFontSize={screenDisplay.cashierFontSize} orientationNotice={orientationNotice} onChange={updateScreenDisplay}/ >}{panel==="qr"&&<QrOrderingPanel supported={isLanOrderServerSupported} status={lanStatus} ipAddress={lanIpAddress} error={lanError} tables={data.tables} pendingCount={pendingQrOrderCount} onRefreshIp={()=>{void refreshLanIp().catch(()=>undefined);}} onStart={()=>{void startLanService();}} onStop={()=>{void stopLanService();}}/>}{panel==="qr-orders"&&<QrOrders orders={openQrOrders} onAccept={acceptQrOrder} cloudScanPermission={Boolean(firebaseSession?.store.enableScan)} cloudScanEnabled={Boolean(firebaseSession?.store.customerOrderingEnabled)} storeOpen={Boolean(firebaseSession?.store.isOpen)} onToggleCloudScan={(enabled) => firebaseSession ? firebaseSession.setCustomerOrderingEnabled(enabled) : Promise.resolve()}/>}{panel==="staff"&&<EmployeeAttendancePanel employees={data.employees??[]} attendanceRecords={data.attendanceRecords??[]} currentEmployeeId={currentEmployee.id} emailGroups={data.emailGroups??["",""]} printerProfiles={data.printerProfiles??[]} merchantName={data.merchantProfile?.businessName??""} onSaveEmployeeEmail={async(employeeId,email)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,employees:(current.employees??[]).map(employee=>employee.id===employeeId?{...employee,email}:employee)};await saveLocalState(updated);commitData(updated);}} canManageEmployees={hasPermission(currentEmployee.role,"staff:manage")} canAssignManager={currentEmployee.role==="owner"} onAddEmployee={async(name,role,pin,pay)=>{assertPermission(currentEmployee.role,"staff:manage");let created:{id:string;employeeNumber:string}|undefined;await requireOwnerApproval("新增員工／設定角色",async()=>{created=await addEmployee(name,pin??"",role,pay)});if(!created)throw new Error("新增員工未完成。");return created}} onSaveEmployeePay={async(employeeId,pay,email)=>{assertPermission(currentEmployee.role,"staff:manage");const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,employees:(current.employees??[]).map((employee)=>employee.id===employeeId?{...employee,...pay,email}:employee)};await saveLocalState(updated);commitData(updated)}} onResetManagerPin={async(employeeId,pin)=>{assertPermission(currentEmployee.role,"staff:manage");await requireOwnerApproval("重設店長登入 PIN",async()=>{if(!/^\d{4}$/.test(pin))throw new Error("店長 PIN 必須是 4 位數字。");const target=data.employees?.find((employee)=>employee.id===employeeId&&employee.role==="manager"&&employee.active!==false);if(!target)throw new Error("找不到有效店長帳戶。");await setEmployeePin(employeeId,pin);const updated=appendAuditEvent(data,createAuditEvent(currentEmployee,"settings.change",`重設店長登入 PIN：${target.name}`,{targetType:"employee",targetId:employeeId,after:"PIN 已更新",result:"success"}));await saveLocalState(updated);commitData(updated);});}} onOffboardEmployee={finalizeEmployeeOffboarding} onRestoreEmployee={(employeeId)=>{assertPermission(currentEmployee.role,"staff:manage");return requireOwnerApproval("還原員工",()=>setEmployeeActive(employeeId,true))}} onClockIn={clockInEmployee} onClockOut={clockOutEmployee} onAdjustAttendance={adjustAttendanceRecord}/ >}{panel==="products"&&<><ProductDisplayControls preferences={displayPreferences} onChange={updateProductDisplay}/><View style={{flexDirection:"row",gap:8}}><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelExport()}><Text style={s.secondaryText}>{catalogBusy?"處理中…":"匯出商品 Excel"}</Text></FeedbackPressable><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelImport()}><Text style={s.secondaryText}>匯入商品 Excel</Text></FeedbackPressable></View>{!!catalogNotice&&<Text accessibilityLiveRegion="polite" style={[s.sectionCaption,{color:C.orangeDark}]}>{catalogNotice}</Text>}<FeedbackPressable style={[s.addRow,{backgroundColor:"#FFF4EC",borderColor:"#F3D8C8"}]} onPress={beginQuickPriceAdjustment}><Text style={[s.addRowText,{color:C.orangeDark}]}>快速調價　·　回到點餐畫面選取商品</Text></FeedbackPressable><FeedbackPressable style={s.addRow} onPress={()=>openForm("product-form")}><Text style={s.addRowText}>＋ 新增商品</Text></FeedbackPressable>{data.products.map(p=><ManageRow key={p.id} name={p.name} detail={`${fmt(p.price)} · ${data.categories.find(c=>c.id===p.categoryId)?.name??"未分類"}`} active={p.active} onToggle={(active)=>patchData(s=>({...s,products:s.products.map(item=>item.id===p.id?{...item,active}:item)}))} onEdit={()=>openForm("product-form",p)} onDelete={()=>deleteSelectedManagement("products",[p.id])} selectable selected={selectedManagementIds.includes(p.id)} onSelect={()=>toggleManagementSelection("products",p.id)}/>)}</>}{panel==="categories"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("category-form")}><Text style={s.addRowText}>＋ 新增分類</Text></FeedbackPressable><Text style={s.sectionCaption}>{categoryArrangementSaving?"正在保存分類順序…":categoryArrangementSelectedId?"已反白分類；再點目標分類即可移動並立即保存。":"點一下分類卡片反白，再點目標卡片移動排序。"}</Text>{data.categories.map(c=><ManageRow key={c.id} name={c.name} detail="商品分類" onEdit={()=>openForm("category-form",c)} onDelete={()=>deleteSelectedManagement("categories",[c.id])} selectable selected={selectedManagementIds.includes(c.id)} onSelect={()=>toggleManagementSelection("categories",c.id)} arrangementSelected={categoryArrangementSelectedId===c.id} onRowPress={()=>void selectArrangementCategory(c.id)}/>)}</>}{panel==="modifiers"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("group-form")}><Text style={s.addRowText}>＋ 新增客製群組</Text></FeedbackPressable>{data.groups.map(g=><ManageRow key={g.id} name={g.name} detail={`${g.required?"必選":"非必選"} · ${g.multi?"多選":"單選"} · ${g.options.length} 個選項`} onEdit={()=>openForm("group-form",g)} onDelete={()=>deleteSelectedManagement("modifiers",[g.id])} selectable selected={selectedManagementIds.includes(g.id)} onSelect={()=>toggleManagementSelection("modifiers",g.id)}/>)}</>}{panel==="tables"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("table-form")}><Text style={s.addRowText}>＋ 新增桌號</Text></FeedbackPressable>{data.tables.map(t=><ManageRow key={t} name={t} detail="內用桌號" onEdit={()=>openForm("table-form",{id:t,name:t})} selectable selected={selectedManagementIds.includes(t)} onSelect={()=>toggleManagementSelection("tables",t)}/>)}</>}{panel==="orders"&&<SalesDocuments emailGroups={data.emailGroups??["",""]} einvoiceAuthorized={invoiceAuthorized} onStatusChange={updateOrderStatus} onItemReturn={updateOrderItemReturn} onReprint={reprintSalesOrder}/>}{panel==="einvoice"&&<EInvoiceSettings settings={data.einvoiceSettings??createDefaultElectronicInvoiceSettings()} merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} einvoiceAuthorized={invoiceAuthorized} onRequestAuthorization={()=>setFeatureAuthorization("e-invoice")} onSettingsChange={(einvoiceSettings)=>patchData(state=>({...state,einvoiceSettings}))} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}}/>}{panel==="account"&&<AccountManagement merchantProfile={data.merchantProfile} ownerConfigured={ownerConfigured} onConfigureOwner={async(name,pin)=>{const owner=await createFirstOwnerLocally(name,pin);handleEmployeeLogin(owner.id);}} busy={backupBusy} notice={backupNotice} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}} onUsbBackup={handleUsbBackup} onScanUsbRestore={()=>handleUsbRestore("latest")} onManualUsbRestore={()=>handleUsbRestore("manual")}/>}{panel==="printers"&&<PrinterManagement merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} categories={data.categories} profiles={data.printerProfiles??[]} pickupTicketAutoPrint={data.pickupTicketAutoPrint} pickupTicketPrinterId={data.pickupTicketPrinterId} skipDineInPickupTicket={data.skipDineInPickupTicket} skipDineInProductLabels={data.skipDineInProductLabels} autoOpenCashDrawer={data.autoOpenCashDrawer} onSaveAutoOpenCashDrawer={async(enabled)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,autoOpenCashDrawer:enabled};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change",`收現金結帳自動開錢箱${enabled?"已啟用":"已停用"}`,{targetType:"cash-drawer-auto-open",before:current.autoOpenCashDrawer===false?"停用":"啟用",after:enabled?"啟用":"停用",result:"success"})):updated;await saveLocalState(audited);commitData(audited);}} onSaveDineInPrintSettings={async(skipTicket,skipLabels)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,skipDineInPickupTicket:skipTicket,skipDineInProductLabels:skipLabels};await saveLocalState(updated);commitData(updated);}} onSavePickupTicketSettings={async(enabled,printerId)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,pickupTicketAutoPrint:enabled,pickupTicketPrinterId:printerId};await saveLocalState(updated);commitData(updated);}} einvoiceAuthorized={invoiceAuthorized} onRequestEInvoiceAuthorization={()=>setFeatureAuthorization("e-invoice")} onSave={async(printerProfiles)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,printerProfiles};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存打印機設定",{targetType:"printer-settings",before:`${current.printerProfiles?.length??0} 台`,after:`${printerProfiles.length} 台`,result:"success"})):updated;await saveLocalState(audited);commitData(audited);}}/>}</ScrollView></>}
       {["product-form","category-form","group-form","table-form"].includes(panel??"")&&<>
         <ModalHeader title={formId?"編輯資料":"新增資料"} subtitle="內容儲存在本機 SQLite" onClose={()=>show(panel==="product-form"?"products":panel==="category-form"?"categories":panel==="group-form"?"modifiers":"tables")}/>
         <ScrollView style={s.formScroll}>
@@ -1972,12 +2137,20 @@ function ScreenDisplayControls({density,orientation,cashierFontSize,onChange,ori
 function ModalHeader({title,subtitle,onClose}:{title:string;subtitle:string;onClose:()=>void}){return <View style={s.modalHeader}><View style={{flex:1}}><Text style={s.modalTitle}>{title}</Text>{!!subtitle&&<Text style={s.sectionCaption}>{subtitle}</Text>}</View><FeedbackPressable onPress={onClose} style={s.closeBtn}><Text style={{fontSize:20}}>×</Text></FeedbackPressable></View>}
 function Summary({label,value,color,emphasized=false,fontScale=1}:{label:string;value:number;color:string;emphasized?:boolean;fontScale?:number}){return <View style={[s.summaryItem,emphasized&&s.summaryItemEmphasized]}><Text style={[s.summaryLabel,emphasized&&s.summaryLabelEmphasized,{fontSize:Math.round((emphasized?13:12)*fontScale)}]}>{label}</Text><Text style={[s.summaryValue,emphasized&&s.summaryValueEmphasized,{color,fontSize:Math.round((emphasized?29:22)*fontScale)}]}>{money(value)}</Text></View>}
 function Field({label,value,onChange,placeholder,keyboardType}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboardType?:any}){return <View style={s.field}><Text style={s.fieldLabel}>{label}</Text><TextInput value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} style={s.input}/></View>}
-function ManageRow({name,detail,onEdit,onDelete,active,onToggle,selectable=false,selected=false,onSelect,onRowPress}:{name:string;detail:string;onEdit:()=>void;onDelete?:()=>void;active?:boolean;onToggle?:(active:boolean)=>void;selectable?:boolean;selected?:boolean;onSelect?:()=>void;onRowPress?:()=>void}){return <View style={[s.manageRow,selected&&{borderColor:C.orange,backgroundColor:C.pale}]}>{selectable&&<FeedbackPressable accessibilityRole="checkbox" accessibilityLabel={`選取${name}`} accessibilityState={{checked:selected}} onPress={onSelect} style={s.manageCheckbox}><Text style={[s.manageCheckboxMark,selected&&{color:"white",fontWeight:"900",backgroundColor:"#F06423",borderColor:"#F06423"}]}>{selected?"✓":""}</Text></FeedbackPressable>}{onRowPress?<FeedbackPressable accessibilityRole="button" accessibilityState={{selected}} onPress={onRowPress} style={{flex:1,alignItems:"flex-start"}}><Text style={s.manageName}>{name}</Text><Text style={s.sectionCaption}>{detail}</Text></FeedbackPressable>:<View style={{flex:1}}><Text style={s.manageName}>{name}</Text><Text style={s.sectionCaption}>{detail}</Text></View>}{onToggle&&typeof active==="boolean"&&<View style={{minWidth:82,alignItems:"center"}}><Text style={{fontSize:10,fontWeight:"800",color:active?C.green:C.muted}}>{active?"販售中":"已售完"}</Text><Switch value={active} onValueChange={onToggle} trackColor={{false:"#D1CCC5",true:C.orange}} thumbColor="#FFFFFF" accessibilityRole="switch" accessibilityLabel={`${name}販售狀態`} accessibilityHint="關閉後從收銀點餐格與顧客 QR 菜單隱藏" /></View>}<FeedbackPressable onPress={onEdit} style={s.miniAction}><Text style={s.miniActionText}>編輯</Text></FeedbackPressable>{onDelete&&<FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除${name}`} onPress={onDelete} style={[s.miniAction,{backgroundColor:"#FFF0EE",borderColor:"#E4A49A"}]}><Text style={[s.miniActionText,{color:"#A12E25"}]}>刪除</Text></FeedbackPressable>}</View>}
+function ManageRow({name,detail,onEdit,onDelete,active,onToggle,selectable=false,selected=false,onSelect,onRowPress,arrangementSelected=false}:{name:string;detail:string;onEdit:()=>void;onDelete?:()=>void;active?:boolean;onToggle?:(active:boolean)=>void;selectable?:boolean;selected?:boolean;onSelect?:()=>void;onRowPress?:()=>void;arrangementSelected?:boolean}){
+  return <View style={[s.manageRow,(selected||arrangementSelected)&&{borderColor:C.orange,backgroundColor:C.pale}]}>
+    {selectable&&<FeedbackPressable accessibilityRole="checkbox" accessibilityLabel={`選取${name}`} accessibilityState={{checked:selected}} onPress={onSelect} style={s.manageCheckbox}><Text style={[s.manageCheckboxMark,selected&&{color:"white",fontWeight:"900",backgroundColor:C.orange,borderColor:C.orange}]}>{selected?"✓":""}</Text></FeedbackPressable>}
+    {onRowPress?<FeedbackPressable accessibilityRole="button" accessibilityState={{selected:arrangementSelected}} onPress={onRowPress} style={{flex:1,alignItems:"flex-start"}}><Text style={s.manageName}>{name}</Text><Text style={s.sectionCaption}>{detail}</Text></FeedbackPressable>:<View style={{flex:1}}><Text style={s.manageName}>{name}</Text><Text style={s.sectionCaption}>{detail}</Text></View>}
+    {onToggle&&typeof active==="boolean"&&<View style={{minWidth:82,alignItems:"center"}}><Text style={{fontSize:10,fontWeight:"800",color:active?C.green:C.muted}}>{active?"販售中":"已售完"}</Text><Switch value={active} onValueChange={onToggle} trackColor={{false:"#D1CCC5",true:C.orange}} thumbColor="#FFFFFF" accessibilityRole="switch" accessibilityLabel={`${name}販售狀態`} accessibilityHint="關閉後從收銀點餐格與顧客 QR 菜單隱藏" /></View>}
+    <FeedbackPressable onPress={onEdit} style={s.miniAction}><Text style={s.miniActionText}>編輯</Text></FeedbackPressable>
+    {onDelete&&<FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除${name}`} onPress={onDelete} style={[s.miniAction,{backgroundColor:"#FFF0EE",borderColor:"#E4A49A"}]}><Text style={[s.miniActionText,{color:"#A12E25"}]}>刪除</Text></FeedbackPressable>}
+  </View>;
+}
 const s=StyleSheet.create({
   pendingQrPill:{alignSelf:"center",marginLeft:"auto",marginRight:8,paddingHorizontal:11,paddingVertical:9,borderRadius:16,backgroundColor:"#FFF3E8",borderWidth:1,borderColor:"#FFD3BD"},pendingQrText:{color:"#963B17",fontWeight:"900",fontSize:12},
   headerActionProminent:{alignSelf:"center",minWidth:154,height:48,paddingHorizontal:14,borderRadius:13,borderWidth:1,borderColor:"#FFFFFF",borderLeftWidth:0,backgroundColor:"#FFFDF9",flexDirection:"row",alignItems:"center",justifyContent:"center",gap:8,marginLeft:6,shadowColor:"#81300F",shadowOffset:{width:0,height:3},shadowOpacity:0.18,shadowRadius:4,elevation:3},headerActionActive:{backgroundColor:"#FFE1D1",borderColor:"#FFD3BD"},headerActionIcon:{color:C.orange,fontSize:20,fontWeight:"900"},headerActionChevron:{color:C.orangeDark,fontSize:14,fontWeight:"900"},
   quickPriceBanner:{minHeight:66,flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8,paddingVertical:8,paddingHorizontal:12,backgroundColor:"#FFF4EC",borderBottomWidth:1,borderColor:"#F0D2BF"},quickPriceBannerTitle:{fontSize:14,fontWeight:"900",color:C.orangeDark},quickPriceBannerText:{fontSize:11,fontWeight:"700",color:C.ink},quickPriceError:{fontSize:11,color:C.orangeDark,marginTop:2},quickPriceCancel:{paddingVertical:9,paddingHorizontal:12,borderRadius:9,backgroundColor:"white",borderWidth:1,borderColor:C.line},quickPriceCancelText:{fontSize:12,fontWeight:"800",color:C.ink},quickPriceCommit:{paddingVertical:10,paddingHorizontal:13,borderRadius:9,backgroundColor:C.orange},quickPriceCommitText:{fontSize:12,fontWeight:"900",color:"white"},priceEditorFrame:{width:"100%",alignItems:"center"},quickPriceDialog:{width:"92%",maxWidth:440,padding:22,gap:10},quickPriceInput:{width:"100%",height:54,paddingHorizontal:14,borderWidth:1,borderColor:C.line,borderRadius:12,backgroundColor:"#FFFEFC",fontSize:22,fontWeight:"900",color:C.ink},
-  bulkDeleteDialog:{width:"92%",maxWidth:440,padding:22,gap:10},bulkDeleteActions:{flexDirection:"row",justifyContent:"flex-end",alignItems:"center",gap:10,marginTop:12},catalogBack:{alignSelf:"flex-start",marginHorizontal:18,marginTop:10,marginBottom:2,paddingVertical:8,paddingHorizontal:12,borderRadius:10,backgroundColor:"#FFF4EC",borderWidth:1,borderColor:"#F3D8C8"},catalogBackText:{color:C.orangeDark,fontWeight:"900",fontSize:14},catalogMenu:{gap:10,paddingBottom:14},catalogMenuItem:{minHeight:76,padding:15,borderRadius:14,borderWidth:1,borderColor:C.line,backgroundColor:"#FFFEFC",flexDirection:"row",alignItems:"center",gap:12},catalogMenuTitle:{color:C.ink,fontWeight:"900",fontSize:17,marginBottom:4},managementToolbar:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10,padding:9,borderRadius:12,backgroundColor:"#FFF8F2",borderWidth:1,borderColor:"#F0DFD2"},managementSelectAll:{paddingVertical:9,paddingHorizontal:13,borderRadius:9,backgroundColor:"#FFF",borderWidth:1,borderColor:"#E9C7B4"},managementSelectText:{color:C.orangeDark,fontWeight:"800",fontSize:13},managementCount:{flex:1,textAlign:"center",color:C.muted,fontSize:12,fontWeight:"700"},managementDelete:{paddingVertical:9,paddingHorizontal:12,borderRadius:9,backgroundColor:"#FCECE5"},managementDeleteText:{color:C.orangeDark,fontWeight:"900",fontSize:12},manageCheckbox:{width:30,height:36,alignItems:"center",justifyContent:"center",marginRight:7},manageCheckboxMark:{width:22,height:22,overflow:"hidden",borderWidth:1.5,borderColor:C.orange,borderRadius:6,backgroundColor:"#FFF",textAlign:"center",textAlignVertical:"center",fontSize:14,fontWeight:"900",color:C.orangeDark},
+  bulkDeleteDialog:{width:"92%",maxWidth:440,padding:22,gap:10},bulkDeleteActions:{flexDirection:"row",justifyContent:"flex-end",alignItems:"center",gap:10,marginTop:12},catalogBack:{alignSelf:"flex-start",marginHorizontal:18,marginTop:10,marginBottom:2,paddingVertical:8,paddingHorizontal:12,borderRadius:10,backgroundColor:"#FFF4EC",borderWidth:1,borderColor:"#F3D8C8"},catalogBackText:{color:C.orangeDark,fontWeight:"900",fontSize:14},catalogMenu:{gap:10,paddingBottom:14},catalogMenuItem:{minHeight:76,padding:15,borderRadius:14,borderWidth:1,borderColor:C.line,backgroundColor:"#FFFEFC",flexDirection:"row",alignItems:"center",gap:12},catalogMenuTitle:{color:C.ink,fontWeight:"900",fontSize:17,marginBottom:4},managementToolbar:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10,padding:9,borderRadius:12,backgroundColor:"#FFF8F2",borderWidth:1,borderColor:"#F0DFD2"},managementSelectAll:{paddingVertical:9,paddingHorizontal:13,borderRadius:9,backgroundColor:"#FFF",borderWidth:1,borderColor:"#E9C7B4"},managementSelectText:{color:C.orangeDark,fontWeight:"800",fontSize:13},managementCount:{flex:1,textAlign:"center",color:C.muted,fontSize:12,fontWeight:"700"},managementDelete:{paddingVertical:9,paddingHorizontal:12,borderRadius:9,backgroundColor:"#FCECE5"},managementDeleteText:{color:C.orangeDark,fontWeight:"900",fontSize:12},manageCheckbox:{width:30,height:36,alignItems:"center",justifyContent:"center",marginRight:7},manageCheckboxMark:{width:22,height:22,overflow:"hidden",borderWidth:1.5,borderColor:C.line,borderRadius:6,backgroundColor:"#FFF",textAlign:"center",textAlignVertical:"center",fontSize:14,fontWeight:"900",color:"#FFF"},
   root:{flex:1,backgroundColor:C.cream},loading:{flex:1,backgroundColor:C.cream,alignItems:"center",justifyContent:"center",gap:12},error:{color:C.orangeDark},
   header:{height:66,backgroundColor:C.orange,flexDirection:"row",alignItems:"stretch",paddingHorizontal:14},brand:{width:180,flexDirection:"row",alignItems:"center",gap:10},logoImage:{width:40,height:40,borderRadius:12},brandTitle:{fontSize:17,fontWeight:"900",color:"white"},brandSub:{fontSize:10,color:"#FFE2D2",marginTop:2},categoryBar:{height:44,backgroundColor:C.orange,borderRadius:10,overflow:"hidden",marginBottom:8},categoryScroller:{flex:1},catTab:{minWidth:83,paddingHorizontal:15,justifyContent:"center",alignItems:"center",borderLeftWidth:StyleSheet.hairlineWidth,borderLeftColor:"rgba(255,255,255,.17)"},catActive:{backgroundColor:"rgba(255,255,255,.17)"},catText:{color:"#FFE9DD",fontSize:14,fontWeight:"700"},catTextActive:{color:"white"},headerAction:{minWidth:104,alignItems:"center",justifyContent:"center",borderLeftWidth:1,borderLeftColor:"rgba(255,255,255,.25)"},headerActionText:{color:"white",fontWeight:"800",fontSize:14},
   adminSide:{width:154,flexGrow:0,flexShrink:0,maxWidth:154,backgroundColor:"#FFF9F4",paddingHorizontal:10,paddingVertical:10,borderRightWidth:1,borderColor:C.line},adminTitle:{fontSize:14,fontWeight:"900",color:C.ink,marginBottom:10,paddingHorizontal:4},adminItem:{backgroundColor:"white",borderWidth:1,borderColor:C.line,paddingVertical:11,paddingHorizontal:9,borderRadius:9,overflow:"hidden",position:"relative",flexDirection:"row",gap:7,alignItems:"center",justifyContent:"space-between",marginBottom:7},adminLockedOverlay:{position:"absolute",left:0,right:0,top:0,bottom:0,backgroundColor:"rgba(0,0,0,0.4)",alignItems:"flex-end",justifyContent:"center",paddingHorizontal:9},adminLockedText:{color:"#FFFFFF",fontSize:10,fontWeight:"900"},adminLabel:{color:C.ink,fontWeight:"700",fontSize:12},adminArrow:{fontSize:15,color:C.orange},localOnly:{color:C.green,fontWeight:"700",fontSize:10,marginTop:8},body:{flex:1,flexDirection:"row",minHeight:0},
@@ -1992,7 +2165,7 @@ const s=StyleSheet.create({
   productInfoNoImage:{borderTopLeftRadius:8,borderBottomLeftRadius:8,paddingHorizontal:10},
 	  displaySettingsPanel:{padding:14,marginBottom:12,borderWidth:1,borderColor:C.line,borderRadius:10,backgroundColor:"#FBFAF8",gap:12},displaySettingsPanelHeader:{gap:3},displaySettingsBlock:{gap:7,paddingBottom:14,borderBottomWidth:1,borderColor:C.line},displaySettingsTitle:{fontSize:14,fontWeight:"900",color:C.ink},displaySettingsDescription:{fontSize:12,color:C.muted},displayChoiceRow:{flexDirection:"row",gap:10},displayChoice:{flex:1,minHeight:48,borderWidth:1,borderColor:C.line,borderRadius:10,backgroundColor:"white",alignItems:"center",justifyContent:"center",padding:8},displayChoiceSelected:{borderColor:C.orange,backgroundColor:C.pale},displayChoiceText:{fontSize:13,color:C.muted,fontWeight:"800"},displayChoiceTextSelected:{color:C.orangeDark},displayFontChoiceRow:{flexDirection:"row",flexWrap:"wrap",gap:7},displayFontChoice:{flex:1,minWidth:56,minHeight:68},displayFontPreview:{fontWeight:"900"},displaySettingsNote:{fontSize:11,color:C.muted,lineHeight:17},
 	  keyAndConfirm:{flex:1,flexDirection:"row",gap:12,minHeight:0},keypadArea:{flex:1.4,minWidth:0,gap:5,height:232,maxHeight:"100%",alignSelf:"center",justifyContent:"center"},cashShortcutRow:{height:36,flexDirection:"row",gap:6},cashShortcut:{flex:1,borderRadius:7,borderWidth:1,borderColor:"#E5D8C8",backgroundColor:"#FBF7F1",alignItems:"center",justifyContent:"center"},cashShortcutEmphasis:{borderColor:"#EEC3AE",backgroundColor:"#FFF0E8"},cashShortcutText:{fontSize:12,color:"#51463D",fontWeight:"800"},cashShortcutTextEmphasis:{color:C.orangeDark},keypad:{height:188,gap:4},keyRow:{height:44,flexDirection:"row",gap:4},key:{flex:1,height:44,minHeight:44,maxHeight:44,backgroundColor:"rgba(255,252,247,0.88)",alignItems:"center",justifyContent:"center",borderRadius:9,borderWidth:1,borderColor:"rgba(232,218,200,0.78)",shadowColor:"#2D241B",shadowOffset:{width:0,height:1},shadowOpacity:0.08,shadowRadius:2,elevation:1},keyUtility:{backgroundColor:"#F3EADF"},keyText:{fontSize:16,color:"#51463D",fontWeight:"800"},keyUtilityText:{fontSize:13,color:C.muted},confirmColumn:{flex:2.6,justifyContent:"space-between",gap:7},amountInfo:{flex:1.35,minHeight:92,backgroundColor:"#FFFDF9",borderWidth:1,borderColor:"#E8D9CA",borderRadius:12,padding:12,justifyContent:"center",shadowColor:"#8A5A35",shadowOffset:{width:0,height:2},shadowOpacity:0.09,shadowRadius:4,elevation:2},amountInput:{fontSize:31,fontWeight:"900",color:C.orangeDark,marginTop:7},changeInfo:{fontSize:13,fontWeight:"900",marginTop:6},addPayBtn:{backgroundColor:"#FFF0E8",minHeight:36,alignItems:"center",justifyContent:"center",borderRadius:8},confirmBtn:{flex:1,backgroundColor:"#484848",alignItems:"center",justifyContent:"center",borderRadius:8},confirmDisabled:{backgroundColor:"#858585"},confirmTitle:{fontSize:18,color:"white",fontWeight:"900"},confirmSub:{fontSize:12,color:"#E5E5E5",marginTop:5},
-  addRow:{padding:13,backgroundColor:C.pale,borderRadius:10,marginVertical:8,alignItems:"center"},addRowText:{color:C.orangeDark,fontWeight:"900",fontSize:14},manageRow:{flexDirection:"row",alignItems:"center",gap:7,paddingVertical:11,borderBottomWidth:1,borderColor:C.line},manageName:{fontSize:14,fontWeight:"800",color:C.ink},miniAction:{paddingHorizontal:11,paddingVertical:7,borderRadius:8,backgroundColor:"#F0EFED"},miniActionText:{fontSize:11,fontWeight:"800",color:C.ink},orderCard:{padding:12,borderBottomWidth:1,borderColor:C.line},orderHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:6},orderNum:{fontWeight:"900",color:C.ink,fontSize:13},orderDetail:{fontSize:11,color:C.muted,marginVertical:2},orderTotal:{fontWeight:"900",color:C.orangeDark,fontSize:15},
+  addRow:{padding:13,backgroundColor:C.pale,borderRadius:10,marginVertical:8,alignItems:"center"},addRowText:{color:C.orangeDark,fontWeight:"900",fontSize:14},manageRow:{minHeight:58,flexDirection:"row",alignItems:"center",gap:7,paddingHorizontal:8,paddingVertical:8,marginVertical:4,borderWidth:1,borderColor:C.line,borderRadius:11,backgroundColor:"white"},manageName:{fontSize:14,fontWeight:"800",color:C.ink},miniAction:{paddingHorizontal:11,paddingVertical:7,borderRadius:8,backgroundColor:"#F0EFED"},miniActionText:{fontSize:11,fontWeight:"800",color:C.ink},orderCard:{padding:12,borderBottomWidth:1,borderColor:C.line},orderHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:6},orderNum:{fontWeight:"900",color:C.ink,fontSize:13},orderDetail:{fontSize:11,color:C.muted,marginVertical:2},orderTotal:{fontWeight:"900",color:C.orangeDark,fontSize:15},
   backupSection:{paddingVertical:16,gap:10},backupHeading:{fontSize:17,fontWeight:"900",color:C.ink},backupDescription:{fontSize:13,color:C.muted,lineHeight:20},backupAction:{alignSelf:"flex-start",minWidth:190},backupNotice:{fontSize:12,color:C.green,fontWeight:"700",lineHeight:18},backupWarning:{fontSize:11,color:C.orangeDark,lineHeight:18,marginTop:8},formScroll:{paddingHorizontal:18,paddingVertical:10,maxHeight:440},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:C.ink,marginBottom:6},input:{height:42,borderWidth:1,borderColor:C.line,borderRadius:9,backgroundColor:"white",paddingHorizontal:11,fontSize:13,color:C.ink},multiline:{height:115,textAlignVertical:"top",paddingTop:10},formChips:{flexDirection:"row",flexWrap:"wrap",marginBottom:12,marginTop:5},secondaryBtn:{minHeight:40,backgroundColor:"#F0EFED",borderRadius:9,paddingHorizontal:13,alignItems:"center",justifyContent:"center",marginVertical:6},secondaryText:{fontSize:12,color:C.ink,fontWeight:"800"},formFooter:{flexDirection:"row",justifyContent:"flex-end",gap:8,borderTopWidth:1,borderColor:C.line,padding:14},
   cashKeypadAreaLarge:{flex:2.1,height:322},cashKeypadAreaShortLarge:{flex:2.1,height:250},cashKeypadAreaPhone:{minHeight:226},
   cashKeypadLarge:{height:276},cashKeypadShortLarge:{height:216},cashKeypadPhone:{flex:1,minHeight:0},

@@ -19,10 +19,15 @@ describe("印表機用途與協定映射", () => {
     );
   });
 
+  it("明確的持久化用途讓電子發票機不會被誤認為收據機", () => {
+    expect(getPrinterRole(profile({ purpose: "einvoice", printFullOrder: true }))).toBe("einvoice");
+  });
+
   it("選擇收據機時自動使用 ESC/POS 與完整總單設定", () => {
     expect(getPrinterRoleSettings("receipt")).toEqual({
       mode: "escpos",
       printFullOrder: true,
+      purpose: "receipt",
     });
   });
 
@@ -30,12 +35,23 @@ describe("印表機用途與協定映射", () => {
     expect(getPrinterRoleSettings("kitchen")).toEqual({
       mode: "escpos",
       printFullOrder: false,
+      purpose: "kitchen",
     });
   });
 
   it("選擇標籤機時只自動切換 TSPL 模式", () => {
     expect(getPrinterRoleSettings("label")).toEqual({
       mode: "tspl",
+      purpose: "label",
+    });
+  });
+
+  it("選擇電子發票機時保存用途、使用 ESC/POS 並預設 58mm", () => {
+    expect(getPrinterRoleSettings("einvoice")).toEqual({
+      mode: "escpos",
+      purpose: "einvoice",
+      paperWidth: 58,
+      printFullOrder: true,
     });
   });
 });

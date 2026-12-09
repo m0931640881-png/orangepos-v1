@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { emptyPosState, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
 import {
+  createEInvoicePrinterJob,
   createPickupTicketJob,
   createPrinterBatchJobs,
   filterCheckoutJobsForDineIn,
   resolvePrinterProfileEndpoint,
+  selectPrinterForEInvoice,
   selectPrinterForPickupTicket,
   selectPrinterForShiftReport,
   selectPrintersForReprint,
@@ -108,6 +110,27 @@ describe("結帳多機分單", () => {
       products,
     );
     expect(jobs[0].lines[0].quantity).toBe(3);
+  });
+
+  it("電子發票機不參與一般結帳分單，只能由發票專用路由選取", () => {
+    const invoicePrinter = profile({ id: "invoice", purpose: "einvoice", printFullOrder: true, paperWidth: 58 });
+    expect(createPrinterBatchJobs(order, [invoicePrinter], products)).toEqual([]);
+    expect(selectPrinterForEInvoice([invoicePrinter], "invoice")).toMatchObject({ purpose: "einvoice", paperWidth: 58 });
+    expect(selectPrinterForEInvoice([profile({ id: "receipt", printFullOrder: true })], "receipt")).toBeUndefined();
+
+    const job = createEInvoicePrinterJob({
+      sellerName: "橘點餐廳",
+      invoiceNumber: "AB12345678",
+      issuedAt: "2026-12-01T00:00:00.000Z",
+      randomCode: "1234",
+      totalAmount: 270,
+      sellerTaxId: "12345678",
+      barcodeString: "AB1234567811512011234270",
+      leftQrString: "",
+      rightQrString: "",
+    }, invoicePrinter);
+    expect(job.profile).toMatchObject({ mode: "escpos", purpose: "einvoice", paperWidth: 58 });
+    expect(job.einvoice?.invoiceNumber).toBe("AB12345678");
   });
 
   it("臨時代印只替換實體傳輸端點，保留原站分類、版型與來源標記；移除轉派即回復", () => {
@@ -356,6 +379,12 @@ describe("銷售單據補印", () => {
     expect(selectPrintersForReprint(profiles, "receipt").map((item) => item.id)).toEqual(["receipt"]);
     expect(selectPrintersForReprint(profiles, "kitchen").map((item) => item.id)).toEqual(["kitchen"]);
     expect(selectPrintersForReprint(profiles, "label").map((item) => item.id)).toEqual(["label"]);
+  });
+
+  it("電子發票補印只會找到明確標記的電子發票機", () => {
+    const profiles = [receipt, profile({ id: "invoice", purpose: "einvoice", printFullOrder: true })];
+    expect(selectPrintersForReprint(profiles, "einvoice").map((item) => item.id)).toEqual(["invoice"]);
+    expect(selectPrintersForReprint(profiles, "receipt").map((item) => item.id)).toEqual(["receipt"]);
   });
 
 });

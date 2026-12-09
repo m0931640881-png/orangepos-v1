@@ -711,4 +711,51 @@ describe("共用印表機 formatter", () => {
     const utf8 = formatPrinterJob({ ...baseJob, profile: { ...baseJob.profile, fontMode: "utf8" } });
     expect(utf8.startsWith("\x1b@\x1c&")).toBe(false);
   });
+
+  it("電子發票機輸出 58mm 證明聯、Code39 與兩組 QR，並保留非正式測試標記", () => {
+    const invoiceJob: PrinterBatchJob = {
+      ...baseJob,
+      id: "invoice-test",
+      profile: { ...baseJob.profile, purpose: "einvoice", paperWidth: 58 },
+      einvoice: {
+        preview: true,
+        sellerName: "橘點餐廳",
+        invoicePeriod: "115年 11-12月",
+        invoiceNumber: "AB12345678",
+        issuedAt: "2026-12-09T01:02:00.000Z",
+        randomCode: "1234",
+        totalAmount: 310,
+        sellerTaxId: "12345678",
+        buyerTaxId: "87654321",
+        barcodeString: "AB1234567811512091234310",
+        leftQrString: "https://example.test/left",
+        rightQrString: "https://example.test/right",
+        lines: [{ name: "珍珠奶茶", quantity: 2, amount: 310 }],
+      },
+    };
+    const payload = formatPrinterJob(invoiceJob);
+    expect(payload).toContain("電子發票證明聯");
+    expect(payload).toContain("AB12345678");
+    expect(payload).toContain("隨機碼");
+    expect(payload).toContain("總計金額");
+    expect(payload).toContain("測試示意資料．非正式發票");
+    expect(payload).toContain("\x1dk\x04");
+    expect(payload).toContain("https://example.test/left");
+    expect(payload).toContain("https://example.test/right");
+    expect(payload).toMatch(/\x1b2\x1bd\x04\x1d\x56\x42\x00$/);
+    expect(formatPrinterJobBytes(invoiceJob)).toEqual(expect.any(Uint8Array));
+  });
+
+  it("拒絕把電子發票工作送到收據機或使用無效條碼/QR 資料", () => {
+    const invoice = {
+      sellerName: "橘點餐廳", invoiceNumber: "AB12345678", issuedAt: "2026-12-09T01:02:00.000Z",
+      randomCode: "1234", totalAmount: 310, sellerTaxId: "12345678", barcodeString: "AB1234567811512091234310",
+      leftQrString: "", rightQrString: "",
+    };
+    expect(() => formatPrinterJob({ ...baseJob, einvoice: invoice })).toThrow("ESC/POS 電子發票機");
+    const dedicated = { ...baseJob, profile: { ...baseJob.profile, purpose: "einvoice" as const }, einvoice: invoice };
+    expect(() => formatPrinterJob({ ...dedicated, einvoice: { ...invoice, barcodeString: "含有中文" } })).toThrow("Code39");
+    expect(() => formatPrinterJob({ ...dedicated, einvoice: { ...invoice, leftQrString: "含中文" } })).toThrow("QR");
+    expect(() => formatPrinterJob({ ...dedicated, einvoice: undefined })).toThrow("有效的電子發票");
+  });
 });

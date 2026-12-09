@@ -1,9 +1,11 @@
 import type { Order, PrinterBatchJob, PrinterProfile, Product } from "./types";
 import { lineTotal } from "./types";
 import { orderPayableTotal } from "./order-money";
+import { getPrinterRole } from "./printer-role";
+import type { InvoicePrintData } from "./einvoice-print";
 
 export type NativePrintResult = { id: string; success: boolean; bytesWritten?: number; error?: string };
-export type PrinterReprintKind = "receipt" | "kitchen" | "label";
+export type PrinterReprintKind = "receipt" | "kitchen" | "label" | "einvoice";
 
 export function resolveTemporaryDelegateTarget(
   profile: PrinterProfile,
@@ -11,7 +13,9 @@ export function resolveTemporaryDelegateTarget(
 ): PrinterProfile | undefined {
   if (!profile.temporaryDelegateToId) return undefined;
   const target = profiles.find((item) => item.id === profile.temporaryDelegateToId);
-  return target && target.id !== profile.id && target.enabled !== false && target.mode === profile.mode
+  const sourceIsEInvoice = getPrinterRole(profile) === "einvoice";
+  const targetIsEInvoice = target ? getPrinterRole(target) === "einvoice" : false;
+  return target && target.id !== profile.id && target.enabled !== false && target.mode === profile.mode && sourceIsEInvoice === targetIsEInvoice
     ? target
     : undefined;
 }
@@ -44,9 +48,7 @@ export function selectPrintersForReprint(
 ): PrinterProfile[] {
   return profiles.filter((profile) => {
     if (profile.enabled === false) return false;
-    if (kind === "receipt") return profile.mode === "escpos" && profile.printFullOrder === true;
-    if (kind === "kitchen") return profile.mode === "escpos" && profile.printFullOrder !== true;
-    return profile.mode === "tspl";
+    return getPrinterRole(profile) === kind;
   });
 }
 
@@ -54,7 +56,7 @@ export function selectPrinterForShiftReport(
   profiles: readonly PrinterProfile[],
 ): PrinterProfile | undefined {
   const enabledEscpos = profiles.filter(
-    (profile) => profile.enabled !== false && profile.mode === "escpos" && profile.printFullOrder === true && profile.printHandoverReport === true,
+    (profile) => profile.enabled !== false && profile.mode === "escpos" && getPrinterRole(profile) !== "einvoice" && profile.printFullOrder === true && profile.printHandoverReport === true,
   );
   return enabledEscpos.find((profile) => (profile.paperWidth ?? 80) === 80) ?? enabledEscpos[0];
 }
@@ -62,7 +64,7 @@ export function selectPrinterForShiftReport(
 export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string): PrinterBatchJob[] {
   const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
   return profiles.flatMap((profile): PrinterBatchJob[] => {
-    if (profile.enabled === false) return [];
+    if (profile.enabled === false || getPrinterRole(profile) === "einvoice") return [];
     const printFullOrder = profile.printFullOrder === true;
     const allowedCategories = new Set(profile.categoryIds ?? []);
     const lines = order.lines.filter((line) => printFullOrder || allowedCategories.has(categoryByProductId.get(line.productId) ?? ""));
@@ -103,6 +105,45 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
   });
 }
 
+/** Select an enabled dedicated ESC/POS invoice printer; never fall back to a receipt printer. */
+export function selectPrinterForEInvoice(profiles: readonly PrinterProfile[], printerId?: string): PrinterProfile | undefined {
+  const selected = profiles.find((profile) => profile.id === printerId && profile.enabled !== false && getPrinterRole(profile) === "einvoice")
+    ?? (!printerId ? profiles.find((profile) => profile.enabled !== false && getPrinterRole(profile) === "einvoice") : undefined);
+  return selected ? resolvePrinterProfileEndpoint(selected, profiles) : undefined;
+}
+
+/** Build a stand-alone invoice-proof job for an explicit electronic-invoice printer. */
+export function createEInvoicePrinterJob(invoice: InvoicePrintData, profile: PrinterProfile): PrinterBatchJob {
+  if (getPrinterRole(profile) !== "einvoice") throw new Error("電子發票證明聯只能送至電子發票機。");
+  const issuedAt = invoice.issuedAt || new Date().toISOString();
+  const invoiceLines = invoice.lines ?? [];
+  return {
+    id: `einvoice:${profile.id}:${invoice.invoiceNumber}`,
+    profile: { ...profile, mode: "escpos", purpose: "einvoice", paperWidth: profile.paperWidth ?? 58, fontMode: profile.fontMode ?? "traditional-big5" },
+    order: {
+      id: `einvoice:${invoice.invoiceNumber}`,
+      number: invoice.invoiceNumber,
+      createdAt: issuedAt,
+      mode: "外帶",
+      note: "",
+      received: invoice.totalAmount,
+      change: 0,
+      subtotal: invoice.totalAmount,
+      totalAmount: invoice.totalAmount,
+    },
+    lines: invoiceLines.map((line, index) => ({
+      id: `einvoice-line-${index}`,
+      productId: `einvoice-product-${index}`,
+      name: line.name,
+      quantity: line.quantity,
+      unitPrice: line.quantity > 0 ? line.amount / line.quantity : line.amount,
+      choices: [],
+    })),
+    printFullOrder: true,
+    einvoice: { ...invoice, lines: invoiceLines.map((line) => ({ ...line })) },
+  };
+}
+
 export function filterCheckoutJobsForDineIn(
   jobs: readonly PrinterBatchJob[],
   preferences: { skipDineInPickupTicket?: boolean; skipDineInProductLabels?: boolean },
@@ -116,8 +157,8 @@ export function filterCheckoutJobsForDineIn(
 }
 
 export function selectPrinterForPickupTicket(profiles: readonly PrinterProfile[], printerId?: string): PrinterProfile | undefined {
-  const selected = profiles.find((profile) => profile.id === printerId && profile.enabled !== false && profile.mode === "escpos");
-  const fallback = selected ?? profiles.find((profile) => profile.enabled !== false && profile.mode === "escpos" && profile.printFullOrder === true);
+  const selected = profiles.find((profile) => profile.id === printerId && profile.enabled !== false && profile.mode === "escpos" && getPrinterRole(profile) !== "einvoice");
+  const fallback = selected ?? profiles.find((profile) => profile.enabled !== false && profile.mode === "escpos" && getPrinterRole(profile) === "receipt");
   return fallback ? resolvePrinterProfileEndpoint(fallback, profiles) : undefined;
 }
 

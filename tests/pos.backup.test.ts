@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isDeviceLocalBackupTreeUri, parsePosBackup, POS_BACKUP_VERSION, serializePosBackup } from "../lib/pos/backup";
 import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
-import { createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, normalizePosState, type PosState } from "../lib/pos/types";
+import { createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, normalizePosState, normalizePrinterProfiles, type PosState } from "../lib/pos/types";
 
 function createBackup() {
   return JSON.parse(serializePosBackup(structuredClone(seedState), {})) as Record<string, any>;
@@ -63,6 +63,15 @@ describe("POS local JSON backup", () => {
     };
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state.einvoiceSettings?.donationCodes).toEqual([{ label: "店家常用公益團體", code: "1234567" }]);
+  });
+
+  it("備份保留電子發票機 purpose 與 58mm 設定，舊 profile 仍按旗標推斷", () => {
+    const state = structuredClone(seedState);
+    state.printerProfiles = [{ id: "invoice", name: "發票機", mode: "escpos", connection: "network", host: "192.168.1.90", printFullOrder: true, purpose: "einvoice", paperWidth: 58 }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.printerProfiles?.[0]).toMatchObject({ purpose: "einvoice", mode: "escpos", paperWidth: 58 });
+    expect(normalizePrinterProfiles([{ id: "legacy-receipt", name: "舊收據機", mode: "escpos", connection: "usb", printFullOrder: true }])[0]).toMatchObject({ purpose: "receipt", paperWidth: 80 });
+    expect(normalizePrinterProfiles([{ id: "invoice-legacy", name: "發票機", purpose: "einvoice", connection: "usb" }])[0]).toMatchObject({ purpose: "einvoice", mode: "escpos", paperWidth: 58 });
   });
 
   it("保存收據自動列印開關並將 v28 舊備份的缺省偏好設為開啟", () => {

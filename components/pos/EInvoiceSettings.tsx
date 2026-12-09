@@ -1,20 +1,25 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
+import type { EInvoiceEnvironment } from "@/lib/pos/einvoice-credentials";
 import { EInvoicePrintView } from "@/components/pos/EInvoicePrintView";
 import { createEmptyEInvoiceCredentials, loadEInvoiceCredentials, saveEInvoiceCredentials, type EInvoiceCredentialStore } from "@/lib/pos/einvoice-credentials";
+import { probeEInvoiceConnection, type ConnectionProbeCredentials } from "@/lib/pos/einvoice-connectivity";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", red: "#A9472A", green: "#3B8D65" };
-
+type Provider = "ecpay" | "amego";
+type ConnectionTest = { provider: Provider; environment: EInvoiceEnvironment; checkedAt?: string; error?: string };
 type Props = {
   settings: ElectronicInvoiceSettings;
   merchantProfile: MerchantProfile;
+  einvoiceAuthorized: boolean;
+  onRequestAuthorization: () => void;
   onSettingsChange: (settings: ElectronicInvoiceSettings) => void;
   onSaveMerchant: (profile: MerchantProfile) => Promise<void>;
 };
 
-export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, onSaveMerchant }: Props) {
+export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized, onRequestAuthorization, onSettingsChange, onSaveMerchant }: Props) {
   const [profileDraft, setProfileDraft] = useState(merchantProfile);
   const [savedProfile, setSavedProfile] = useState(merchantProfile);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -24,6 +29,8 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
   const [apiCredentials, setApiCredentials] = useState<EInvoiceCredentialStore>(createEmptyEInvoiceCredentials);
   const [credentialsLoaded, setCredentialsLoaded] = useState(false);
   const [credentialNotice, setCredentialNotice] = useState("");
+  const [connectionTest, setConnectionTest] = useState<ConnectionTest | null>(null);
+  const [connectionBusy, setConnectionBusy] = useState(false);
   const credentialWriteQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
@@ -47,10 +54,13 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     return () => { active = false; };
   }, []);
 
+  useEffect(() => { setConnectionTest(null); }, [settings.integrationMode, settings.environment]);
+
   const updateInvoice = (patch: Partial<ElectronicInvoiceSettings>) => onSettingsChange({ ...settings, ...patch });
   const persistApiCredentials = (next: EInvoiceCredentialStore) => {
     if (!credentialsLoaded) return;
     setApiCredentials(next);
+    setConnectionTest(null);
     setCredentialNotice("正在保存本機憑證…");
     credentialWriteQueue.current = credentialWriteQueue.current.catch(() => undefined).then(() => saveEInvoiceCredentials(next));
     void credentialWriteQueue.current.then(
@@ -66,7 +76,7 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     const environment = settings.environment;
     persistApiCredentials({ ...apiCredentials, amego: { ...apiCredentials.amego, [environment]: { ...apiCredentials.amego[environment], [field]: value } } });
   };
-  const selectProvider = (integrationMode: "none" | "ecpay" | "amego") => updateInvoice({
+  const selectProvider = (integrationMode: "none" | Provider) => updateInvoice({
     integrationMode,
     providerName: integrationMode === "ecpay" ? "綠界（ECPay）" : integrationMode === "amego" ? "光貿（AMEGO）" : "",
   });
@@ -84,6 +94,34 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     }
   };
 
+  const saveAndTestConnection = async () => {
+    if (!einvoiceAuthorized) {
+      onRequestAuthorization();
+      return;
+    }
+    const provider = settings.integrationMode === "ecpay" || settings.integrationMode === "amego" ? settings.integrationMode : null;
+    if (!provider || !credentialsLoaded || connectionBusy) return;
+    const credentials: ConnectionProbeCredentials[Provider] = provider === "ecpay"
+      ? apiCredentials.ecpay[settings.environment]
+      : apiCredentials.amego[settings.environment];
+    setConnectionBusy(true);
+    setConnectionTest(null);
+    setCredentialNotice("正在保存憑證並測試服務商 API 主機…");
+    try {
+      await credentialWriteQueue.current;
+      await saveEInvoiceCredentials(apiCredentials);
+      const result = await probeEInvoiceConnection(provider, settings.environment, credentials as ConnectionProbeCredentials[typeof provider]);
+      setConnectionTest({ provider, environment: settings.environment, checkedAt: result.checkedAt });
+      setCredentialNotice("憑證已保存至本機；連線探測完成。");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "服務商 API 主機連線失敗。";
+      setConnectionTest({ provider, environment: settings.environment, checkedAt: new Date().toISOString(), error: message });
+      setCredentialNotice("憑證已保存在本機；連線探測失敗，請查看狀態卡原因。");
+    } finally {
+      setConnectionBusy(false);
+    }
+  };
+
   const saveDonationCodes = () => {
     const rows = donationCodesText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     const donationCodes = rows.flatMap((line) => {
@@ -98,41 +136,94 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
     setDonationCodeNotice(skipped ? `已保存 ${donationCodes.length} 組；${skipped} 行格式錯誤或重複，已略過。` : `已保存 ${donationCodes.length} 組常用愛心碼。請使用服務商核可的代碼。`);
   };
 
+  const activeProvider: Provider | null = settings.integrationMode === "ecpay" || settings.integrationMode === "amego" ? settings.integrationMode : null;
+  const ecpay = apiCredentials.ecpay[settings.environment];
+  const amego = apiCredentials.amego[settings.environment];
+  const providerCredentialMissing = !activeProvider
+    ? "請先選擇綠界或光貿服務商。"
+    : activeProvider === "ecpay"
+      ? !ecpay.merchantId.trim() ? "請填寫綠界 MerchantID。"
+        : !ecpay.hashKey.trim() ? "請填寫綠界 HashKey。"
+          : !ecpay.hashIV.trim() ? "請填寫綠界 HashIV。"
+            : ""
+      : !amego.sellerTaxId.trim() ? "請填寫光貿賣方統一編號。"
+        : !amego.appKey.trim() ? "請填寫光貿 APP Key。"
+          : "";
+  const currentTest = connectionTest && connectionTest.provider === activeProvider && connectionTest.environment === settings.environment
+    ? connectionTest
+    : null;
+  const statusKind: "failed" | "pending" | "success" = !credentialsLoaded || providerCredentialMissing || currentTest?.error
+    ? "failed"
+    : currentTest?.checkedAt ? "success" : "pending";
+  const providerLabel = activeProvider === "ecpay" ? "綠界（ECPay）" : activeProvider === "amego" ? "光貿（AMEGO）" : "電子發票服務商";
+  const environmentLabel = settings.environment === "test" ? "測試環境" : "正式環境";
+  const testedAtLabel = currentTest?.checkedAt
+    ? new Date(currentTest.checkedAt).toLocaleString("zh-TW", { hour12: false })
+    : "";
+  const statusTitle = statusKind === "success"
+    ? `連線成功（已接通${activeProvider === "amego" ? "光貿" : "綠界"}伺服器）`
+    : statusKind === "pending"
+      ? "憑證已填寫・請按下方按鈕測試連線"
+      : "尚未連線（請填寫憑證或檢查錯誤）";
+  const statusDetail = statusKind === "success"
+    ? `${environmentLabel} · 最後探測 ${testedAtLabel}。僅確認 API 主機可達，不會驗證商家帳密。`
+    : statusKind === "pending"
+      ? `${environmentLabel} · 尚未執行連線探測。`
+      : currentTest?.error ?? (credentialsLoaded ? providerCredentialMissing : "正在讀取本機憑證…");
   const missing = [
-    settings.integrationMode === "none" ? "尚未選擇服務串接方式" : "",
-    !settings.providerName.trim() ? "尚未輸入電子發票服務商名稱" : "",
-    !merchantProfile.taxId.trim() ? "商家統一編號尚未填寫" : "",
+    settings.integrationMode === "none" ? "尚未選擇電子發票服務商" : "",
+    settings.integrationMode === "ecpay" && !merchantProfile.taxId.trim() ? "商家統一編號尚未填寫（紙本證明聯賣方資料）" : "",
+    settings.integrationMode === "ecpay" && !ecpay.merchantId.trim() ? "綠界 MerchantID 尚未填寫" : "",
+    settings.integrationMode === "ecpay" && !ecpay.hashKey.trim() ? "綠界 HashKey 尚未填寫" : "",
+    settings.integrationMode === "ecpay" && !ecpay.hashIV.trim() ? "綠界 HashIV 尚未填寫" : "",
+    settings.integrationMode === "amego" && !amego.sellerTaxId.trim() ? "光貿賣方統編尚未填寫" : "",
+    settings.integrationMode === "amego" && !amego.appKey.trim() ? "光貿 APP Key 尚未填寫" : "",
   ].filter(Boolean);
-  return <View style={styles.root}>
-    <View style={styles.statusCard}>
-      <View style={styles.statusHeading}><View style={styles.statusDot} /><Text style={styles.statusTitle}>電子發票：尚未啟用，不能開立</Text></View>
-      <Text style={styles.statusText}>此頁只保存本機設定，尚未連接任何服務商 API，也沒有開立或送出發票的功能。即使欄位填妥，仍須依服務商規格完成介接與實際驗證。</Text>
-      {!!missing.length && <View style={styles.missingList}>{missing.map((item) => <Text key={item} style={styles.missingItem}>• {item}</Text>)}</View>}
-      <Text style={styles.statusFoot}>資料自動保存於此裝置；不會送往雲端。</Text>
-    </View>
+  const testButtonDisabled = !einvoiceAuthorized || !credentialsLoaded || connectionBusy || Boolean(providerCredentialMissing);
 
-    <Section title="服務商與環境" detail="僅記錄服務商識別及環境選擇，不會因此建立連線。">
+  return <View style={styles.root}>
+    <Section title="服務商與環境" detail="正式環境的結帳與作廢會送出真實電子發票交易。">
       <ChoiceRow label="服務商" value={settings.integrationMode === "ecpay" || settings.integrationMode === "amego" ? settings.integrationMode : "none"} options={[
         { value: "none", label: "未設定" }, { value: "ecpay", label: "綠界（ECPay）" }, { value: "amego", label: "光貿（AMEGO）" },
       ]} onChange={selectProvider} />
       <ChoiceRow label="服務環境" value={settings.environment} options={[
         { value: "test", label: "測試環境" }, { value: "production", label: "正式環境" },
       ]} onChange={(environment) => updateInvoice({ environment })} />
-      {settings.environment === "production" && <Text style={styles.productionWarning}>已選正式環境，但目前沒有服務商介接；不會傳送任何正式交易或開立發票。</Text>}
+      {settings.environment === "production" && <Text style={styles.productionWarning}>已選正式環境。正式結帳會送出真實交易；請先確認服務商憑證與店家資料。</Text>}
       {settings.integrationMode === "ecpay" && <View style={styles.credentialFields}>
-        <Text style={styles.subTitle}>綠界 API 憑證（{settings.environment === "test" ? "測試" : "正式"}環境）</Text>
-        <Field label="特店編號（MerchantID）" value={apiCredentials.ecpay[settings.environment].merchantId} onChangeText={(value) => updateEcpayCredential("merchantId", value)} placeholder="請輸入 MerchantID" editable={credentialsLoaded} />
-        <Field label="HashKey" value={apiCredentials.ecpay[settings.environment].hashKey} onChangeText={(value) => updateEcpayCredential("hashKey", value)} placeholder="請輸入 HashKey" secureTextEntry editable={credentialsLoaded} />
-        <Field label="HashIV" value={apiCredentials.ecpay[settings.environment].hashIV} onChangeText={(value) => updateEcpayCredential("hashIV", value)} placeholder="請輸入 HashIV" secureTextEntry editable={credentialsLoaded} />
-        <Text style={styles.note}>憑證分別保存在此裝置的測試／正式環境 AsyncStorage，不會寫入 POS 訂單資料或 USB 整機備份。</Text>
+        <Text style={styles.subTitle}>綠界 API 憑證（{environmentLabel}）</Text>
+        <Field label="特店編號（MerchantID）" value={ecpay.merchantId} onChangeText={(value) => updateEcpayCredential("merchantId", value)} placeholder="請輸入 MerchantID" editable={credentialsLoaded} />
+        <Field label="HashKey" value={ecpay.hashKey} onChangeText={(value) => updateEcpayCredential("hashKey", value)} placeholder="請輸入 HashKey" secureTextEntry editable={credentialsLoaded} />
+        <Field label="HashIV" value={ecpay.hashIV} onChangeText={(value) => updateEcpayCredential("hashIV", value)} placeholder="請輸入 HashIV" secureTextEntry editable={credentialsLoaded} />
+        <Text style={styles.note}>測試與正式憑證分開保存在此裝置，不會寫入 POS 訂單或 USB 整機備份。</Text>
         {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
       </View>}
       {settings.integrationMode === "amego" && <View style={styles.credentialFields}>
-        <Text style={styles.subTitle}>光貿 API 憑證（{settings.environment === "test" ? "測試" : "正式"}環境）</Text>
-        <Field label="賣方統一編號（Invoice Tax ID）" value={apiCredentials.amego[settings.environment].sellerTaxId} onChangeText={(value) => updateAmegoCredential("sellerTaxId", value)} placeholder="請輸入賣方統一編號" keyboardType="numeric" editable={credentialsLoaded} />
-        <Field label="APP Key（API 密鑰）" value={apiCredentials.amego[settings.environment].appKey} onChangeText={(value) => updateAmegoCredential("appKey", value)} placeholder="請輸入 APP Key" secureTextEntry editable={credentialsLoaded} />
-        <Text style={styles.note}>憑證分別保存在此裝置的測試／正式環境 AsyncStorage，不會寫入 POS 訂單資料或 USB 整機備份。</Text>
+        <Text style={styles.subTitle}>光貿 API 憑證（{environmentLabel}）</Text>
+        <Field label="賣方統一編號（Invoice Tax ID）" value={amego.sellerTaxId} onChangeText={(value) => updateAmegoCredential("sellerTaxId", value)} placeholder="請輸入賣方統一編號" keyboardType="numeric" editable={credentialsLoaded} />
+        <Field label="APP Key（API 密鑰）" value={amego.appKey} onChangeText={(value) => updateAmegoCredential("appKey", value)} placeholder="請輸入 APP Key" secureTextEntry editable={credentialsLoaded} />
+        <Text style={styles.note}>測試與正式憑證分開保存在此裝置，不會寫入 POS 訂單或 USB 整機備份。</Text>
         {!!credentialNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{credentialNotice}</Text>}
+      </View>}
+      {einvoiceAuthorized ? <>
+        <View accessibilityLiveRegion="polite" style={[styles.connectionCard, statusStyles[statusKind].card]}>
+          <View style={[styles.lampHalo, statusStyles[statusKind].halo]}><View style={[styles.lamp, statusStyles[statusKind].lamp]} /></View>
+          <View style={styles.connectionCopy}>
+            <Text style={[styles.connectionTitle, statusStyles[statusKind].title]}>{statusTitle}</Text>
+            <Text style={styles.connectionDetail}>{statusDetail}</Text>
+          </View>
+        </View>
+        <FeedbackPressable accessibilityRole="button" disabled={testButtonDisabled} onPress={() => void saveAndTestConnection()} style={[styles.testButton, testButtonDisabled && styles.disabled]}>
+          <Text style={styles.testButtonText}>{connectionBusy ? "正在保存憑證並測試…" : "儲存憑證並測試連線"}</Text>
+        </FeedbackPressable>
+        <Text style={styles.testDisclaimer}>連線測試只送出不含憑證的 GET 探測，不會開立或作廢發票；服務商帳密仍須以正式 API 交易結果確認。</Text>
+        {!!missing.length && <View style={styles.missingList}>{missing.map((item) => <Text key={item} style={styles.missingItem}>• {item}</Text>)}</View>}
+      </> : <View style={styles.lockedCard}>
+        <Text style={styles.lockedTitle}>🔒 電子發票模組尚未開通</Text>
+        <Text style={styles.lockedCopy}>本機尚未啟用電子發票權限，如需開通請提供申請碼聯繫系統商取得授權碼</Text>
+        <FeedbackPressable accessibilityRole="button" onPress={onRequestAuthorization} style={styles.authorizationButton}>
+          <Text style={styles.authorizationButtonText}>前往授權設定</Text>
+        </FeedbackPressable>
       </View>}
     </Section>
 
@@ -169,7 +260,7 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
       {!!profileNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{profileNotice}</Text>}
     </Section>
 
-    <Section title="57mm 熱感應版面預覽" detail="此預覽使用示意發票號碼與 QR 字串，不是正式發票，不會送出開立請求。">
+    <Section title="58mm 熱感應版面預覽" detail="此預覽使用示意發票號碼與 QR 字串，不是正式發票，不會送出開立請求。">
       <EInvoicePrintView
         preview
         invoice={{
@@ -187,7 +278,6 @@ export function EInvoiceSettings({ settings, merchantProfile, onSettingsChange, 
         }}
       />
     </Section>
-
   </View>;
 }
 
@@ -203,17 +293,14 @@ function Field({ label, value, onChangeText, placeholder, keyboardType = "defaul
   return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} secureTextEntry={secureTextEntry} editable={editable} style={[styles.input, !editable && styles.disabled]} /></View>;
 }
 
+const statusStyles: Record<"failed" | "pending" | "success", { card: ViewStyle; halo: ViewStyle; lamp: ViewStyle; title: TextStyle }> = {
+  failed: { card: { backgroundColor: "#FFF0EF", borderColor: "#E8A7A2" }, halo: { backgroundColor: "#FAD8D5", borderColor: "#F0B8B4" }, lamp: { backgroundColor: "#D92D20", shadowColor: "#D92D20" }, title: { color: "#A12A24" } },
+  pending: { card: { backgroundColor: "#FFF8E5", borderColor: "#EAD38F" }, halo: { backgroundColor: "#FFF0BF", borderColor: "#F3DEA0" }, lamp: { backgroundColor: "#E4A900", shadowColor: "#E4A900" }, title: { color: "#8B6500" } },
+  success: { card: { backgroundColor: "#EAF8EF", borderColor: "#9FD5B2" }, halo: { backgroundColor: "#D3F1DE", borderColor: "#A9DDBA" }, lamp: { backgroundColor: "#18A957", shadowColor: "#18A957" }, title: { color: "#247347" } },
+};
 
 const styles = StyleSheet.create({
   root: { gap: 12, paddingBottom: 16 },
-  statusCard: { borderRadius: 12, borderWidth: 1, borderColor: "#EBC2B3", backgroundColor: "#FFF2EC", padding: 12, gap: 7 },
-  statusHeading: { flexDirection: "row", alignItems: "center", gap: 7 },
-  statusDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: C.red },
-  statusTitle: { color: C.red, fontSize: 14, fontWeight: "900" },
-  statusText: { color: C.ink, fontSize: 11, lineHeight: 17 },
-  missingList: { gap: 3, paddingTop: 2 },
-  missingItem: { color: C.red, fontSize: 10, lineHeight: 15, fontWeight: "700" },
-  statusFoot: { color: C.muted, fontSize: 10 },
   section: { borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", padding: 12, gap: 10 },
   sectionHeader: { gap: 3, paddingBottom: 7, borderBottomWidth: 1, borderBottomColor: C.line },
   sectionTitle: { color: C.ink, fontSize: 14, fontWeight: "900" },
@@ -232,6 +319,22 @@ const styles = StyleSheet.create({
   subTitle: { color: C.ink, fontSize: 11, fontWeight: "900" },
   note: { color: C.muted, fontSize: 10, lineHeight: 15 },
   productionWarning: { color: C.red, fontSize: 10, lineHeight: 15, fontWeight: "800" },
+  missingList: { gap: 3, paddingTop: 2 },
+  missingItem: { color: C.red, fontSize: 10, lineHeight: 15, fontWeight: "700" },
+  connectionCard: { minHeight: 74, borderRadius: 15, borderWidth: 1.5, padding: 12, flexDirection: "row", alignItems: "center", gap: 12 },
+  lampHalo: { width: 32, height: 32, borderRadius: 18, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  lamp: { width: 23, height: 23, borderRadius: 12, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.82, shadowRadius: 8, elevation: 7 },
+  connectionCopy: { flex: 1, minWidth: 0, gap: 4 },
+  connectionTitle: { fontSize: 16, lineHeight: 21, fontWeight: "900" },
+  connectionDetail: { color: C.ink, fontSize: 10, lineHeight: 15 },
+  testButton: { minHeight: 48, borderRadius: 11, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  testButtonText: { color: C.paper, fontSize: 13, fontWeight: "900", textAlign: "center" },
+  testDisclaimer: { color: C.muted, fontSize: 10, lineHeight: 15 },
+  lockedCard: { borderRadius: 14, borderWidth: 1.5, borderColor: "#E9A15F", backgroundColor: "#F0EFED", padding: 14, gap: 9 },
+  lockedTitle: { color: "#3D3935", fontSize: 18, lineHeight: 24, fontWeight: "900" },
+  lockedCopy: { color: "#5E5852", fontSize: 12, lineHeight: 19, fontWeight: "700" },
+  authorizationButton: { minHeight: 39, alignSelf: "flex-start", borderRadius: 9, backgroundColor: C.orange, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
+  authorizationButtonText: { color: C.paper, fontSize: 11, fontWeight: "900" },
   primaryButton: { minHeight: 39, borderRadius: 9, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
   primaryText: { color: C.paper, fontSize: 11, fontWeight: "900" },
   disabled: { opacity: 0.48 },

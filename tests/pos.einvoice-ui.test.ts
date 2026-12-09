@@ -11,6 +11,7 @@ describe("electronic invoice checkout validation", () => {
   it("accepts the general no-carrier mode and requires paper for general/business invoices", () => {
     const draft = createInvoiceCheckoutDraft();
     expect(validateInvoiceCheckoutDraft(draft)).toBeNull();
+    expect(validateInvoiceCheckoutDraft(draft, "ecpay")).toBeNull();
     expect(invoiceRequiresPaper("general")).toBe(true);
     expect(invoiceRequiresPaper("business")).toBe(true);
     expect(invoiceRequiresPaper("carrier")).toBe(false);
@@ -27,6 +28,7 @@ describe("electronic invoice checkout validation", () => {
     expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "donation", donationCode: "1234567" })).toBeNull();
     expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "donation", donationCode: "ABC" })).toContain("數字愛心碼");
     expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "business", buyerTaxId: "12345678" })).toBeNull();
+    expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "business", buyerTaxId: "12345678" }, "ecpay")).toBeNull();
     expect(validateInvoiceCheckoutDraft({ ...createInvoiceCheckoutDraft(), mode: "business", buyerTaxId: "1234567" })).toContain("8 碼數字");
   });
 

@@ -102,6 +102,7 @@ const printerSettingsSchema = z.object({
 const printerProfileSchema = z.object({
   id,
   name: z.string().max(200),
+  purpose: z.enum(["receipt", "kitchen", "label", "einvoice"]).optional(),
   enabled: z.boolean().optional(),
   temporaryDelegateToId: id.optional(),
   printFullOrder: z.boolean().optional(),
@@ -227,7 +228,7 @@ const legacyPrinterProfileSchema = z.object({
   id,
   name: z.string().max(200),
   model: z.string().max(200),
-  purpose: z.enum(["receipt", "kitchen", "label"]),
+  purpose: z.enum(["receipt", "kitchen", "label", "einvoice"]),
   connection: z.enum(["usb", "bluetooth-spp", "network"]),
   host: z.string().max(100).optional(),
   port: z.number().int().min(1).max(65535).optional(),
