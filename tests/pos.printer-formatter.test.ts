@@ -87,9 +87,12 @@ describe("共用印表機 formatter", () => {
     expect(receipt.endsWith("\x1b\x64\x04\x1d\x56\x42\x00")).toBe(true);
   });
 
-  it("已開立發票的客戶收據表頭列出發票號碼與對應載具或統編", () => {
+  it("已開立發票的客戶收據將發票資訊以標準小字放在收據最下方", () => {
+    const lineFontSizes = createDefaultPrinterLineFontSizes(58);
+    lineFontSizes.receipt.time = "doubleWidthHeight";
     const carrierReceipt = formatPrinterJob({
       ...baseJob,
+      profile: { ...baseJob.profile, lineFontSizes },
       order: {
         ...baseJob.order,
         invoiceReceipt: { issueStatus: "issued", invoiceNumber: "AE-30053194", mode: "carrier", carrierCode: "/ABC1234" },
@@ -97,6 +100,11 @@ describe("共用印表機 formatter", () => {
     });
     expect(carrierReceipt).toContain("電子發票：AE-30053194");
     expect(carrierReceipt).toContain("載具：/ABC1234");
+    expect(carrierReceipt.indexOf("電子發票：")).toBeGreaterThan(carrierReceipt.indexOf("實收："));
+    expect(carrierReceipt.indexOf("載具：")).toBeGreaterThan(carrierReceipt.indexOf("備註：少辣"));
+    expect(carrierReceipt.split("\n").find((row) => row.includes("時間："))).toContain("\x1d!\x00");
+    expect(carrierReceipt.split("\n").find((row) => row.includes("電子發票："))).toContain("\x1d!\x00");
+    expect(carrierReceipt.split("\n").find((row) => row.includes("載具："))).toContain("\x1d!\x00");
 
     const businessReceipt = formatPrinterJob({
       ...baseJob,
@@ -107,6 +115,7 @@ describe("共用印表機 formatter", () => {
     });
     expect(businessReceipt).toContain("電子發票：AB-12345678");
     expect(businessReceipt).toContain("統編：12345678");
+    expect(businessReceipt.indexOf("統編：")).toBeGreaterThan(businessReceipt.indexOf("找零："));
   });
 
   it("大字絕對欄位完整輸出 180／120，長品名省略裁切且不推擠數量或小計", () => {
@@ -204,7 +213,7 @@ describe("共用印表機 formatter", () => {
     expect(receipt.split("\n").filter((line) => line.includes("-".repeat(42))).every((line) => line.includes("\x1d!\x00") && line.endsWith("-".repeat(42)))).toBe(true);
   });
 
-  it("收據時間靠左，內文維持標準比例並避免放大金額欄溢出", () => {
+  it("收據時間固定標準字級，內文依設定維持比例並避免金額欄溢出", () => {
     const sizes = createDefaultPrinterLineFontSizes(58);
     sizes.receipt.time = "doubleWidthHeight";
     sizes.receipt.items = "doubleWidthHeight";
@@ -212,7 +221,7 @@ describe("共用印表機 formatter", () => {
     sizes.receipt.header = "doubleHeight";
     const profile = { ...baseJob.profile, paperWidth: 58 as const, lineFontSizes: sizes };
     const receipt = formatPrinterJob({ ...baseJob, profile });
-    expect(receipt.split("\n").find((row) => row.includes("時間："))).toContain("\x1d!\x11");
+    expect(receipt.split("\n").find((row) => row.includes("時間："))).toContain("\x1d!\x00");
     expect(receipt.split("\n").find((row) => row.includes("少冰"))).toContain("\x1d!\x01");
     expect(receipt).toContain("\x1d!\x01");
     const itemRow = receipt.split("\n").find((row) => row.includes("150"));
@@ -230,7 +239,7 @@ describe("共用印表機 formatter", () => {
     const profile = { ...baseJob.profile, lineFontWeights: weights };
     const receipt = formatPrinterJob({ ...baseJob, profile });
     const kitchen = formatPrinterJob({ ...baseJob, profile, printFullOrder: false });
-    expect(receipt).toMatch(/\x1bE\x01[^\n]*時間：/);
+    expect(receipt).toMatch(/\x1d!\x00\x1bE\x00[^\n]*時間：/);
     expect(receipt).toMatch(/\x1bE\x00[^\n]*珍珠奶茶/);
     expect(kitchen).toMatch(/\x1bE\x01[^\n]*少冰/);
     expect(kitchen).toMatch(/\x1bE\x00[^\n]*備註：/);
@@ -773,12 +782,14 @@ describe("共用印表機 formatter", () => {
     };
     const payload = formatPrinterJob(invoiceJob);
     expect(payload).toContain("電子發票證明聯");
-    expect(payload).toContain("AB12345678");
+    expect(payload).toContain("AB-12345678");
     expect(payload).toContain("隨機碼");
-    expect(payload).toContain("總計金額");
+    expect(payload).toContain("總計：310");
     expect(payload).toContain("測試示意資料．非正式發票");
     expect(payload).toContain("[Code39 一維條碼]");
     expect(payload).toContain("[左右雙 QR Code]");
+    expect(payload).not.toContain("珍珠奶茶");
+    expect(payload).not.toContain("155");
     expect(payload).not.toContain("11512AB123456781234");
     expect(payload).not.toContain("**珍珠奶茶:2:155");
     expect(payload).toMatch(/\x1bd\x04\x1d\x56\x42\x00$/);
@@ -787,10 +798,33 @@ describe("共用印表機 formatter", () => {
     const bytes = Array.from(formatPrinterJobBytes(rawJob));
     const hasSequence = (sequence: number[]) => bytes.some((_, index) => sequence.every((byte, offset) => bytes[index + offset] === byte));
     expect(hasSequence([0x1d, 0x6b, 0x04])).toBe(true);
-    expect(hasSequence([0x1d, 0x68, 0x30, 0x1d, 0x77, 0x02, 0x1d, 0x48, 0x00, 0x1d, 0x6b, 0x04])).toBe(true);
+    expect(hasSequence([0x1d, 0x68, 0x2e, 0x1d, 0x77, 0x02, 0x1d, 0x48, 0x00, 0x1d, 0x6b, 0x04])).toBe(true);
     expect(hasSequence([...Array.from("11512AB123456781234", (char) => char.charCodeAt(0)), 0x00, 0x0a])).toBe(true);
     expect(hasSequence([0x1d, 0x76, 0x30, 0x00])).toBe(true);
+    const qrOffset = bytes.findIndex((byte, index) => byte === 0x1d && bytes[index + 1] === 0x76 && bytes[index + 2] === 0x30 && bytes[index + 3] === 0x00);
     expect(bytes.filter((byte, index) => byte === 0x1d && bytes[index + 1] === 0x76 && bytes[index + 2] === 0x30 && bytes[index + 3] === 0x00)).toHaveLength(1);
+    const qrWidthBytes = bytes[qrOffset + 4]! + (bytes[qrOffset + 5]! << 8);
+    const qrHeight = bytes[qrOffset + 6]! + (bytes[qrOffset + 7]! << 8);
+    const raster = bytes.slice(qrOffset + 8, qrOffset + 8 + qrWidthBytes * qrHeight);
+    const darkBounds = (fromX: number, toX: number) => {
+      let minX = toX;
+      let maxX = fromX - 1;
+      let minY = qrHeight;
+      let maxY = -1;
+      for (let y = 0; y < qrHeight; y += 1) {
+        for (let x = fromX; x < toX; x += 1) {
+          const pixel = raster[y * qrWidthBytes + Math.floor(x / 8)]! & (0x80 >> (x % 8));
+          if (pixel) {
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+          }
+        }
+      }
+      return { width: maxX - minX + 1, height: maxY - minY + 1 };
+    };
+    expect(darkBounds(0, 180)).toEqual(darkBounds(204, 384));
     expect(bytes.slice(-7)).toEqual([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]);
     expect(preparePrinterBatch([invoiceJob]).failures[0]?.error).toContain("測試示意發票禁止送至實體印表機");
   });

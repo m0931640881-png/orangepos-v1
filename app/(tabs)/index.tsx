@@ -58,7 +58,7 @@ import { encodeCsv } from "@/lib/pos/usb-csv";
 import { requestLocalStorageDirectory, writeTextFileToLocalStorageDirectory } from "@/lib/pos/usb-storage";
 import { calculateDiscountAmount, hasCashPayment, orderPayableTotal } from "@/lib/pos/order-money";
 import { EInvoiceApiError, issueEInvoice as issueEInvoiceApi, voidEInvoice as voidEInvoiceApi } from "@/lib/pos/einvoice-api";
-import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData } from "@/lib/pos/einvoice-proof";
+import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData, resolveInvoiceQrAesKey } from "@/lib/pos/einvoice-proof";
 import { buildAmegoIssuePayload, buildEcpayIssuePayload } from "@/lib/pos/einvoice-payload";
 import { formatEInvoicePrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
@@ -1318,7 +1318,7 @@ export default function HomeScreen() {
                   salesAmount: buyerTaxId ? Math.round(orderPayableTotal(order) / 1.05) : 0,
                   sellerTaxId,
                   ...(buyerTaxId ? { buyerTaxId } : {}),
-                  qrAesKey: selectedCredentials.qrAesKey ?? "",
+                  qrAesKey: resolveInvoiceQrAesKey(checkoutInvoiceEnvironment, selectedCredentials.qrAesKey),
                   lines: proofLines,
                 });
               } catch (error) {

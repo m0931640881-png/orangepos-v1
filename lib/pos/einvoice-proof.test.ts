@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import CryptoJS from "crypto-js";
-import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData } from "./einvoice-proof";
+import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData, MOF_TEST_QR_AES_SEED, resolveInvoiceQrAesKey } from "./einvoice-proof";
 
 const aesKey = "00112233445566778899aabbccddeeff";
 
@@ -56,6 +56,14 @@ describe("Taiwan MOF invoice proof data", () => {
   it("rejects missing or malformed merchant AES keys instead of making placeholder QR data", () => {
     expect(() => buildTaiwanInvoiceProofData({ ...input, qrAesKey: "" })).toThrow(/32 位十六進位/);
     expect(() => buildTaiwanInvoiceProofData({ ...input, qrAesKey: "x".repeat(32) })).toThrow(/32 位十六進位/);
+  });
+
+  it("uses the public AES seed only when test-environment credentials leave it blank", () => {
+    expect(MOF_TEST_QR_AES_SEED).toBe("11111111111111111111111111111111");
+    expect(resolveInvoiceQrAesKey("test", "")).toBe(MOF_TEST_QR_AES_SEED);
+    expect(resolveInvoiceQrAesKey("test", "  ")).toBe(MOF_TEST_QR_AES_SEED);
+    expect(resolveInvoiceQrAesKey("production", "")).toBe("");
+    expect(resolveInvoiceQrAesKey("production", "a".repeat(32))).toBe("a".repeat(32));
   });
 
   it("rejects unconfirmed invoice fields, seller IDs, dates, and amount overflow", () => {

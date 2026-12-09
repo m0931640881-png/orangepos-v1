@@ -22,6 +22,13 @@ export type TaiwanInvoiceProofData = {
 };
 
 const MOF_QR_IV = "Dt8lyToo17X/XkXaQvihuA==";
+export const MOF_TEST_QR_AES_SEED = "11111111111111111111111111111111";
+
+export function resolveInvoiceQrAesKey(environment: "test" | "production", configuredKey?: string): string {
+  const key = configuredKey?.trim() ?? "";
+  if (key) return key;
+  return environment === "test" ? MOF_TEST_QR_AES_SEED : "";
+}
 
 function validCalendarDate(year: number, month: number, day: number): boolean {
   if (year < 1912 || year > 2999 || month < 1 || month > 12 || day < 1 || day > 31) return false;
