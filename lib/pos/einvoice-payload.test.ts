@@ -43,6 +43,17 @@ describe("electronic invoice issue payload mapping", () => {
     expect(buildEcpayIssuePayload(order, { ...draft, buyerEmail: "buyer@example.tw" }, "2000132", "billing@example.tw").CustomerEmail).toBe("buyer@example.tw");
   });
 
+  it("keeps a valid notification email and consumer name for every non-paper issue mode", () => {
+    const carrier = { ...createInvoiceCheckoutDraft(), mode: "carrier" as const, carrierCode: "/AB123CD" };
+    const donation = { ...createInvoiceCheckoutDraft(), mode: "donation" as const, donationCode: "168001" };
+    const business = { ...createInvoiceCheckoutDraft(), mode: "business" as const, buyerTaxId: "12345678" };
+    for (const draft of [carrier, donation, business]) {
+      const payload = buildEcpayIssuePayload(order, draft, "2000132");
+      expect(payload.CustomerName).toBe("消費者");
+      expect(payload.CustomerEmail).toBe("receipt@orangepos.tw");
+    }
+  });
+
   it("builds ECPay carrier payload with order totals and a discount item", () => {
     const draft = { ...createInvoiceCheckoutDraft(), mode: "carrier" as const, carrierCode: "/AB123CD" };
     const payload = buildEcpayIssuePayload(order, draft, "2000132");
@@ -54,6 +65,8 @@ describe("electronic invoice issue payload mapping", () => {
       Print: "0",
       Donation: "0",
       SalesAmount: 190,
+      CustomerName: "消費者",
+      CustomerEmail: "receipt@orangepos.tw",
     });
     expect(payload.Items).toEqual([
       expect.objectContaining({ ItemName: "紅茶", ItemCount: 2, ItemAmount: 200 }),

@@ -114,6 +114,16 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
         ...(storeName?.trim() ? { storeName: storeName.trim() } : {}),
         ...(storePhone?.trim() ? { storePhone: storePhone.trim() } : {}),
         ...(storeAddress?.trim() ? { storeAddress: storeAddress.trim() } : {}),
+        ...(order.einvoice?.issueStatus === "issued" && order.einvoice.invoiceNumber?.trim()
+          ? { invoiceReceipt: {
+              issueStatus: order.einvoice.issueStatus,
+              invoiceNumber: order.einvoice.invoiceNumber,
+              mode: order.einvoice.mode,
+              carrierCode: order.einvoice.carrierCode,
+              donationCode: order.einvoice.donationCode,
+              buyerTaxId: order.einvoice.buyerTaxId,
+            } }
+          : {}),
       },
       lines: copiedLines,
       printFullOrder,

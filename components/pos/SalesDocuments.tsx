@@ -45,6 +45,40 @@ function orderClock(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString("zh-TW", { hour12: false, hour: "2-digit", minute: "2-digit" });
 }
 
+function displayInvoiceNumber(value?: string) {
+  const invoiceNumber = value?.trim() ?? "";
+  return /^[A-Z]{2}\d{8}$/i.test(invoiceNumber) ? `${invoiceNumber.slice(0, 2)}-${invoiceNumber.slice(2)}` : invoiceNumber || "未取得";
+}
+
+function invoiceModeText(mode?: NonNullable<Order["einvoice"]>["mode"]) {
+  return mode === "general" ? "一般列印" : mode === "carrier" ? "手機載具" : mode === "donation" ? "愛心捐贈" : mode === "business" ? "買方統編" : "未記錄";
+}
+
+function invoiceStatusText(invoice: NonNullable<Order["einvoice"]>) {
+  if (invoice.issueStatus === "rejected") return "開立失敗";
+  if (invoice.issueStatus === "unknown") return "開立結果不明";
+  if (invoice.issueStatus === "issuing") return "開立中";
+  if (invoice.voidStatus === "voided") return `已作廢${invoice.voidedAt ? `（${orderTime(invoice.voidedAt)}）` : ""}`;
+  if (invoice.voidStatus === "voiding") return "已開立／作廢中";
+  if (invoice.voidStatus === "rejected") return "已開立／作廢失敗";
+  if (invoice.voidStatus === "unknown") return "已開立／作廢結果不明";
+  return "已開立";
+}
+
+function InvoiceBadge({ invoice }: { invoice: NonNullable<Order["einvoice"]> }) {
+  const isIssued = invoice.issueStatus === "issued";
+  const isVoided = isIssued && invoice.voidStatus === "voided";
+  const label = invoice.issueStatus === "rejected"
+    ? "發票未開立（異常）"
+    : isIssued
+      ? `發票 ${displayInvoiceNumber(invoice.invoiceNumber)}${isVoided ? "（已作廢）" : ""}`
+      : invoice.issueStatus === "issuing" ? "發票開立中" : "發票狀態不明";
+  const tone = invoice.issueStatus === "rejected" ? "error" : isVoided ? "voided" : isIssued ? "issued" : "pending";
+  return <View style={[styles.invoiceBadge, tone === "error" ? styles.invoiceBadgeError : tone === "voided" ? styles.invoiceBadgeVoided : tone === "issued" ? styles.invoiceBadgeIssued : styles.invoiceBadgePending]}>
+    <Text numberOfLines={1} style={[styles.invoiceBadgeText, tone === "error" ? styles.invoiceBadgeErrorText : tone === "voided" ? styles.invoiceBadgeVoidedText : tone === "issued" ? styles.invoiceBadgeIssuedText : styles.invoiceBadgePendingText]}>{label}</Text>
+  </View>;
+}
+
 function quantityCount(order: Order) {
   return order.lines.reduce((sum, line) => sum + line.quantity, 0);
 }
@@ -344,6 +378,12 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
           <Text style={styles.receiptMeta}>訂單 #{selectedOrder.number}</Text>
           <Text style={styles.receiptMeta}>{orderTime(selectedOrder.createdAt)}</Text>
           <Text style={styles.receiptMeta}>{orderContext(selectedOrder)}</Text>
+          {selectedOrder.einvoice?.issueStatus === "issued" && selectedOrder.einvoice.invoiceNumber ? <>
+            <Text style={styles.receiptInvoiceMeta}>電子發票：{displayInvoiceNumber(selectedOrder.einvoice.invoiceNumber)}</Text>
+            {selectedOrder.einvoice.mode === "carrier" && selectedOrder.einvoice.carrierCode ? <Text style={styles.receiptMeta}>載具：{selectedOrder.einvoice.carrierCode}</Text> : null}
+            {selectedOrder.einvoice.mode === "donation" && selectedOrder.einvoice.donationCode ? <Text style={styles.receiptMeta}>捐贈碼：{selectedOrder.einvoice.donationCode}</Text> : null}
+            {selectedOrder.einvoice.mode === "business" && selectedOrder.einvoice.buyerTaxId ? <Text style={styles.receiptMeta}>統編：{selectedOrder.einvoice.buyerTaxId}</Text> : null}
+          </> : null}
           <Text style={styles.receiptMeta}>狀態：{status}</Text>
           <View style={styles.receiptDivider} />
           {sortOrderLinesByCategory(selectedOrder.lines, products, categories).map((line, index) => <View key={`${line.id}-${index}`} style={styles.receiptLine}>
@@ -388,6 +428,17 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
         <Text style={styles.sectionTitle}>付款紀錄</Text>
         {selectedOrder.payments.length ? selectedOrder.payments.map((payment, index) => <View key={`${payment.method}-${index}`} style={styles.paymentRow}><Text style={styles.metaText}>{payment.method}</Text><Text style={styles.paymentAmount}>{money(payment.amount)}</Text></View>) : <Text style={styles.metaText}>無付款紀錄</Text>}
         <View style={styles.paymentRow}><Text style={styles.metaText}>實收／找零</Text><Text style={styles.paymentAmount}>{money(selectedOrder.received)} ／ {money(selectedOrder.change)}</Text></View>
+        {selectedOrder.einvoice ? <View style={styles.invoiceDetailsCard}>
+          <Text style={styles.invoiceDetailsTitle}>電子發票資訊</Text>
+          <View style={styles.invoiceDetailsRow}><Text style={styles.invoiceDetailsLabel}>發票號碼</Text><Text style={styles.invoiceDetailsValue}>{displayInvoiceNumber(selectedOrder.einvoice.invoiceNumber)}</Text></View>
+          <View style={styles.invoiceDetailsRow}><Text style={styles.invoiceDetailsLabel}>隨機碼</Text><Text style={styles.invoiceDetailsValue}>{selectedOrder.einvoice.randomCode || "—"}</Text></View>
+          <View style={styles.invoiceDetailsRow}><Text style={styles.invoiceDetailsLabel}>開立方式</Text><Text style={styles.invoiceDetailsValue}>{invoiceModeText(selectedOrder.einvoice.mode)}</Text></View>
+          {selectedOrder.einvoice.mode === "carrier" && selectedOrder.einvoice.carrierCode ? <View style={styles.invoiceDetailsRow}><Text style={styles.invoiceDetailsLabel}>手機載具</Text><Text style={styles.invoiceDetailsValue}>{selectedOrder.einvoice.carrierCode}</Text></View> : null}
+          {selectedOrder.einvoice.mode === "donation" && selectedOrder.einvoice.donationCode ? <View style={styles.invoiceDetailsRow}><Text style={styles.invoiceDetailsLabel}>愛心捐贈碼</Text><Text style={styles.invoiceDetailsValue}>{selectedOrder.einvoice.donationCode}</Text></View> : null}
+          {selectedOrder.einvoice.mode === "business" && selectedOrder.einvoice.buyerTaxId ? <View style={styles.invoiceDetailsRow}><Text style={styles.invoiceDetailsLabel}>買方統編</Text><Text style={styles.invoiceDetailsValue}>{selectedOrder.einvoice.buyerTaxId}</Text></View> : null}
+          <View style={styles.invoiceDetailsRow}><Text style={styles.invoiceDetailsLabel}>發票狀態</Text><Text style={styles.invoiceDetailsValue}>{invoiceStatusText(selectedOrder.einvoice)}</Text></View>
+          {selectedOrder.einvoice.lastMessage ? <Text style={styles.invoiceDetailsMessage}>{selectedOrder.einvoice.lastMessage}</Text> : null}
+        </View> : null}
         {selectedOrder.note ? <Text style={styles.noteText}>備註：{selectedOrder.note}</Text> : null}
         {selectedOrder.itemReturns?.length ? <>
           <Text style={styles.sectionTitle}>品項退貨紀錄</Text>
@@ -446,7 +497,7 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
       const pickup = order.pickupNumber?.trim() || order.number;
       return <FeedbackPressable key={order.id} accessibilityRole="button" accessibilityLabel={`牌號 ${pickup}，${order.mode}，${orderClock(order.createdAt)}，${quantityCount(order)} 件，${money(orderPayableTotal(order))}，${status}；點擊查看明細與操作`} onPress={() => openOrder(order, "details")} style={styles.salesStrip}>
         <View style={styles.stripPickup}><Text numberOfLines={1} style={styles.stripPickupText}>牌號 {pickup}</Text></View>
-        <View style={styles.stripMeta}><Text numberOfLines={1} style={styles.stripMode}>{order.mode}</Text><Text style={styles.stripMinor}>{orderClock(order.createdAt)} · {quantityCount(order)} 件</Text></View>
+        <View style={styles.stripMeta}><Text numberOfLines={1} style={styles.stripMode}>{order.mode}</Text><Text style={styles.stripMinor}>{orderClock(order.createdAt)} · {quantityCount(order)} 件</Text>{order.einvoice ? <InvoiceBadge invoice={order.einvoice}/> : null}</View>
         <View style={styles.stripTotal}><Text numberOfLines={1} style={styles.stripAmount}>{money(orderPayableTotal(order))}</Text><StatusBadge status={status}/></View>
       </FeedbackPressable>;
     }) : !queryLoading && !queryError ? <View style={styles.emptyState}><Text style={styles.emptyTitle}>此條件沒有本機單據</Text><Text style={styles.emptyCopy}>{filter === "全部" ? "完成付款後，銷售單據會顯示在這裡；未收款掃碼單請至「掃碼訂單」。" : `目前沒有「${filter}」的銷售單據。未收款 QR 訂單請至「掃碼訂單」處理。`}</Text></View> : null}
@@ -486,6 +537,16 @@ const styles = StyleSheet.create({
   stripMeta: { flex: 1, minWidth: 0, gap: 2 },
   stripMode: { color: "#45413E", fontSize: 11, fontWeight: "900" },
   stripMinor: { color: "#86817D", fontSize: 10 },
+  invoiceBadge: { alignSelf: "flex-start", maxWidth: "100%", borderRadius: 16, paddingHorizontal: 8, paddingVertical: 3 },
+  invoiceBadgeIssued: { backgroundColor: "#E7F5EE" },
+  invoiceBadgeVoided: { backgroundColor: "#F0EEEE" },
+  invoiceBadgeError: { backgroundColor: "#FFF0E8" },
+  invoiceBadgePending: { backgroundColor: "#FFF7E5" },
+  invoiceBadgeText: { fontSize: 10, fontWeight: "900" },
+  invoiceBadgeIssuedText: { color: "#238060" },
+  invoiceBadgeVoidedText: { color: "#77716C" },
+  invoiceBadgeErrorText: { color: "#B64F35" },
+  invoiceBadgePendingText: { color: "#9A6A16" },
   stripTotal: { alignItems: "flex-end", gap: 3, maxWidth: "34%" },
   stripAmount: { color: "#CE4B1D", fontSize: 14, fontWeight: "900" },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
@@ -530,6 +591,12 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 8 },
   paymentRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 5 },
   paymentAmount: { color: "#393633", fontSize: 13, fontWeight: "800" },
+  invoiceDetailsCard: { marginTop: 5, padding: 12, gap: 7, borderRadius: 12, borderWidth: 1, borderColor: "#D9EDE3", backgroundColor: "#F4FBF7" },
+  invoiceDetailsTitle: { color: "#238060", fontSize: 14, fontWeight: "900", marginBottom: 2 },
+  invoiceDetailsRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 12 },
+  invoiceDetailsLabel: { color: "#77716C", fontSize: 12, fontWeight: "700" },
+  invoiceDetailsValue: { flex: 1, color: "#393633", fontSize: 12, fontWeight: "800", textAlign: "right" },
+  invoiceDetailsMessage: { color: "#A64B37", fontSize: 11, lineHeight: 16 },
   noteText: { color: "#77716C", fontSize: 12, marginTop: 4 },
   historyRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 3 },
   historyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#268365" },
@@ -542,6 +609,7 @@ const styles = StyleSheet.create({
   receiptTitle: { color: "#29272A", fontSize: 19, fontWeight: "900", textAlign: "center", marginBottom: 6 },
   receiptDivider: { height: 1, backgroundColor: "#EAE6E0", marginVertical: 6 },
   receiptMeta: { color: "#55514D", fontSize: 12 },
+  receiptInvoiceMeta: { color: "#238060", fontSize: 12, fontWeight: "900" },
   receiptLine: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10, paddingVertical: 4 },
   receiptLineInfo: { flex: 1, gap: 3 },
   receiptProduct: { color: "#393633", fontSize: 13, fontWeight: "800" },

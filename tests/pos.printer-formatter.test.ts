@@ -87,6 +87,28 @@ describe("共用印表機 formatter", () => {
     expect(receipt.endsWith("\x1b\x64\x04\x1d\x56\x42\x00")).toBe(true);
   });
 
+  it("已開立發票的客戶收據表頭列出發票號碼與對應載具或統編", () => {
+    const carrierReceipt = formatPrinterJob({
+      ...baseJob,
+      order: {
+        ...baseJob.order,
+        invoiceReceipt: { issueStatus: "issued", invoiceNumber: "AE-30053194", mode: "carrier", carrierCode: "/ABC1234" },
+      },
+    });
+    expect(carrierReceipt).toContain("電子發票：AE-30053194");
+    expect(carrierReceipt).toContain("載具：/ABC1234");
+
+    const businessReceipt = formatPrinterJob({
+      ...baseJob,
+      order: {
+        ...baseJob.order,
+        invoiceReceipt: { issueStatus: "issued", invoiceNumber: "AB12345678", mode: "business", buyerTaxId: "12345678" },
+      },
+    });
+    expect(businessReceipt).toContain("電子發票：AB-12345678");
+    expect(businessReceipt).toContain("統編：12345678");
+  });
+
   it("大字絕對欄位完整輸出 180／120，長品名省略裁切且不推擠數量或小計", () => {
     const defaults = createDefaultPrinterLineFontSizes(80);
     const profile = {

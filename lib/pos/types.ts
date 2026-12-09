@@ -14,8 +14,13 @@ export type ElectronicInvoiceOrderSnapshot = {
   provider: "ecpay" | "amego";
   environment: "test" | "production";
   issueStatus: "issuing" | "issued" | "rejected" | "unknown";
+  mode?: "general" | "carrier" | "donation" | "business";
+  carrierCode?: string;
+  donationCode?: string;
+  buyerTaxId?: string;
   invoiceNumber?: string;
   issuedAt?: string;
+  voidedAt?: string;
   invoicePeriod?: string;
   sellerName?: string;
   sellerTaxId?: string;
@@ -323,7 +328,7 @@ export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "uni
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
-  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change" | "subtotal" | "discountAmount" | "discountLabel"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string };
+  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change" | "subtotal" | "discountAmount" | "discountLabel"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string; invoiceReceipt?: Pick<ElectronicInvoiceOrderSnapshot, "issueStatus" | "mode" | "carrierCode" | "donationCode" | "buyerTaxId" | "invoiceNumber"> };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
   delegatedFromName?: string;

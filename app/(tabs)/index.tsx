@@ -41,6 +41,7 @@ import {
   type ScreenOrientationPreference,
 } from "@/lib/pos/types";
 import { createEInvoicePrinterJob, createPrinterBatchJobs, createPickupTicketJob, filterCheckoutJobsForDineIn, selectPrinterForEInvoice, selectPrinterForPickupTicket, selectPrintersForReprint, type PrinterReprintKind } from "@/lib/pos/printer-routing";
+import { getPrinterRole } from "@/lib/pos/printer-role";
 import { heldOrderToPrintOrder, mergeHeldOrders as mergeHeldOrderRecords, splitHeldOrder as splitHeldOrderRecord } from "@/lib/pos/held-order-operations";
 import { applyCashKeypadInput } from "@/lib/pos/payment-input";
 import { findOpenAttendanceRecord, generateEmployeeCardNumber, validateAttendanceRecordOverlap } from "@/lib/pos/attendance";
@@ -1192,7 +1193,13 @@ export default function HomeScreen() {
       updatedData = { ...current, orders: [order, ...current.orders] };
     }
     if (invoiceAuthorized && invoiceProvider !== "none") {
-      order = { ...order, einvoice: createPendingInvoiceSnapshot(invoiceProvider, invoiceEnvironment) };
+      order = { ...order, einvoice: {
+        ...createPendingInvoiceSnapshot(invoiceProvider, invoiceEnvironment),
+        mode: invoiceDraft.mode,
+        ...(invoiceDraft.mode === "carrier" ? { carrierCode: invoiceDraft.carrierCode.trim().toUpperCase() } : {}),
+        ...(invoiceDraft.mode === "donation" ? { donationCode: invoiceDraft.donationCode.trim() } : {}),
+        ...(invoiceDraft.mode === "business" ? { buyerTaxId: invoiceDraft.buyerTaxId.trim() } : {}),
+      } };
       updatedData = { ...updatedData, orders: updatedData.orders.map((item) => item.id === order.id ? order : item) };
     }
     if (order.source === "pos" && order.pickupNumber) {
@@ -1240,6 +1247,12 @@ export default function HomeScreen() {
           const rank = (job: PrinterBatchJob) => job.ticketType === "pickup-ticket" ? 1 : job.printFullOrder ? 0 : 2;
           return rank(a) - rank(b);
         });
+        const deferCustomerReceipt = invoiceAuthorized && invoiceProvider !== "none";
+        const deferredCustomerReceiptIds = new Set(deferCustomerReceipt
+          ? checkoutPrinterRequests.filter((request) => getPrinterRole(request.profile) === "receipt" && request.ticketType !== "pickup-ticket").map((request) => request.id)
+          : []);
+        const immediatePrinterRequests = checkoutPrinterRequests.filter((request) => !deferredCustomerReceiptIds.has(request.id));
+        const openDrawerAfterReceipt = autoPrintReceipt && current.autoOpenCashDrawer !== false && hasCashPayment(order.payments);
         if (firebaseSession && !(await firebaseSession.ensureStoreActive(sessionRevision))) {
           setPrinterSnackbar("商家目前未啟用，訂單尚未保存；請確認商家狀態後重新處理。");
           return;
@@ -1254,7 +1267,7 @@ export default function HomeScreen() {
         commitData(updatedData);
         checkoutProcessingRef.current = false;
         setBusy(false);
-        dispatchNativePrinterBatch(checkoutPrinterRequests, autoPrintReceipt && current.autoOpenCashDrawer !== false && hasCashPayment(order.payments));
+        dispatchNativePrinterBatch(immediatePrinterRequests, openDrawerAfterReceipt && deferredCustomerReceiptIds.size === 0);
 
         if (invoiceAuthorized && invoiceProvider !== "none") {
           const saveInvoiceSnapshot = async (snapshot: ElectronicInvoiceOrderSnapshot) => {
@@ -1304,7 +1317,6 @@ export default function HomeScreen() {
               dataRef.current = next;
               commitData(next);
               setPrinterSnackbar(`發票 ${result.invoiceNumber} 已由服務商確認開立，但本機保存失敗；請立即檢查裝置儲存空間。`);
-              return;
             }
             if (invoiceRequiresPaper(invoiceDraft.mode)) {
               if (!hasCompleteInvoiceProof(issuedSnapshot)) {
@@ -1356,6 +1368,11 @@ export default function HomeScreen() {
               ? `發票開立結果不明，系統未重送。請先向服務商查詢訂單 ${order.number} 的狀態。`
               : `發票開立失敗：${message}`);
           }
+        }
+        if (deferredCustomerReceiptIds.size > 0) {
+          const refreshedJobs = createPrinterBatchJobs(order, current.printerProfiles ?? [], current.products, current.merchantProfile?.businessName, current.merchantProfile?.phone, current.merchantProfile?.address, current.categories);
+          const confirmedReceiptRequests = refreshedJobs.filter((request) => deferredCustomerReceiptIds.has(request.id));
+          dispatchNativePrinterBatch(confirmedReceiptRequests, openDrawerAfterReceipt);
         }
       } catch (error) {
         setPrinterSnackbar(`結帳背景處理失敗：${error instanceof Error ? error.message : "訂單保存失敗，請確認本機資料。"}`);
@@ -1514,7 +1531,7 @@ export default function HomeScreen() {
             reason: "反結帳",
           });
         }
-        const voidedOrder = { ...changedOrder, einvoice: { ...invoiceToVoid, voidStatus: "voided" as const, lastMessage: undefined } };
+        const voidedOrder = { ...changedOrder, einvoice: { ...invoiceToVoid, voidStatus: "voided" as const, voidedAt: new Date().toISOString(), lastMessage: undefined } };
         const latest = dataRef.current ?? updatedData;
         const voidedData: PosState = { ...latest, orders: latest.orders.map((order) => order.id === orderId ? voidedOrder : order) };
         await saveLocalState(voidedData);

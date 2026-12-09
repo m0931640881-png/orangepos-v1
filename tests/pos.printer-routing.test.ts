@@ -161,6 +161,34 @@ describe("結帳多機分單", () => {
     expect(job.einvoice?.invoiceNumber).toBe("AB12345678");
   });
 
+  it("只有已開立且有真實發票號碼時，才把發票摘要路由到客戶收據工作", () => {
+    const receiptProfile = profile({ id: "receipt", purpose: "receipt", printFullOrder: true });
+    const issuedOrder: Order = {
+      ...order,
+      einvoice: {
+        provider: "amego",
+        environment: "test",
+        issueStatus: "issued",
+        mode: "carrier",
+        carrierCode: "/ABC1234",
+        invoiceNumber: "AE-30053194",
+      },
+    };
+    const issuedJob = createPrinterBatchJobs(issuedOrder, [receiptProfile], products)[0]!;
+    expect(issuedJob.order.invoiceReceipt).toMatchObject({
+      issueStatus: "issued",
+      invoiceNumber: "AE-30053194",
+      mode: "carrier",
+      carrierCode: "/ABC1234",
+    });
+
+    const failedJob = createPrinterBatchJobs({
+      ...issuedOrder,
+      einvoice: { ...issuedOrder.einvoice!, issueStatus: "rejected", invoiceNumber: undefined },
+    }, [receiptProfile], products)[0]!;
+    expect(failedJob.order.invoiceReceipt).toBeUndefined();
+  });
+
   it("臨時代印只替換實體傳輸端點，保留原站分類、版型與來源標記；移除轉派即回復", () => {
     const source = profile({
       id: "kitchen-2",

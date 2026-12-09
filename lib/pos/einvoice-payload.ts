@@ -42,7 +42,7 @@ export function buildEcpayIssuePayload(
     MerchantID: merchantId,
     RelateNumber: stableOrderReference(order),
     CustomerIdentifier: draft.mode === "business" ? draft.buyerTaxId.trim() : "",
-    CustomerName: printed ? (draft.mode === "general" ? "消費者" : draft.buyerName.trim() || "消費者") : "",
+    CustomerName: "消費者",
     CustomerAddr: printed
       ? draft.buyerAddress.trim() || merchantAddress.trim() || "台灣實體門市現場取件"
       : "",
@@ -69,10 +69,8 @@ export function buildEcpayIssuePayload(
     })),
   };
   if (!printed) {
-    delete payload.CustomerName;
     delete payload.CustomerAddr;
     delete payload.CustomerPhone;
-    delete payload.CustomerEmail;
   }
   return payload;
 }

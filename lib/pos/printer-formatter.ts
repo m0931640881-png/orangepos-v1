@@ -491,6 +491,14 @@ function formatEscPos(job: PrinterBatchJob): string {
     if (visibility.receipt.orderContext) rowLine("receipt", "orderContext", formatReceiptContext(job), "doubleHeight", "center");
     if (visibility.receipt.source) rowLine("receipt", "source", `訂單來源：${sourceLabel}`);
     if (visibility.receipt.time) rowLine("receipt", "time", `時間：${formatTime(job.order.createdAt)}`, "standard", "left");
+    const invoiceReceipt = job.order.invoiceReceipt;
+    if (invoiceReceipt?.issueStatus === "issued" && invoiceReceipt.invoiceNumber?.trim()) {
+      const invoiceNumber = invoiceReceipt.invoiceNumber.trim().replace(/^([A-Z]{2})(\d{8})$/i, "$1-$2");
+      rowLine("receipt", "time", `電子發票：${invoiceNumber}`);
+      if (invoiceReceipt.mode === "carrier" && invoiceReceipt.carrierCode?.trim()) rowLine("receipt", "time", `載具：${invoiceReceipt.carrierCode.trim()}`);
+      if (invoiceReceipt.mode === "donation" && invoiceReceipt.donationCode?.trim()) rowLine("receipt", "time", `捐贈碼：${invoiceReceipt.donationCode.trim()}`);
+      if (invoiceReceipt.mode === "business" && invoiceReceipt.buyerTaxId?.trim()) rowLine("receipt", "time", `統編：${invoiceReceipt.buyerTaxId.trim()}`);
+    }
     if (visibility.receipt.phone && (job.order.mode === "電話" || job.order.p2pOrder) && phone) rowLine("receipt", "phone", `電話：${phone}`);
     if (job.order.p2pOrder && job.order.customerName) line(`取餐人：${cleanText(job.order.customerName)}`);
     if (job.order.p2pOrder && job.order.pickupTime) line(`預計取餐：${cleanText(job.order.pickupTime)}`);
