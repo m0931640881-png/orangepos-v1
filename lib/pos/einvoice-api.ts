@@ -339,25 +339,42 @@ function normalizeAmegoInvoiceTime(value: unknown, operation: "issue" | "void"):
   return requireResponseText(value, "amego", operation, "invoice_time");
 }
 
+function buildAmegoBarcodeString(invoiceNumber: string, issuedAt: string, randomCode: string): string {
+  if (!/^[A-Z]{2}\d{8}$/i.test(invoiceNumber) || !/^\d{4}$/.test(randomCode)) return "";
+  const date = new Date(issuedAt);
+  if (!Number.isFinite(date.getTime())) return "";
+  const rocYear = date.getFullYear() - 1911;
+  if (rocYear < 1 || rocYear > 999) return "";
+  const invoicePeriodMonth = Math.ceil((date.getMonth() + 1) / 2) * 2;
+  return `${String(rocYear).padStart(3, "0")}${String(invoicePeriodMonth).padStart(2, "0")}${invoiceNumber.toUpperCase()}${randomCode}`;
+}
+
 function amegoResult(data: Record<string, unknown>, operation: "issue" | "void"): NormalizedEInvoiceResult {
   const invoiceNumber = requireResponseText(data.invoice_number, "amego", operation, "invoice_number");
   if (operation === "void") {
     return { invoiceNumber, issuedAt: "", randomCode: "", barcodeString: "", leftQrString: "", rightQrString: "" };
   }
+  const issuedAt = normalizeAmegoInvoiceTime(data.invoice_time, operation);
+  const randomCode = requireResponseText(data.random_number, "amego", operation, "random_number");
   return {
     invoiceNumber,
-    issuedAt: normalizeAmegoInvoiceTime(data.invoice_time, operation),
-    randomCode: requireResponseText(data.random_number, "amego", operation, "random_number"),
-    barcodeString: optionalProofText(data.barcode),
+    issuedAt,
+    randomCode,
+    barcodeString: optionalProofText(data.barcode) || buildAmegoBarcodeString(invoiceNumber, issuedAt, randomCode),
     leftQrString: optionalProofText(data.qrcode_left),
     rightQrString: optionalProofText(data.qrcode_right),
   };
 }
 
 function decodeAmegoResponse(response: unknown, operation: "issue" | "void"): Record<string, unknown> {
-  if (!isRecord(response) || typeof response.code !== "number") throw invalidResponse("amego", operation, "缺少 code");
-  if (response.code !== 0) throw providerRejected("amego", operation, response.message ?? response.msg ?? response.code);
-  return response;
+  if (!isRecord(response)) throw invalidResponse("amego", operation, "缺少 code");
+  const nested = isRecord(response.data) ? response.data : {};
+  const code = typeof response.code === "number" ? response.code : nested.code;
+  if (typeof code !== "number") throw invalidResponse("amego", operation, "缺少 code");
+  if (code !== 0) {
+    throw providerRejected("amego", operation, response.message ?? response.msg ?? nested.message ?? nested.msg ?? code);
+  }
+  return { ...response, ...nested };
 }
 
 function resultFromEcpay(data: Record<string, unknown>, operation: "issue" | "void", invoiceNumber = ""): NormalizedEInvoiceResult {

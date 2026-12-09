@@ -200,7 +200,7 @@ describe("AMEGO form transport", () => {
     expect(result.issuedAt).toBe("2027-01-15T08:00:00.000Z");
   });
 
-  it("preserves a successful invoice response with missing proof fields but leaves every proof value blank", async () => {
+  it("preserves a successful invoice with missing QR fields and derives the barcode from real issue values", async () => {
     const fetcher = vi.fn<EInvoiceFetcher>(async () => responseJson({
       code: 0,
       invoice_number: "AB12345678",
@@ -208,7 +208,44 @@ describe("AMEGO form transport", () => {
       random_number: "2468",
     }));
     const result = await issueEInvoice("amego", "test", amegoCredentials, amegoIssuePayload, fetcher);
-    expect(result).toMatchObject({ invoiceNumber: "AB12345678", randomCode: "2468", barcodeString: "", leftQrString: "", rightQrString: "" });
+    expect(result).toMatchObject({ invoiceNumber: "AB12345678", randomCode: "2468", barcodeString: "11512AB123456782468", leftQrString: "", rightQrString: "" });
+  });
+
+  it("reads AMEGO invoice and QR fields from nested data and preserves provider proof strings", async () => {
+    const fetcher = vi.fn<EInvoiceFetcher>(async () => responseJson({
+      code: 0,
+      data: {
+        invoice_number: "AE30053187",
+        invoice_time: "2026-12-09 12:00:00",
+        random_number: "4821",
+        barcode: "provider-barcode",
+        qrcode_left: "provider-left-qr",
+        qrcode_right: "provider-right-qr",
+      },
+    }));
+    const result = await issueEInvoice("amego", "test", amegoCredentials, amegoIssuePayload, fetcher);
+    expect(result).toEqual({
+      invoiceNumber: "AE30053187",
+      issuedAt: "2026-12-09 12:00:00",
+      randomCode: "4821",
+      barcodeString: "provider-barcode",
+      leftQrString: "provider-left-qr",
+      rightQrString: "provider-right-qr",
+    });
+  });
+
+  it("uses real AMEGO issue values to build only the 19-character barcode when QR fields are absent", async () => {
+    const fetcher = vi.fn<EInvoiceFetcher>(async () => responseJson({
+      code: 0,
+      invoice_number: "AE30053187",
+      invoice_time: "2026-12-09 12:00:00",
+      random_number: "4821",
+    }));
+    const result = await issueEInvoice("amego", "test", amegoCredentials, amegoIssuePayload, fetcher);
+    expect(result.barcodeString).toBe("11512AE300531874821");
+    expect(result.barcodeString).toHaveLength(19);
+    expect(result.leftQrString).toBe("");
+    expect(result.rightQrString).toBe("");
   });
 });
 

@@ -22,9 +22,19 @@ describe("electronic invoice issue payload mapping", () => {
   it("uses consumer for general ECPay paper invoices and supplies a default notification email", () => {
     const payload = buildEcpayIssuePayload(order, createInvoiceCheckoutDraft(), "2000132");
     expect(payload).toMatchObject({ Print: "1", CustomerName: "消費者", CustomerIdentifier: "" });
-    expect(payload.CustomerAddr).toBe("");
+    expect(payload.CustomerAddr).toBe("台灣實體門市現場取件");
     expect(payload.CustomerPhone).toBe("");
     expect(payload.CustomerEmail).toBe("receipt@orangepos.tw");
+  });
+
+  it("uses the merchant address for paper invoices when the buyer did not provide one", () => {
+    const payload = buildEcpayIssuePayload(order, createInvoiceCheckoutDraft(), "2000132", "", "台北市中山區中山北路一段");
+    expect(payload.CustomerAddr).toBe("台北市中山區中山北路一段");
+  });
+
+  it("prefers an explicitly provided buyer address for paper invoices", () => {
+    const draft = { ...createInvoiceCheckoutDraft(), buyerAddress: "買方地址" };
+    expect(buildEcpayIssuePayload(order, draft, "2000132", "", "商家地址").CustomerAddr).toBe("買方地址");
   });
 
   it("prefers buyer email, then the merchant notification email, before the fallback address", () => {

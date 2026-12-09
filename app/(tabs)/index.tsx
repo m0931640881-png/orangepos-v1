@@ -1272,7 +1272,7 @@ export default function HomeScreen() {
             const selectedCredentials = invoiceProvider === "ecpay" ? invoiceCredentials.ecpay[invoiceEnvironment] : invoiceCredentials.amego[invoiceEnvironment];
             if (Object.values(selectedCredentials).some((value) => !value.trim())) throw new Error("請先完成所選服務商目前環境的全部 API 憑證設定。");
             const result = invoiceProvider === "ecpay"
-              ? await issueEInvoiceApi("ecpay", invoiceEnvironment, invoiceCredentials.ecpay[invoiceEnvironment], buildEcpayIssuePayload(order, invoiceDraft, invoiceCredentials.ecpay[invoiceEnvironment].merchantId, current.merchantProfile?.email ?? ""))
+              ? await issueEInvoiceApi("ecpay", invoiceEnvironment, invoiceCredentials.ecpay[invoiceEnvironment], buildEcpayIssuePayload(order, invoiceDraft, invoiceCredentials.ecpay[invoiceEnvironment].merchantId, current.merchantProfile?.email ?? "", current.merchantProfile?.address ?? ""))
               : await issueEInvoiceApi("amego", invoiceEnvironment, invoiceCredentials.amego[invoiceEnvironment], buildAmegoIssuePayload(order, invoiceDraft));
             const issuedAt = result.issuedAt;
             const issuedAtDate = new Date(issuedAt);
