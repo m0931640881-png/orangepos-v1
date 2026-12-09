@@ -11,6 +11,8 @@ const boundary = read("../components/pos/StartupErrorBoundary.tsx");
 const application = read("../android/app/src/main/java/space/manus/orangepos/t124655953013903/MainApplication.kt");
 const browserRuntime = read("../lib/pos/browser-runtime.ts");
 const licenseGate = read("../components/pos/LicenseGate.tsx");
+const employeeGate = read("../components/pos/EmployeeAccessGate.tsx");
+const posEntry = read("../app/(tabs)/index.tsx");
 const oauth = read("../constants/oauth.ts");
 
 describe("Android 啟動錯誤保護", () => {
@@ -54,5 +56,20 @@ describe("Android 啟動錯誤保護", () => {
     expect(licenseGate).toContain("setActivationReadError");
     expect(licenseGate).not.toContain("catch(() => { if (mounted) setActive(false); })");
     expect(storeGate).toContain("subscribeLocalActivation");
+  });
+
+  it("冷啟動先讀取持久授權，授權後再經店主 PIN 建立或登入 gate", () => {
+    expect(licenseGate).toContain("await saveLocalActivation(machineCode)");
+    expect(licenseGate).toContain("if (active === true) return <>{children}</>");
+    expect(employeeGate).toContain("const initialSetup = employees.length === 0");
+    expect(employeeGate).toContain("const ownerSetup = !initialSetup && !!owner && ownerCredentialState === \"missing\"");
+    expect(posEntry).toContain("if ((!loggedInEmployeeId || (data !== null && !currentEmployee)) && !temporaryLocalSession)");
+  });
+
+  it("交接班只清除當前登入 session，不刪授權狀態、員工名冊或 PIN 憑證", () => {
+    const handover = posEntry.match(/const handleHandoverComplete = \(\) => \{([\s\S]*?)\n  \};/)?.[1] ?? "";
+    expect(handover).toContain("hasLocalSessionRef.current = false");
+    expect(handover).toContain("setLoggedInEmployeeId(null)");
+    expect(handover).not.toMatch(/AsyncStorage\.(?:clear|removeItem)|removeEmployeeCredential|setEmployeePin/);
   });
 });

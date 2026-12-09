@@ -115,7 +115,8 @@ export function selectPrinterForEInvoice(profiles: readonly PrinterProfile[], pr
 /** Build a stand-alone invoice-proof job for an explicit electronic-invoice printer. */
 export function createEInvoicePrinterJob(invoice: InvoicePrintData, profile: PrinterProfile): PrinterBatchJob {
   if (getPrinterRole(profile) !== "einvoice") throw new Error("電子發票證明聯只能送至電子發票機。");
-  const issuedAt = invoice.issuedAt || new Date().toISOString();
+  if (!invoice.issuedAt.trim()) throw new Error("電子發票缺少服務商確認的開立時間，拒絕列印證明聯。");
+  const issuedAt = invoice.issuedAt;
   const invoiceLines = invoice.lines ?? [];
   return {
     id: `einvoice:${profile.id}:${invoice.invoiceNumber}`,

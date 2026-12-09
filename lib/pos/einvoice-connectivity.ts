@@ -44,14 +44,6 @@ function taiwanInvoiceYear(): string {
   return String(rocYear);
 }
 
-function taiwanCalendarDate(): string {
-  const { year, month, day } = taiwanDateParts();
-  if (!/^\d{4}$/.test(year) || !/^\d{2}$/.test(month) || !/^\d{2}$/.test(day)) {
-    throw new Error("無法取得台灣日期，請確認裝置日期設定。");
-  }
-  return `${year}${month}${day}`;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -149,9 +141,8 @@ async function testAmegoCredentials(
   signal: AbortSignal,
 ): Promise<ConnectionProbeResult> {
   const time = String(Math.floor(Date.now() / 1000));
-  const today = taiwanCalendarDate();
-  const data = JSON.stringify({ date_select: 1, date_start: today, date_end: today, limit: 20, page: 1 });
-  const sign = CryptoJS.MD5(data + time + credentials.appKey).toString(CryptoJS.enc.Hex);
+  const data = JSON.stringify({ Page: 1, Limit: 1 });
+  const sign = CryptoJS.MD5(data + time + credentials.appKey.trim()).toString(CryptoJS.enc.Hex).toLowerCase();
   const body = new URLSearchParams({
     invoice: credentials.sellerTaxId.trim(),
     data,

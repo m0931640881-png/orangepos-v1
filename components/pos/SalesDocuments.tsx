@@ -12,7 +12,7 @@ import { orderDiscountAmount, orderPayableTotal } from "@/lib/pos/order-money";
 import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import type { EmailRecipientGroups, Order, OrderStatus } from "@/lib/pos/types";
-import { canVoidConfirmedInvoice } from "@/lib/pos/einvoice-lifecycle";
+import { canVoidConfirmedInvoice, hasCompleteInvoiceProof } from "@/lib/pos/einvoice-lifecycle";
 
 type Filter = (typeof ORDER_FILTERS)[number];
 type ReversalStatus = "已反結帳";
@@ -22,6 +22,7 @@ type SalesDocumentsProps = {
   onStatusChange: (orderId: string) => Promise<void>;
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
   onReprint: (order: Order, kind: PrinterReprintKind) => Promise<void>;
+  onReprintInvoice: (order: Order) => Promise<void>;
 };
 
 const statusColors: Record<OrderStatus, { background: string; text: string }> = {
@@ -65,7 +66,7 @@ const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
 const ORDER_PAGE_SIZE = 50;
 
-export function SalesDocuments({ emailGroups, einvoiceAuthorized, onStatusChange, onItemReturn, onReprint }: SalesDocumentsProps) {
+export function SalesDocuments({ emailGroups, einvoiceAuthorized, onStatusChange, onItemReturn, onReprint, onReprintInvoice }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -396,6 +397,14 @@ export function SalesDocuments({ emailGroups, einvoiceAuthorized, onStatusChange
           <ActionButton label="▤　補印收據" onPress={() => void reprint("receipt")}/>
           <ActionButton label="☷　補印廚房單" onPress={() => void reprint("kitchen")}/>
           <ActionButton label="▧　補印標籤" onPress={() => void reprint("label")}/>
+          {einvoiceAuthorized && selectedOrder.einvoice?.issueStatus === "issued" && selectedOrder.einvoice.voidStatus !== "voided" && hasCompleteInvoiceProof(selectedOrder.einvoice) ? <ActionButton label="▥　補印電子發票證明聯" onPress={() => void (async () => {
+            if (busy) return;
+            setBusy(true);
+            setError("");
+            try { await onReprintInvoice(selectedOrder); setError("電子發票證明聯 Raw ESC/POS 補印資料已送出。"); }
+            catch (cause) { setError(cause instanceof Error ? cause.message : "電子發票證明聯補印失敗。"); }
+            finally { setBusy(false); }
+          })()}/>:null}
           {status === "已結帳" ? <ActionButton label="↶　反結帳" tone="danger" onPress={() => askForStatusChange("已反結帳")}/> : null}
           <ActionButton label="▣　單據預覽" onPress={() => setView("receipt")}/>
         </View>

@@ -234,9 +234,9 @@ function validateVoidPayload(provider: EInvoiceProvider, payload: EcpayVoidPaylo
 
 function makeAmegoFormBody(invoice: string, rawJson: string, appKey: string, timestamp: number): string {
   const time = String(timestamp);
-  const sign = CryptoJS.MD5(rawJson + time + appKey).toString(CryptoJS.enc.Hex);
+  const sign = CryptoJS.MD5(rawJson + time + appKey.trim()).toString(CryptoJS.enc.Hex).toLowerCase();
   // Sign the original JSON and let URLSearchParams form-encode it exactly once.
-  return new URLSearchParams({ invoice, data: rawJson, time, sign }).toString();
+  return new URLSearchParams({ invoice: invoice.trim(), data: rawJson, time, sign }).toString();
 }
 
 async function post(

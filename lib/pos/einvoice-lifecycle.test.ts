@@ -21,8 +21,25 @@ describe("electronic invoice lifecycle guards", () => {
   });
 
   it("requires the service-provided barcode and both QR strings before proof printing", () => {
-    expect(hasCompleteInvoiceProof({ barcodeString: "barcode", leftQrString: "left", rightQrString: "right" })).toBe(true);
-    expect(hasCompleteInvoiceProof({ barcodeString: "", leftQrString: "left", rightQrString: "right" })).toBe(false);
-    expect(hasCompleteInvoiceProof({ barcodeString: "barcode", leftQrString: "", rightQrString: "right" })).toBe(false);
+    const proof = {
+      invoiceNumber: "AB12345678",
+      issuedAt: "2026-12-09T03:00:00Z",
+      sellerName: "橘點餐廳",
+      sellerTaxId: "12345678",
+      randomCode: "1234",
+      barcodeString: "barcode",
+      leftQrString: "left",
+      rightQrString: "right",
+    };
+    expect(hasCompleteInvoiceProof(proof)).toBe(true);
+    expect(hasCompleteInvoiceProof({ ...proof, invoiceNumber: "" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, issuedAt: "" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, issuedAt: "not-a-date" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, sellerName: "" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, sellerTaxId: "" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, randomCode: "" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, barcodeString: "" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, leftQrString: "" })).toBe(false);
+    expect(hasCompleteInvoiceProof({ ...proof, rightQrString: "" })).toBe(false);
   });
 });

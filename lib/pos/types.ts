@@ -17,6 +17,8 @@ export type ElectronicInvoiceOrderSnapshot = {
   invoiceNumber?: string;
   issuedAt?: string;
   invoicePeriod?: string;
+  sellerName?: string;
+  sellerTaxId?: string;
   randomCode?: string;
   barcodeString?: string;
   leftQrString?: string;

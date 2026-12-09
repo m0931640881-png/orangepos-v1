@@ -5,7 +5,7 @@ import { decryptEcpayData, encryptEcpayData } from "./einvoice-api";
 import { probeEInvoiceConnection } from "./einvoice-connectivity";
 
 const ecpayCredentials = { merchantId: "2000132", hashKey: "ejCk326UnaZWKisg", hashIV: "q9jcZX8Ib9LM8wYk" };
-const amegoCredentials = { sellerTaxId: "12345678", appKey: "merchant-app-key" };
+const amegoCredentials = { sellerTaxId: " 12345678 ", appKey: " merchant-app-key " };
 
 function jsonResponse(value: unknown, status = 200): Response {
   return {
@@ -67,25 +67,24 @@ describe("e-invoice credential verification", () => {
     expect(init.method).toBe("POST");
     expect(init.headers).toEqual({ "Content-Type": "application/x-www-form-urlencoded" });
     const form = new URLSearchParams(String(init.body));
-    expect(form.get("invoice")).toBe(amegoCredentials.sellerTaxId);
+    expect(form.get("invoice")).toBe(amegoCredentials.sellerTaxId.trim());
     const rawData = form.get("data")!;
-    const query = JSON.parse(rawData) as { date_select: number; date_start: string; date_end: string; limit: number; page: number };
-    expect(query).toMatchObject({ date_select: 1, limit: 20, page: 1 });
-    expect(query.date_start).toMatch(/^\d{8}$/);
-    expect(query.date_end).toBe(query.date_start);
+    expect(rawData).toBe(JSON.stringify({ Page: 1, Limit: 1 }));
     const time = form.get("time")!;
     expect(Number(time)).toBeGreaterThan(1_700_000_000);
-    expect(form.get("sign")).toBe(CryptoJS.MD5(rawData + time + amegoCredentials.appKey).toString());
+    expect(form.get("sign")).toBe(CryptoJS.MD5(rawData + time + amegoCredentials.appKey.trim()).toString(CryptoJS.enc.Hex).toLowerCase());
+    expect(String(init.body)).toContain("data=%7B");
+    expect(String(init.body)).not.toContain(rawData);
     expect(url).not.toContain("f0401");
   });
 
   it("shows the actual AMEGO error code and message", async () => {
-    const fetcher = vi.fn<EInvoiceFetcher>().mockResolvedValue(jsonResponse({ code: 401, msg: "APP Key 驗證失敗" }));
+    const fetcher = vi.fn<EInvoiceFetcher>().mockResolvedValue(jsonResponse({ code: 16, msg: "APP Key 驗證失敗" }));
 
     const result = await probeEInvoiceConnection("amego", "production", amegoCredentials, fetcher);
 
     expect(result.success).toBe(false);
-    expect(result.serverCode).toBe("code=401");
+    expect(result.serverCode).toBe("code=16");
     expect(result.serverMessage).toBe("APP Key 驗證失敗");
   });
 

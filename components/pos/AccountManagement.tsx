@@ -84,7 +84,7 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       <Text style={styles.warning}>備份檔名為 OrangePOS_FullBackup_YYYYMMDD_HHmm.json，包含店舖資料、商品圖片、訂單、員工 PIN 憑證、打卡薪資紀錄及出單機設定，不包含本機主授權或二次模組授權。換機前請先以新申請碼完成新平板主授權；還原會先顯示店名與備份時間並要求 PIN 確認。只能選擇 Android 裝置本機、SD 卡或 USB 位置。</Text>
     </View>
-    <Text style={styles.caption}>版本：v1.0.48 · {Platform.OS === "android" ? "Android 本機文件存取" : "USB 備份功能僅支援 Android"}</Text>
+    <Text style={styles.caption}>版本：v1.0.49 · {Platform.OS === "android" ? "Android 本機文件存取" : "USB 備份功能僅支援 Android"}</Text>
   </View>;
 }
 

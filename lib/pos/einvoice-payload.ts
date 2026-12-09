@@ -32,6 +32,7 @@ export function buildEcpayIssuePayload(
   order: Order,
   draft: InvoiceCheckoutDraft,
   merchantId: string,
+  defaultNoticeEmail = "",
 ): EcpayIssuePayload {
   const totalAmount = orderPayableTotal(order);
   if (!Number.isInteger(totalAmount) || totalAmount <= 0) throw new Error("電子發票金額必須為正整數。");
@@ -43,7 +44,7 @@ export function buildEcpayIssuePayload(
     CustomerName: printed ? (draft.mode === "general" ? "消費者" : draft.buyerName.trim() || "消費者") : "",
     CustomerAddr: "",
     CustomerPhone: "",
-    CustomerEmail: "",
+    CustomerEmail: draft.buyerEmail.trim() || defaultNoticeEmail.trim() || "receipt@orangepos.tw",
     Print: printed ? "1" : "0",
     Donation: draft.mode === "donation" ? "1" : "0",
     LoveCode: draft.mode === "donation" ? draft.donationCode.trim() : "",

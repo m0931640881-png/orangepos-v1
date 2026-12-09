@@ -739,18 +739,30 @@ describe("共用印表機 formatter", () => {
     expect(payload).toContain("隨機碼");
     expect(payload).toContain("總計金額");
     expect(payload).toContain("測試示意資料．非正式發票");
-    expect(payload).toContain("\x1dk\x04");
-    expect(payload).toContain("https://example.test/left");
-    expect(payload).toContain("https://example.test/right");
-    expect(payload).toMatch(/\x1b2\x1bd\x04\x1d\x56\x42\x00$/);
-    expect(formatPrinterJobBytes(invoiceJob)).toEqual(expect.any(Uint8Array));
+    expect(payload).toContain("[Code39 一維條碼]");
+    expect(payload).toContain("[左右雙 QR Code]");
+    expect(payload).not.toContain("AB1234567811512091234310");
+    expect(payload).not.toContain("https://example.test/left");
+    expect(payload).toMatch(/\x1bd\x04\x1d\x56\x42\x00$/);
+
+    const rawJob = { ...invoiceJob, einvoice: { ...invoiceJob.einvoice!, preview: false } };
+    const bytes = Array.from(formatPrinterJobBytes(rawJob));
+    const hasSequence = (sequence: number[]) => bytes.some((_, index) => sequence.every((byte, offset) => bytes[index + offset] === byte));
+    expect(hasSequence([0x1d, 0x6b, 0x04])).toBe(true);
+    expect(hasSequence([0x1d, 0x68, 0x30, 0x1d, 0x77, 0x02, 0x1d, 0x48, 0x00, 0x1d, 0x6b, 0x04])).toBe(true);
+    expect(hasSequence([...Array.from("AB1234567811512091234310", (char) => char.charCodeAt(0)), 0x00, 0x0a])).toBe(true);
+    expect(hasSequence([0x1d, 0x76, 0x30, 0x00])).toBe(true);
+    expect(bytes.filter((byte, index) => byte === 0x1d && bytes[index + 1] === 0x76 && bytes[index + 2] === 0x30 && bytes[index + 3] === 0x00)).toHaveLength(1);
+    expect(bytes.slice(-7)).toEqual([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]);
+    expect(preparePrinterBatch([invoiceJob]).failures[0]?.error).toContain("測試示意發票禁止送至實體印表機");
   });
 
   it("拒絕把電子發票工作送到收據機或使用無效條碼/QR 資料", () => {
     const invoice = {
       sellerName: "橘點餐廳", invoiceNumber: "AB12345678", issuedAt: "2026-12-09T01:02:00.000Z",
       randomCode: "1234", totalAmount: 310, sellerTaxId: "12345678", barcodeString: "AB1234567811512091234310",
-      leftQrString: "", rightQrString: "",
+      leftQrString: "https://example.test/left", rightQrString: "https://example.test/right",
+      lines: [{ name: "珍珠奶茶", quantity: 2, amount: 310 }],
     };
     expect(() => formatPrinterJob({ ...baseJob, einvoice: invoice })).toThrow("ESC/POS 電子發票機");
     const dedicated = { ...baseJob, profile: { ...baseJob.profile, purpose: "einvoice" as const }, einvoice: invoice };

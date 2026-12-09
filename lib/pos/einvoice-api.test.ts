@@ -14,7 +14,7 @@ const ecpayCredentials = {
   hashKey: "ejCk326UnaZWKisg",
   hashIV: "q9jcZX8Ib9LM8wYk",
 };
-const amegoCredentials = { sellerTaxId: "12345678", appKey: "amego-test-key" };
+const amegoCredentials = { sellerTaxId: " 12345678 ", appKey: " amego-test-key " };
 const amegoIssuePayload = {
   OrderId: "order-0001",
   BuyerIdentifier: "0000000000",
@@ -139,10 +139,12 @@ describe("AMEGO form transport", () => {
     expect(fetcher.mock.calls[0][1].headers).toEqual({ "Content-Type": "application/x-www-form-urlencoded" });
     const form = new URLSearchParams(String(fetcher.mock.calls[0][1].body));
     const rawJson = JSON.stringify(amegoIssuePayload);
-    expect(form.get("invoice")).toBe(amegoCredentials.sellerTaxId);
+    expect(form.get("invoice")).toBe(amegoCredentials.sellerTaxId.trim());
     expect(form.get("data")).toBe(rawJson);
     expect(form.get("time")).toBe("1800000000");
-    expect(form.get("sign")).toBe(CryptoJS.MD5(rawJson + "1800000000" + amegoCredentials.appKey).toString());
+    expect(form.get("sign")).toBe(CryptoJS.MD5(rawJson + "1800000000" + amegoCredentials.appKey.trim()).toString(CryptoJS.enc.Hex).toLowerCase());
+    expect(String(fetcher.mock.calls[0][1].body)).toContain("data=%7B");
+    expect(String(fetcher.mock.calls[0][1].body)).not.toContain(rawJson);
     expect(result).toEqual({
       invoiceNumber: "AB12345678",
       issuedAt: "2026-12-09 12:00:00",

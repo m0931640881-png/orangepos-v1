@@ -16,7 +16,17 @@ export function canVoidConfirmedInvoice(
 }
 
 export function hasCompleteInvoiceProof(
-  invoice: Pick<ElectronicInvoiceOrderSnapshot, "barcodeString" | "leftQrString" | "rightQrString">,
+  invoice: Pick<ElectronicInvoiceOrderSnapshot, "invoiceNumber" | "issuedAt" | "sellerName" | "sellerTaxId" | "randomCode" | "barcodeString" | "leftQrString" | "rightQrString">,
 ): boolean {
-  return Boolean(invoice.barcodeString?.trim() && invoice.leftQrString?.trim() && invoice.rightQrString?.trim());
+  return Boolean(
+    invoice.invoiceNumber?.trim()
+    && invoice.issuedAt?.trim()
+    && Number.isFinite(new Date(invoice.issuedAt).getTime())
+    && invoice.sellerName?.trim()
+    && /^\d{8}$/.test(invoice.sellerTaxId?.trim() ?? "")
+    && /^\d{4}$/.test(invoice.randomCode?.trim() ?? "")
+    && invoice.barcodeString?.trim()
+    && invoice.leftQrString?.trim()
+    && invoice.rightQrString?.trim(),
+  );
 }

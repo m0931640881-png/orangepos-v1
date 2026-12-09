@@ -19,12 +19,18 @@ const order: Order = {
 };
 
 describe("electronic invoice issue payload mapping", () => {
-  it("uses consumer for general ECPay paper invoices without personal contact details", () => {
+  it("uses consumer for general ECPay paper invoices and supplies a default notification email", () => {
     const payload = buildEcpayIssuePayload(order, createInvoiceCheckoutDraft(), "2000132");
     expect(payload).toMatchObject({ Print: "1", CustomerName: "消費者", CustomerIdentifier: "" });
     expect(payload.CustomerAddr).toBe("");
     expect(payload.CustomerPhone).toBe("");
-    expect(payload.CustomerEmail).toBe("");
+    expect(payload.CustomerEmail).toBe("receipt@orangepos.tw");
+  });
+
+  it("prefers buyer email, then the merchant notification email, before the fallback address", () => {
+    const draft = createInvoiceCheckoutDraft();
+    expect(buildEcpayIssuePayload(order, draft, "2000132", " billing@example.tw ").CustomerEmail).toBe("billing@example.tw");
+    expect(buildEcpayIssuePayload(order, { ...draft, buyerEmail: "buyer@example.tw" }, "2000132", "billing@example.tw").CustomerEmail).toBe("buyer@example.tw");
   });
 
   it("builds ECPay carrier payload with order totals and a discount item", () => {
