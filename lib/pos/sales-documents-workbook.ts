@@ -20,6 +20,33 @@ function orderItemSummary(order: Order): string {
   }).join("、");
 }
 
+function invoiceNumber(order: Order): string {
+  const value = order.einvoice?.issueStatus === "issued" ? order.einvoice.invoiceNumber?.trim() ?? "" : "";
+  return /^[A-Z]{2}\d{8}$/i.test(value) ? `${value.slice(0, 2)}-${value.slice(2)}` : value;
+}
+
+function invoiceMode(order: Order): string {
+  const invoice = order.einvoice;
+  if (!invoice) return "";
+  return invoice.mode === "general" ? "一般列印"
+    : invoice.mode === "carrier" ? "手機載具"
+      : invoice.mode === "donation" ? "愛心捐贈"
+        : invoice.mode === "business" ? "買方統編" : "未記錄";
+}
+
+function invoiceStatus(order: Order): string {
+  const invoice = order.einvoice;
+  if (!invoice) return "";
+  if (invoice.issueStatus === "rejected") return "開立失敗";
+  if (invoice.issueStatus === "unknown") return "開立結果不明";
+  if (invoice.issueStatus === "issuing") return "開立中";
+  if (invoice.voidStatus === "voided") return `已作廢${invoice.voidedAt ? `（${localDateTime(invoice.voidedAt)}）` : ""}`;
+  if (invoice.voidStatus === "voiding") return "已開立／作廢中";
+  if (invoice.voidStatus === "rejected") return "已開立／作廢失敗";
+  if (invoice.voidStatus === "unknown") return "已開立／作廢結果不明";
+  return "已開立";
+}
+
 export function getSalesDocumentFileName(startDate: Date, endDate: Date): string {
   return `orangepos-sales-${dateText(startDate)}-${dateText(endDate)}.xlsx`;
 }
@@ -71,7 +98,7 @@ export function buildSalesDocumentWorkbook(orders: Order[], startDate: Date, end
   XLSX.utils.book_append_sheet(workbook, summarySheet, "查詢摘要");
 
   const orderRows: (string | number)[][] = [
-    ["建立時間（本機）", "訂單編號", "狀態", "型態", "桌號", "牌號", "電話", "商品摘要", "付款方式與金額", "訂單金額（NT$）", "實收（NT$）", "找零（NT$）", "備註"],
+    ["建立時間（本機）", "訂單編號", "狀態", "型態", "桌號", "牌號", "電話", "商品摘要", "付款方式與金額", "訂單金額（NT$）", "實收（NT$）", "找零（NT$）", "備註", "電子發票號碼", "開立方式", "發票狀態"],
     ...orders.map((order) => [
       localDateTime(order.createdAt),
       order.number,
@@ -86,12 +113,15 @@ export function buildSalesDocumentWorkbook(orders: Order[], startDate: Date, end
       order.received,
       order.change,
       order.note,
+      invoiceNumber(order),
+      invoiceMode(order),
+      invoiceStatus(order),
     ]),
   ];
   if (orders.length === 0) orderRows.push(["", "此查詢期間沒有銷售單據"]);
   const orderSheet = XLSX.utils.aoa_to_sheet(orderRows);
-  orderSheet["!cols"] = [{ wch: 24 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 56 }, { wch: 32 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 36 }];
-  orderSheet["!autofilter"] = { ref: `A1:M${Math.max(1, orderRows.length)}` };
+  orderSheet["!cols"] = [{ wch: 24 }, { wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 56 }, { wch: 32 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 36 }, { wch: 20 }, { wch: 14 }, { wch: 24 }];
+  orderSheet["!autofilter"] = { ref: `A1:P${Math.max(1, orderRows.length)}` };
   for (let row = 2; row <= orderRows.length; row += 1) {
     for (const column of ["J", "K", "L"]) {
       const amount = orderSheet[`${column}${row}`];
@@ -101,7 +131,7 @@ export function buildSalesDocumentWorkbook(orders: Order[], startDate: Date, end
   XLSX.utils.book_append_sheet(workbook, orderSheet, "銷售單據");
 
   const detailRows: (string | number)[][] = [
-    ["訂單編號", "建立時間（本機）", "狀態", "商品", "數量", "單價（NT$）", "客製內容", "小計（NT$）", "已退數量"],
+    ["訂單編號", "建立時間（本機）", "狀態", "商品", "數量", "單價（NT$）", "客製內容", "小計（NT$）", "已退數量", "電子發票號碼"],
     ...orders.flatMap((order) => order.lines.map((line) => [
       order.number,
       localDateTime(order.createdAt),
@@ -112,12 +142,13 @@ export function buildSalesDocumentWorkbook(orders: Order[], startDate: Date, end
       line.choices.map((choice) => `${choice.optionName}${choice.quantity > 1 ? ` ×${choice.quantity}` : ""}`).join("、"),
       lineTotal(line),
       returnedQuantity(order, line.id),
+      invoiceNumber(order),
     ])),
   ];
   if (detailRows.length === 1) detailRows.push(["", "", "", "此查詢期間沒有商品明細"]);
   const detailSheet = XLSX.utils.aoa_to_sheet(detailRows);
-  detailSheet["!cols"] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 28 }, { wch: 10 }, { wch: 16 }, { wch: 48 }, { wch: 18 }, { wch: 12 }];
-  detailSheet["!autofilter"] = { ref: `A1:I${Math.max(1, detailRows.length)}` };
+  detailSheet["!cols"] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 28 }, { wch: 10 }, { wch: 16 }, { wch: 48 }, { wch: 18 }, { wch: 12 }, { wch: 20 }];
+  detailSheet["!autofilter"] = { ref: `A1:J${Math.max(1, detailRows.length)}` };
   for (let row = 2; row <= detailRows.length; row += 1) {
     for (const column of ["F", "H"]) {
       const amount = detailSheet[`${column}${row}`];

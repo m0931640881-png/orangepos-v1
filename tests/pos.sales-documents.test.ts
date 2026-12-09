@@ -85,6 +85,14 @@ describe("銷售單據 Excel 郵件匯出", () => {
       createdAt: localIso(2025, 6, 10, 14),
       subtotal: 100,
       status: "已結帳",
+      einvoice: {
+        provider: "amego",
+        environment: "test",
+        issueStatus: "issued",
+        mode: "carrier",
+        carrierCode: "/ABC1234",
+        invoiceNumber: "AE30053194",
+      },
       itemReturns: [{ lineId: "item-tea", quantity: 1, returnedAt: localIso(2025, 6, 11, 9) }],
     });
     const start = new Date(2025, 5, 1);
@@ -102,11 +110,57 @@ describe("銷售單據 Excel 郵件匯出", () => {
     const sales = XLSX.utils.sheet_to_json(workbook.Sheets["銷售單據"], { header: 1 }) as unknown[][];
     expect(sales[1]?.[1]).toBe("T023");
     expect(sales[1]?.[7]).toContain("冬瓜茶 × 2");
+    expect(sales[0]).toEqual(expect.arrayContaining(["電子發票號碼", "開立方式", "發票狀態"]));
+    expect(sales[1]?.[13]).toBe("AE-30053194");
+    expect(sales[1]?.[14]).toBe("手機載具");
+    expect(sales[1]?.[15]).toBe("已開立");
     const details = XLSX.utils.sheet_to_json(workbook.Sheets["商品明細"], { header: 1 }) as unknown[][];
     expect(details[1]?.[3]).toBe("冬瓜茶");
     expect(details[1]?.[8]).toBe(1);
+    expect(details[0]).toContain("電子發票號碼");
+    expect(details[1]?.[9]).toBe("AE-30053194");
     expect(getSalesDocumentFileName(start, end)).toBe("orangepos-sales-2025-06-01-2025-06-30.xlsx");
     expect(getSalesDocumentEmailSubject(start, end)).toContain("2025-06-01 至 2025-06-30");
     expect(getSalesDocumentEmailBody([order], start, end, "已結帳")).toContain("單據狀態篩選：已結帳");
+  });
+
+  it("匯出已作廢與開立失敗狀態，不把失敗訂單誤列為已開立發票", () => {
+    const voidedOrder = makeOrder({
+      id: "sale-voided",
+      number: "T024",
+      createdAt: localIso(2025, 6, 10, 15),
+      subtotal: 80,
+      einvoice: {
+        provider: "ecpay",
+        environment: "production",
+        issueStatus: "issued",
+        mode: "general",
+        invoiceNumber: "AB12345678",
+        voidStatus: "voided",
+        voidedAt: localIso(2025, 6, 11, 9),
+      },
+    });
+    const rejectedOrder = makeOrder({
+      id: "sale-rejected",
+      number: "T025",
+      createdAt: localIso(2025, 6, 10, 16),
+      subtotal: 90,
+      einvoice: {
+        provider: "amego",
+        environment: "test",
+        issueStatus: "rejected",
+        mode: "donation",
+        donationCode: "168001",
+        lastMessage: "API rejected",
+      },
+    });
+    const workbook = XLSX.read(buildSalesDocumentWorkbook([voidedOrder, rejectedOrder], new Date(2025, 5, 1), new Date(2025, 5, 30)), { type: "array" });
+    const sales = XLSX.utils.sheet_to_json(workbook.Sheets["銷售單據"], { header: 1 }) as unknown[][];
+    expect(sales[1]?.[13]).toBe("AB-12345678");
+    expect(sales[1]?.[14]).toBe("一般列印");
+    expect(String(sales[1]?.[15])).toContain("已作廢");
+    expect(sales[2]?.[13]).toBe("");
+    expect(sales[2]?.[14]).toBe("愛心捐贈");
+    expect(sales[2]?.[15]).toBe("開立失敗");
   });
 });
