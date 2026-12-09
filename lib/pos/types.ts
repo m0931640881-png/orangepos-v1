@@ -88,7 +88,39 @@ export type Order = {
 };
 export type EmailRecipientGroups = [string, string];
 export type HandoverPeriod = "day" | "month" | "year";
-export type HandoverProductSale = { productId: string; productName: string; quantity: number; totalAmount: number };
+export type HandoverProductSale = {
+  productId: string;
+  productName: string;
+  quantity: number;
+  totalAmount: number;
+  categoryId?: string;
+  categoryName?: string;
+  categorySort?: number;
+  gifted?: boolean;
+};
+export type HandoverSettlementSnapshot = {
+  storeName: string;
+  shiftNumber: string;
+  handoverStaff: string;
+  shiftStart: string;
+  shiftEnd: string;
+  transactionCount: number;
+  salesTotal: number;
+  discountTotal: number;
+  reversalCount: number;
+  reversalAmount: number;
+  netRevenue: number;
+  paymentMethods: { name: string; count: number; amount: number }[];
+  orderSources: { name: string; count: number; amount: number }[];
+  productSales: HandoverProductSale[];
+  totalProductQuantity: number;
+  openingCash: number | null;
+  cashSales: number | null;
+  cashRefunds: number | null;
+  expectedCash: number | null;
+  cashCounted: number | null;
+  cashDifference: number | null;
+};
 export type HandoverBackupMode = "usb-email" | "usb-only";
 export type HandoverAttendanceDetail = { employeeId?: string; employeeName: string; clockIn: string; clockOut: string; workDate?: string };
 export type HandoverRecord = {
@@ -102,6 +134,8 @@ export type HandoverRecord = {
   /** Legacy aggregate from v15; new handovers save per-product details in productSales. */
   productQuantity?: number;
   productSales?: HandoverProductSale[];
+  /** Immutable account and categorized-item snapshot used for historical receipt reprints. */
+  settlementSnapshot?: HandoverSettlementSnapshot;
   /** Immutable staff/time snapshot captured when this shift was handed over. */
   attendanceDetails?: HandoverAttendanceDetail[];
   openingCash?: number;

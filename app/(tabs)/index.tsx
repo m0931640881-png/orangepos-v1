@@ -66,6 +66,7 @@ import { hasRequiredEInvoiceCredentials, loadEInvoiceCredentials } from "@/lib/p
 import { invoiceRequiresPaper } from "@/lib/pos/einvoice-ui";
 import { canVoidConfirmedInvoice, createPendingInvoiceSnapshot, hasCompleteInvoiceProof } from "@/lib/pos/einvoice-lifecycle";
 import { sendHandoverBackupEmail } from "@/lib/pos/handover-backup-email";
+import { pruneRecentHandoverRecords } from "@/lib/pos/handover-history";
 import { SalesDocuments } from "@/components/pos/SalesDocuments";
 import { HandoverReport } from "@/components/pos/HandoverReport";
 import { AccountManagement } from "@/components/pos/AccountManagement";
@@ -1912,7 +1913,7 @@ export default function HomeScreen() {
   };
 
   const buildHandoverCommittedState = (base: PosState, record: NonNullable<PosState["handoverRecords"]>[number]): PosState => {
-    const handoverRecords = [...(base.handoverRecords ?? []).filter((item) => item.id !== record.id), record];
+    const handoverRecords = pruneRecentHandoverRecords([...(base.handoverRecords ?? []).filter((item) => item.id !== record.id), record]);
     const attendanceRecords = (base.attendanceRecords ?? []).map((item) =>
       item.employeeId === loggedInEmployeeId && !item.clockOut && Date.parse(item.clockIn) <= Date.parse(record.recordedAt)
         ? { ...item, clockOut: record.recordedAt }
@@ -2254,6 +2255,8 @@ export default function HomeScreen() {
                 printerProfiles={data.printerProfiles ?? []}
                 merchantProfile={data.merchantProfile}
                 currentEmployeeName={currentEmployee?.name}
+                categories={data.categories ?? []}
+                products={data.products ?? []}
                 employees={data.employees ?? []}
                 attendanceRecords={data.attendanceRecords ?? []}
                 handoverBackupMode={data.handoverBackupMode ?? "usb-only"}
@@ -2271,6 +2274,15 @@ export default function HomeScreen() {
                 }}
                 onHandoverBackupModeChange={saveHandoverBackupMode}
                 onRecordHandover={(record) => requireOwnerApproval("交接班結算", () => persistHandoverRecord(record))}
+                onPruneHandoverHistory={async () => {
+                  const current = dataRef.current;
+                  if (!current) return;
+                  const handoverRecords = pruneRecentHandoverRecords(current.handoverRecords ?? []);
+                  if (handoverRecords.length === (current.handoverRecords ?? []).length) return;
+                  const updated = { ...current, handoverRecords };
+                  await saveLocalState(updated);
+                  commitData(updated);
+                }}
                 onHandoverBackup={handleHandoverBackup}
                 emailGroups={data.emailGroups ?? ["", ""]}
                 onEmailGroupsChange={(emailGroups) => patchData((state) => ({ ...state, emailGroups }))}

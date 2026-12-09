@@ -87,6 +87,26 @@ describe("共用印表機 formatter", () => {
     expect(receipt.endsWith("\x1b\x64\x04\x1d\x56\x42\x00")).toBe(true);
   });
 
+  it("總數與找零摘要分別貼齊 58mm 32 格及 80mm 48 格最右邊線", () => {
+    for (const [paperWidth, expectedWidth] of [[58, 32], [80, 48]] as const) {
+      const receipt = formatPrinterJob({
+        ...baseJob,
+        profile: { ...baseJob.profile, paperWidth },
+      });
+      const summaryRows = receipt.split("\n").filter((row) => row.includes("總數：") || row.includes("找零："));
+      expect(summaryRows).toHaveLength(2);
+      for (const row of summaryRows) {
+        const visible = row
+          .replace(/\x1b3./g, "")
+          .replace(/\x1b[aEd]./g, "")
+          .replace(/\x1d!.|\x1bE.|\x1b2/g, "");
+        expect(getPrinterDisplayWidth(visible)).toBe(expectedWidth);
+      }
+      expect(summaryRows[0]).toContain("\x1d!\x00");
+      expect(summaryRows[1]).toContain("\x1d!\x00");
+    }
+  });
+
   it("已開立發票的客戶收據將發票資訊以標準小字放在收據最下方", () => {
     const lineFontSizes = createDefaultPrinterLineFontSizes(58);
     lineFontSizes.receipt.time = "doubleWidthHeight";
@@ -103,6 +123,9 @@ describe("共用印表機 formatter", () => {
     expect(carrierReceipt.indexOf("電子發票：")).toBeGreaterThan(carrierReceipt.indexOf("實收："));
     expect(carrierReceipt.indexOf("載具：")).toBeGreaterThan(carrierReceipt.indexOf("備註：少辣"));
     expect(carrierReceipt.split("\n").find((row) => row.includes("時間："))).toContain("\x1d!\x00");
+    const invoiceLine = carrierReceipt.split("\n").find((row) => row.includes("電子發票："))!;
+    expect(invoiceLine).toContain("\x1d!\x01\x1bE\x01");
+    expect(carrierReceipt.lastIndexOf("-".repeat(32), carrierReceipt.indexOf("電子發票："))).toBeGreaterThan(carrierReceipt.indexOf("找零："));
     expect(carrierReceipt.split("\n").find((row) => row.includes("電子發票："))).toContain("\x1d!\x00");
     expect(carrierReceipt.split("\n").find((row) => row.includes("載具："))).toContain("\x1d!\x00");
 
@@ -156,7 +179,7 @@ describe("共用印表機 formatter", () => {
     const receipt = formatPrinterJob({ ...baseJob, profile: { ...baseJob.profile, paperWidth: 80 } });
     expect(receipt).toContain("訂單來源：現場點餐");
     expect(receipt).toContain("時間：11/27 12:30");
-    expect(receipt).toContain("應收: 310");
+    expect(receipt).toContain("應收：310");
     expect(receipt).not.toContain("\x1dv0");
     const visibleRows = receipt.split("\n").map((row) => row.replace(/\x1b(?:3.|a.|M.|!.|E.|2)|\x1d!./g, "").replace(/\x1c&/g, "")).filter((row) => /商品名稱|珍珠奶茶/.test(row));
     expect(visibleRows.every((row) => getPrinterDisplayWidth(row) <= 42)).toBe(true);

@@ -20,7 +20,7 @@ export interface ShiftSettlementReport {
   reversalAmount?: number | null;
   netRevenue?: number | null;
   paymentMethods: ShiftReportAmountRow[];
-  productSales?: { name: string; quantity: number }[];
+  productSales?: { name: string; quantity: number; productId?: string; productName?: string; totalAmount?: number; categoryId?: string; categoryName?: string; categorySort?: number; gifted?: boolean }[];
   totalProductQuantity?: number;
   orderSources: ShiftReportAmountRow[];
   attendanceDetails?: { employeeName: string; clockIn: string; clockOut: string }[];
@@ -51,6 +51,8 @@ export interface ShiftReportConfig {
   fontSize?: ShiftReportFontSize;
   /** Store-title size. Defaults to double-width, double-height (2x2). */
   titleSize?: ShiftReportFontSize;
+  /** Select one independently cut handover slip, or preserve the legacy combined report. */
+  reportPart?: "full" | "accounts" | "products";
 }
 
 export type ShiftReportFormatterConfig = ShiftReportConfig;
@@ -197,6 +199,7 @@ export function buildShiftReport(
   const lineSpacingDots = Number.isInteger(config.lineSpacingDots) && config.lineSpacingDots! >= 24 && config.lineSpacingDots! <= 60
     ? config.lineSpacingDots
     : undefined;
+  const reportPart = config.reportPart ?? "full";
   const columns = DEFAULT_COLUMNS;
   const reportColumns = Math.max(1, Math.floor(columns / horizontalScale(fontSize)));
   const edgeForFont = (physicalEdge: number) => Math.floor(physicalEdge / horizontalScale(fontSize));
@@ -231,74 +234,118 @@ export function buildShiftReport(
     `${ESC}@\x1c&`,
     `${lineSpacingDots === undefined ? "" : `${ESC}3${String.fromCharCode(Math.round(lineSpacingDots * verticalScale(titleSize)))}`}${ESC}a\x01${fontCommands(titleSize)}${ESC}E\x01${centered(big5SafeCharacters(report.storeName), storeTitleColumns(titleSize))}\n${fontCommands("standard")}${ESC}E\x00${ESC}a\x00${lineSpacingDots === undefined ? "" : `${ESC}2`}`,
   ];
-  append(report.reportTitle ?? "【交接班結算報表】", { align: 1, size: "doubleWidthHeight", bold: true });
+  const defaultTitle = reportPart === "accounts"
+    ? "【交接班結算報表 - 帳務聯】"
+    : reportPart === "products"
+      ? "【交接班結算報表 - 商品統計】"
+      : "【交接班結算報表】";
+  append(report.reportTitle ?? defaultTitle, { align: 1, size: "doubleWidthHeight", bold: true });
   append("=".repeat(columns), { size: "standard" });
 
   pair("班別單號", formatText(report.shiftNumber));
   pair("交班人員", formatText(report.handoverStaff), 32);
-  pair("開班時間", formatText(report.shiftStart), 38);
+  if (reportPart !== "products") pair("開班時間", formatText(report.shiftStart), 38);
   pair("交班時間", formatText(report.shiftEnd), 38);
 
-  section("營業總覽");
-  pair("總交易筆數", formatCount(report.transactionCount));
-  pair("銷售總額", formatMoney(report.salesTotal));
-  pair("折扣與折讓", formatNegativeMoney(report.discountTotal));
-  pair(
-    `作廢／退單 (${formatCompactCount(report.reversalCount, "筆")})`,
-    formatNegativeMoney(report.reversalAmount),
-  );
-  emphasized("營業淨額", formatMoney(report.netRevenue));
-
-  section("付款方式明細");
-  for (const payment of report.paymentMethods) {
-    pair(
-      `${formatText(payment.name)} (${formatCompactCount(payment.count, "筆")})`,
-      formatMoney(payment.amount),
-    );
-  }
-
-  section("當日銷售商品數量統計");
-  const productSales = [...(report.productSales ?? [])].sort((a, b) => b.quantity - a.quantity);
-  for (const product of productSales) pair(product.name, `x ${Math.trunc(product.quantity)}`);
-  const totalProductQuantity = report.totalProductQuantity ?? productSales.reduce((sum, product) => sum + product.quantity, 0);
-  pair("商品總銷售數", `${Math.trunc(totalProductQuantity)}份`);
-
-  section("訂單來源統計");
-  for (const source of report.orderSources) {
-    pair(
-      `${formatText(source.name)} (${formatCompactCount(source.count, "單")})`,
-      formatMoney(source.amount),
-    );
-  }
-
-  section("錢箱現金盤點");
-  pair("開班備用金", formatMoney(report.openingCash));
-  pair("＋ 現金銷售收入", formatMoney(report.cashSales));
-  pair("－ 現金退款／支出", formatMoney(report.cashRefunds));
-  emphasized("錢箱應有現金", formatMoney(report.expectedCash));
-  pair("實際點鈔金額", formatMoney(report.cashCounted));
-  emphasized("現金短溢差額", formatSignedMoney(report.cashDifference));
-
-  section("當班人員出勤紀錄");
-  if (report.attendanceDetails?.length) {
-    for (const attendance of report.attendanceDetails) {
-      pair(attendance.employeeName, `${attendance.clockIn} ~ ${attendance.clockOut}`, 32);
+  const appendProductStatistics = () => {
+    section(reportPart === "full" ? "當日銷售商品數量統計" : "商品銷售數量統計");
+    const products = [...(report.productSales ?? [])].sort((left, right) => reportPart === "full"
+      ? right.quantity - left.quantity
+      : (left.categoryId ? left.categorySort ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER) - (right.categoryId ? right.categorySort ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+        || (left.categoryName ?? "").localeCompare(right.categoryName ?? "", "zh-TW")
+        || left.name.localeCompare(right.name, "zh-TW"));
+    const groups = new Map<string, { title: string; products: typeof products }>();
+    for (const product of products) {
+      const categoryKey = product.categoryId ?? "__other__";
+      const title = product.categoryId ? product.categoryName?.trim() || "其他" : "其他";
+      const group = groups.get(categoryKey) ?? { title, products: [] };
+      group.products.push(product);
+      groups.set(categoryKey, group);
     }
-  } else {
-    pair("本期無打卡紀錄", "", 32);
+    const appendProductRow = (product: typeof products[number]) => {
+      if (reportPart === "full") {
+        pair(product.name, `x ${Math.trunc(product.quantity)}`);
+        return;
+      }
+      const gifted = product.gifted || /^\[贈\]/u.test(product.name);
+      const name = product.name.replace(/^\[贈\]\s*/u, "");
+      pair(`${gifted ? "[贈] " : ""}${name}`, `x ${Math.trunc(product.quantity)}`);
+    };
+    if (reportPart === "full") {
+      products.forEach(appendProductRow);
+    } else {
+      for (const group of groups.values()) {
+        append(`【${big5SafeCharacters(group.title)}】`, { size: "standard", bold: true });
+        group.products.forEach(appendProductRow);
+      }
+    }
+    const totalProductQuantity = report.totalProductQuantity ?? products.reduce((sum, product) => sum + product.quantity, 0);
+    if (reportPart !== "full") append(padRight("-".repeat(columns), columns), { size: "standard" });
+    if (reportPart === "full") pair("商品總銷售數", `${Math.trunc(totalProductQuantity)}份`);
+    else emphasized("商品總銷售數", `${Math.trunc(totalProductQuantity)} 份`);
+  };
+
+  if (reportPart !== "products") {
+    section("營業總覽");
+    pair("總交易筆數", formatCount(report.transactionCount));
+    pair("銷售總額", formatMoney(report.salesTotal));
+    pair("折扣與折讓", formatNegativeMoney(report.discountTotal));
+    pair(
+      `作廢／退單 (${formatCompactCount(report.reversalCount, "筆")})`,
+      formatNegativeMoney(report.reversalAmount),
+    );
+    emphasized("營業淨額", formatMoney(report.netRevenue));
+
+    section("付款方式明細");
+    for (const payment of report.paymentMethods) {
+      pair(
+        `${formatText(payment.name)} (${formatCompactCount(payment.count, "筆")})`,
+        formatMoney(payment.amount),
+      );
+    }
   }
 
-  append(padRight("-".repeat(columns), columns), { size: "standard" });
-  const signature = (label: string) => {
-    const underlineWidth = Math.min(24, Math.floor(columns / 2));
-    append(
-      `${padRight(label, columns - underlineWidth)}${"_".repeat(underlineWidth)}`,
-      { size: "standard" },
-    );
-  };
-  signature("交班人簽名：");
-  append("");
-  signature("接班人簽名：");
+  if (reportPart !== "accounts") appendProductStatistics();
+
+  if (reportPart !== "products") {
+    section("訂單來源統計");
+    for (const source of report.orderSources) {
+      pair(
+        `${formatText(source.name)} (${formatCompactCount(source.count, "單")})`,
+        formatMoney(source.amount),
+      );
+    }
+
+    section("錢箱現金盤點");
+    pair("開班備用金", formatMoney(report.openingCash));
+    pair("＋ 現金銷售收入", formatMoney(report.cashSales));
+    pair("－ 現金退款／支出", formatMoney(report.cashRefunds));
+    emphasized("錢箱應有現金", formatMoney(report.expectedCash));
+    pair("實際點鈔金額", formatMoney(report.cashCounted));
+    emphasized("現金短溢差額", formatSignedMoney(report.cashDifference));
+
+    if (reportPart === "full") {
+      section("當班人員出勤紀錄");
+      if (report.attendanceDetails?.length) {
+        for (const attendance of report.attendanceDetails) {
+          pair(attendance.employeeName, `${attendance.clockIn} ~ ${attendance.clockOut}`, 32);
+        }
+      } else {
+        pair("本期無打卡紀錄", "", 32);
+      }
+    }
+
+    append(padRight("-".repeat(columns), columns), { size: "standard" });
+    const signature = (label: string) => {
+      const underlineWidth = Math.min(24, Math.floor(columns / 2));
+      append(`${padRight(label, columns - underlineWidth)}${"_".repeat(underlineWidth)}`, { size: "standard" });
+    };
+    signature(reportPart === "accounts" ? "交班人員簽名：" : "交班人簽名：");
+    if (reportPart === "full") {
+      append("");
+      signature("接班人簽名：");
+    }
+  }
   output.push(...rows, `${lineSpacingDots === undefined ? "" : `${ESC}2`}${ESC}d\x05${GS}V\x42\x00`);
   return encodeBig5(output.join(""));
 }

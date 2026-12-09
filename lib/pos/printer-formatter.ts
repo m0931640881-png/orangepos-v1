@@ -498,11 +498,6 @@ function formatEscPos(job: PrinterBatchJob): string {
     if (job.order.p2pOrder && job.order.paymentInfo) line(`付款方式：${cleanText(job.order.paymentInfo)}`);
     if (visibility.receipt.divider) dividerLine();
 
-    const padCell = (value: string, cells: number, align: "left" | "center" | "right" = "left") => {
-      const fitted = fitColumns(value, cells);
-      const space = Math.max(0, cells - displayWidth(fitted));
-      return align === "right" ? " ".repeat(space) + fitted : align === "center" ? " ".repeat(Math.floor(space / 2)) + fitted + " ".repeat(Math.ceil(space / 2)) : fitted + " ".repeat(space);
-    };
     const columnPreset = fontSizes.receipt.header;
     const columnPositions = columnOffsets[columnPreset];
     const positionedRow = (name: string, quantity: string, subtotal: string, size: EscPosFontSize) =>
@@ -511,11 +506,10 @@ function formatEscPos(job: PrinterBatchJob): string {
       Math.floor(columns / horizontalScale(size)) - 1,
       Math.round((columnPositions.itemName + 2) * horizontalScale(columnPreset) / horizontalScale(size)),
     ));
-    const compactSummary = (size: EscPosFontSize, left: string, right: string) => {
-      const scale = horizontalScale(size);
-      const leftColumns = Math.max(1, Math.floor(20 / scale));
-      const rightColumns = Math.max(Math.floor(17 / scale), displayWidth(right));
-      return `${padCell(left, leftColumns)}${fitColumns(right, rightColumns)}`;
+    const summaryLine = (left: string, right: string) => {
+      const summaryColumns = profile.paperWidth === 58 ? 32 : 48;
+      const text = rightAlign(left, right, summaryColumns);
+      lines.push(lineSpacingCommand("standard"), `${ESC}a\x00`, scaledLine(text, "standard"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
     };
     if (visibility.receipt.header) {
       const size = fontSizes.receipt.header;
@@ -541,28 +535,16 @@ function formatEscPos(job: PrinterBatchJob): string {
     if (visibility.receipt.divider) dividerLine();
     const totalCount = job.lines.reduce((sum, item) => sum + item.quantity, 0);
     if (visibility.receipt.amountSummary) {
-      const size = fontSizes.receipt.amountSummary;
       if ((job.order.discountAmount ?? 0) > 0) {
         const discountLine = `原價 ${Math.round(job.order.subtotal ?? (job.order.totalAmount + (job.order.discountAmount ?? 0)))} 折讓 -${Math.round(job.order.discountAmount ?? 0)}`;
-        rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : Math.floor(width / horizontalScale(size))), "standard");
+        rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : width), "standard");
       }
-      const summaryColumns = profile.paperWidth !== 58 ? 38 : Math.max(1, Math.floor(width / horizontalScale(size)));
-      const summary = profile.paperWidth !== 58
-        ? compactSummary(size, `應收: ${Math.round(job.order.totalAmount)}`, `總數: ${totalCount}`)
-        : rightAlign(`應收：${Math.round(job.order.totalAmount)}`, `總數：${totalCount}`, summaryColumns);
-      rowLine("receipt", "amountSummary", summary, profile.paperWidth !== 58 ? "standard" : "doubleWidthHeight");
+      summaryLine(`應收：${Math.round(job.order.totalAmount)}`, `總數：${totalCount}`);
     }
     if (visibility.receipt.paymentSummary) {
-      const size = fontSizes.receipt.paymentSummary;
-      const summaryColumns = Math.max(1, Math.floor(width / horizontalScale(size)));
-      const paymentSummary = job.order.p2pOrder
-        ? "線上訂單"
-        : job.order.precheckout
-          ? "付款：尚未結帳"
-          : profile.paperWidth !== 58
-            ? compactSummary(size, `實收: ${Math.round(job.order.received)}`, `找零: ${Math.round(job.order.change)}`)
-            : rightAlign(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`, summaryColumns);
-      rowLine("receipt", "paymentSummary", paymentSummary, profile.paperWidth !== 58 ? "standard" : "doubleWidthHeight");
+      if (job.order.p2pOrder) line("線上訂單", "left", "standard");
+      else if (job.order.precheckout) line("付款：尚未結帳", "left", "standard");
+      else summaryLine(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`);
     }
     if (visibility.receipt.note && note) {
       const size = fontSizes.receipt.note;
@@ -572,7 +554,8 @@ function formatEscPos(job: PrinterBatchJob): string {
     }
     if (invoiceReceipt?.issueStatus === "issued" && invoiceReceipt.invoiceNumber?.trim()) {
       const invoiceNumber = invoiceReceipt.invoiceNumber.trim().replace(/^([A-Z]{2})(\d{8})$/i, "$1-$2");
-      line(`電子發票：${invoiceNumber}`, "left", "standard");
+      dividerLine();
+      line(`電子發票：${invoiceNumber}`, "left", "doubleHeight", true);
       if (invoiceReceipt.mode === "carrier" && invoiceReceipt.carrierCode?.trim()) line(`載具：${invoiceReceipt.carrierCode.trim()}`, "left", "standard");
       if (invoiceReceipt.mode === "donation" && invoiceReceipt.donationCode?.trim()) line(`捐贈碼：${invoiceReceipt.donationCode.trim()}`, "left", "standard");
       if (invoiceReceipt.mode === "business" && invoiceReceipt.buyerTaxId?.trim()) line(`統編：${invoiceReceipt.buyerTaxId.trim()}`, "left", "standard");

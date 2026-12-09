@@ -70,6 +70,43 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     }
   });
 
+  it("帳務聯只含帳務欄位並有簽名欄，商品統計聯依分類排序且每張獨立切紙", () => {
+    const report: ShiftSettlementReport = {
+      ...createShiftReportSample(),
+      productSales: [
+        { name: "烏龍茶", quantity: 2, categoryId: "drink", categoryName: "飲品", categorySort: 20 },
+        { name: "牛肉鍋", quantity: 1, categoryId: "hotpot", categoryName: "鍋物", categorySort: 1 },
+        { name: "豆腐", quantity: 1, categoryId: "hotpot", categoryName: "鍋物", categorySort: 1, gifted: true },
+        { name: "紙袋", quantity: 1 },
+      ],
+      totalProductQuantity: 5,
+    };
+    const accountBytes = buildShiftReport(report, { reportPart: "accounts" });
+    const account = decodeBig5(accountBytes);
+    expect(account).toContain("【交接班結算報表 - 帳務聯】");
+    expect(account).toContain("營業總覽");
+    expect(account).toContain("付款方式明細");
+    expect(account).toContain("訂單來源統計");
+    expect(account).toContain("錢箱現金盤點");
+    expect(account).toContain("交班人員簽名：");
+    expect(account).not.toContain("烏龍茶");
+    expect(Array.from(accountBytes.slice(-7))).toEqual([0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00]);
+
+    const productBytes = buildShiftReport(report, { reportPart: "products" });
+    const products = decodeBig5(productBytes);
+    expect(products).toContain("【交接班結算報表 - 商品統計】");
+    expect(products).toContain("【鍋物】");
+    expect(products).toContain("【飲品】");
+    expect(products).toContain("【其他】");
+    expect(products.indexOf("【鍋物】")).toBeLessThan(products.indexOf("【飲品】"));
+    expect(products.indexOf("【飲品】")).toBeLessThan(products.indexOf("【其他】"));
+    expect(products).toContain("[贈] 豆腐");
+    expect(products).toContain("商品總銷售數");
+    expect(products).not.toContain("營業總覽");
+    expect(products).not.toContain("現金收款");
+    expect(Array.from(productBytes.slice(-7))).toEqual([0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00]);
+  });
+
   it("商品總銷售數將數字與份單位緊貼輸出在同一行", () => {
     const report = { ...createShiftReportSample(), totalProductQuantity: 4 };
     const decoded = decodeBig5(buildShiftReport(report));
@@ -77,6 +114,33 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(totalLine).toBeTruthy();
     expect(visibleText(totalLine!)).toContain("4份");
     expect(visibleText(totalLine!)).not.toContain("4 份");
+  });
+
+  it("full 日結維持舊商品數量排序、商品名稱與無分隔線總數行", () => {
+    const report: ShiftSettlementReport = {
+      ...createShiftReportSample(),
+      productSales: [
+        { name: "未分類商品", quantity: 1 },
+        { name: "大量商品", quantity: 5, categoryId: "drink", categoryName: "飲品", categorySort: 20 },
+        { name: "贈送商品", quantity: 3, categoryId: "food", categoryName: "主食", categorySort: 1, gifted: true },
+      ],
+      totalProductQuantity: 9,
+    };
+    const decoded = decodeBig5(buildShiftReport(report));
+    const lines = decoded.split("\n");
+    const visible = visibleLines(decoded);
+    const highIndex = visible.findIndex((line) => line.includes("大量商品"));
+    const giftedIndex = visible.findIndex((line) => line.includes("贈送商品"));
+    const lowIndex = visible.findIndex((line) => line.includes("未分類商品"));
+    const totalIndex = visible.findIndex((line) => line.includes("商品總銷售數"));
+
+    expect(highIndex).toBeLessThan(giftedIndex);
+    expect(giftedIndex).toBeLessThan(lowIndex);
+    expect(decoded).not.toContain("【飲品】");
+    expect(decoded).not.toContain("【主食】");
+    expect(visible[totalIndex]).toContain("9份");
+    expect(visible[totalIndex - 1]).toContain("未分類商品");
+    expect(lines.find((line) => line.includes("商品總銷售數"))).not.toContain("\x1bE\x01");
   });
 
   it("日期與報表數值共用固定右錨點；中字輸出仍保持同列比例", () => {

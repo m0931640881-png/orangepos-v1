@@ -172,6 +172,28 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.handoverRecords).toEqual(state.handoverRecords);
   });
 
+  it("round-trips full handover account and categorized-product reprint snapshots", () => {
+    const state = structuredClone(seedState);
+    const recordedAt = new Date().toISOString();
+    const productSales = [{ productId: "tea", productName: "冬瓜茶", quantity: 2, totalAmount: 100, categoryId: "drinks", categoryName: "飲品", categorySort: 10, gifted: true }];
+    state.handoverRecords = [{
+      id: "handover-snapshot",
+      recordedAt,
+      reportPeriod: "day",
+      reportLabel: "2026 年 12 月 09 日",
+      productSales,
+      productQuantity: 2,
+      settlementSnapshot: {
+        storeName: "橘點小館", shiftNumber: "SH-20261209-01", handoverStaff: "王小明", shiftStart: "12/09 08:00", shiftEnd: "12/09 16:00",
+        transactionCount: 2, salesTotal: 150, discountTotal: 0, reversalCount: 0, reversalAmount: 0, netRevenue: 150,
+        paymentMethods: [{ name: "現金", count: 2, amount: 150 }], orderSources: [{ name: "現場點餐", count: 2, amount: 150 }],
+        productSales, totalProductQuantity: 2, openingCash: 1000, cashSales: 150, cashRefunds: 0, expectedCash: 1150, cashCounted: 1150, cashDifference: 0,
+      },
+    }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.handoverRecords?.[0].settlementSnapshot).toEqual(state.handoverRecords[0].settlementSnapshot);
+  });
+
   it("round-trips handover backup mode and attendance snapshots", () => {
     for (const handoverBackupMode of ["usb-email", "usb-only"] as const) {
       const state = structuredClone(seedState);
