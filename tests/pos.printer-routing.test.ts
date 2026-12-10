@@ -111,6 +111,16 @@ describe("結帳多機分單", () => {
     expect(jobs[0].printFullOrder).toBe(true);
   });
 
+  it("只標記明確反結帳列印或已反結帳／全退貨訂單的工作", () => {
+    const profileWithReceipt = profile({ printFullOrder: true });
+    const normalJob = createPrinterBatchJobs(order, [profileWithReceipt], products)[0]!;
+    const reversalJob = createPrinterBatchJobs(order, [profileWithReceipt], products, undefined, undefined, undefined, [], true)[0]!;
+    const returnedOrderJob = createPrinterBatchJobs({ ...order, status: "已退貨" }, [profileWithReceipt], products)[0]!;
+    expect(normalJob.isReversal).toBeUndefined();
+    expect(reversalJob.isReversal).toBe(true);
+    expect(returnedOrderJob.isReversal).toBe(true);
+  });
+
   it("收據及廚房單依目前分類 sort 動態排序，同分類維持點餐順序且無分類最後", () => {
     const giftLine = { ...order.lines[0]!, name: "[贈]冬瓜茶", unitPrice: 0, choices: [{ groupId: "addon", groupName: "加料", optionId: "pearls", optionName: "珍珠", unitPrice: 20, quantity: 1 }] };
     const extendedOrder: Order = {

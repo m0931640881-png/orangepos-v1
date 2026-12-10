@@ -45,6 +45,7 @@ import {
   importPrinterProfiles,
 } from "@/lib/pos/printer-profile-files";
 import { formatPrinterJob } from "@/lib/pos/printer-formatter";
+import { ensureBluetoothPermissions } from "@/lib/pos/bluetooth-permissions";
 import { PrinterLayoutPreview } from "./PrinterLayoutPreview";
 
 type Props = {
@@ -432,6 +433,10 @@ export function PrinterManagement({
     try {
       if (Platform.OS !== "android")
         throw new Error("藍牙與 USB 掃描僅支援 Android。");
+      if (kind === "bluetooth" && !(await ensureBluetoothPermissions())) {
+        setNotice("需要開啟藍牙與鄰近裝置權限才能連接出單機。");
+        return;
+      }
       const result =
         kind === "bluetooth"
           ? await getPairedBluetoothDevices()
@@ -506,6 +511,15 @@ export function PrinterManagement({
     try {
       const needsBluetooth = targets.some((profile) => profile.connection === "bluetooth-spp");
       const needsUsb = targets.some((profile) => profile.connection === "usb");
+      if (needsBluetooth && !(await ensureBluetoothPermissions())) {
+        setHealth(Object.fromEntries(targets.map((profile) => [profile.id, {
+          success: false,
+          elapsedMs: 0,
+          error: "尚未授予藍牙與鄰近裝置權限",
+        }])));
+        setNotice("需要開啟藍牙與鄰近裝置權限才能檢查藍牙出單機。");
+        return;
+      }
       const [bluetooth, usb] = await Promise.all([
         needsBluetooth ? getPairedBluetoothDevices() : Promise.resolve({ devices: [], bluetoothEnabled: false }),
         needsUsb ? scanUsbDevices() : Promise.resolve({ devices: [] }),
@@ -593,6 +607,7 @@ export function PrinterManagement({
           "原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。",
         );
       const routedProfile = resolvePrinterProfileEndpoint(profile, profiles);
+      if (routedProfile.connection === "bluetooth-spp" && !(await ensureBluetoothPermissions())) return;
       if (routedProfile.connection === "network") {
         if (!routedProfile.host?.trim()) throw new Error("尚未設定印表機 IP 位址。");
         const port = routedProfile.port ?? 9100;
@@ -643,6 +658,7 @@ export function PrinterManagement({
       if (Platform.OS !== "android")
         throw new Error("原生測試列印僅支援 Android 自訂 build；Expo Go／Web 無法連接設備。");
       const routedProfile = resolvePrinterProfileEndpoint(profile, profiles);
+      if (routedProfile.connection === "bluetooth-spp" && !(await ensureBluetoothPermissions())) return;
       if (routedProfile.connection === "network") {
         if (!routedProfile.host?.trim()) throw new Error("所選出單機尚未設定 IP 位址。");
         const port = routedProfile.port ?? 9100;

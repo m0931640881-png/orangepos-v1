@@ -823,7 +823,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         <Text style={styles.shiftHint}>自今日或上次交班起算；交班完成後新班從 NT$ 0 開始，歷史訂單不刪除。</Text>
       </View>
       <View style={styles.historyBox}>
-        <Text style={styles.historyTitle}>最近 14 天交接班紀錄與補印</Text>
+        <Text style={styles.historyTitle}>最近 30 天交接班紀錄與補印</Text>
         <Text style={styles.historyHint}>快照保存在本機 POS 持久化資料；舊紀錄若沒有完整快照，補印按鈕會停用。</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.historyDateRow}>
           {historyDateKeys.map((dateKey, index) => {

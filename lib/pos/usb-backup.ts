@@ -17,7 +17,7 @@ import {
   listLocalStorageDirectory,
   readLocalStorageTextFile,
   requestLocalStorageDirectory,
-  writeTextFileToLocalStorageDirectory,
+  writeBackupFilesToBoundDirectoryOrLocal,
 } from "./usb-storage";
 
 export { parseUsbPosBackup } from "./usb-backup-format";
@@ -38,10 +38,12 @@ export async function createUsbPosBackupJson(state: PosState, sourceMachineCode:
 
 export async function saveUsbPosBackup(state: PosState, machineCode: string): Promise<string> {
   const backup = await createUsbPosBackupJson(state, machineCode);
-  const directoryUri = await requestLocalStorageDirectory();
-  if (!directoryUri) throw new Error("未選擇 USB／本機資料夾，備份未寫入。");
-  await writeTextFileToLocalStorageDirectory(directoryUri, backup.fileName, backup.json, "application/json");
-  return `整機 JSON 備份已保存：${backup.fileName}`;
+  const result = await writeBackupFilesToBoundDirectoryOrLocal([
+    { fileName: backup.fileName, content: backup.json, mimeType: "application/json" },
+  ]);
+  return result.destination === "usb"
+    ? `整機 JSON 備份已保存至 USB：${backup.fileName}`
+    : result.notice;
 }
 
 function leafNameFromSafUri(uri: string): string {

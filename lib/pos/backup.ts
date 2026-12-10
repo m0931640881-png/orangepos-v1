@@ -272,6 +272,14 @@ const stateSchema = z.object({
     maxSelect: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     options: z.array(z.object({ id, name: z.string(), price: amount }).strict()).max(500),
   }).strict()).max(1000),
+  orderNoteGroups: z.array(z.object({
+    id,
+    name: z.string().min(1).max(80),
+    multi: z.boolean(),
+    maxSelect: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    options: z.array(z.object({ id, name: z.string().min(1).max(120) }).strict()).max(500),
+  }).strict()).max(200).optional(),
+  checkoutOrderNotesEnabled: z.boolean().optional(),
   tables: z.array(z.string()).max(1000),
   emailGroups: z.tuple([z.string().max(1000), z.string().max(1000)]).optional(),
   handoverRecords: z.array(z.object({

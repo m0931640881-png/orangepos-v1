@@ -85,6 +85,25 @@ describe("共用印表機 formatter", () => {
     expect(receipt.split("\n").find((row) => row.includes("應收：310"))).toContain("\x1d!\x00");
     expect(receipt.startsWith("\x1b@\x1c&")).toBe(true);
     expect(receipt.endsWith("\x1b\x64\x04\x1d\x56\x42\x00")).toBe(true);
+    expect(receipt).toContain("整單備註：少辣");
+    const noNoteReceipt = formatPrinterJob({ ...baseJob, order: { ...baseJob.order, note: "" } });
+    expect(noNoteReceipt).not.toContain("整單備註：");
+  });
+
+  it("僅反結帳工作在收據與廚房單最上方顯示標記，收據金額以負數呈現", () => {
+    const reversalJob = { ...baseJob, isReversal: true };
+    const reversalReceipt = formatPrinterJob(reversalJob);
+    const reversalKitchen = formatPrinterJob({ ...reversalJob, printFullOrder: false });
+    const ordinaryReceipt = formatPrinterJob(baseJob);
+
+    expect(reversalReceipt.indexOf("【反結帳單】")).toBeLessThan(reversalReceipt.indexOf("橘點餐廳"));
+    expect(reversalReceipt).toContain("應收：-310");
+    expect(reversalReceipt).toContain("實收：-500");
+    expect(reversalReceipt).toContain("找零：-190");
+    expect(reversalReceipt).toContain("珍珠奶茶");
+    expect(reversalKitchen.indexOf("【反結帳單】")).toBeLessThan(reversalKitchen.indexOf("櫃檯總單機"));
+    expect(ordinaryReceipt).not.toContain("【反結帳單】");
+    expect(ordinaryReceipt).toContain("應收：310");
   });
 
   it("總數與找零摘要分別貼齊 58mm 32 格及 80mm 48 格最右邊線", () => {
@@ -121,7 +140,7 @@ describe("共用印表機 formatter", () => {
     expect(carrierReceipt).toContain("電子發票：AE-30053194");
     expect(carrierReceipt).toContain("載具：/ABC1234");
     expect(carrierReceipt.indexOf("電子發票：")).toBeGreaterThan(carrierReceipt.indexOf("實收："));
-    expect(carrierReceipt.indexOf("載具：")).toBeGreaterThan(carrierReceipt.indexOf("備註：少辣"));
+    expect(carrierReceipt.indexOf("載具：")).toBeGreaterThan(carrierReceipt.indexOf("整單備註：少辣"));
     expect(carrierReceipt.split("\n").find((row) => row.includes("時間："))).toContain("\x1d!\x00");
     const invoiceLine = carrierReceipt.split("\n").find((row) => row.includes("電子發票："))!;
     expect(invoiceLine).toContain("\x1d!\x01\x1bE\x01");
@@ -265,7 +284,7 @@ describe("共用印表機 formatter", () => {
     expect(receipt).toMatch(/\x1d!\x00\x1bE\x00[^\n]*時間：/);
     expect(receipt).toMatch(/\x1bE\x00[^\n]*珍珠奶茶/);
     expect(kitchen).toMatch(/\x1bE\x01[^\n]*少冰/);
-    expect(kitchen).toMatch(/\x1bE\x00[^\n]*備註：/);
+    expect(kitchen).toMatch(/\x1bE\x00[^\n]*整單備註：/);
   });
 
   it("簡體 GBK 模式會先繁轉簡，並輸出可由 GBK 解碼的相同內容", () => {

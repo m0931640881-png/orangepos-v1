@@ -5,6 +5,7 @@ import {
   type SendResult,
 } from "@/modules/orangepos-printer/src";
 import type { PrinterProfile } from "./types";
+import { ensureBluetoothPermissions } from "./bluetooth-permissions";
 
 function targetFor(profile: PrinterProfile): PrinterTarget {
   if (profile.connection === "network") {
@@ -29,5 +30,8 @@ export async function sendRawBytesToBridge(
 ): Promise<SendResult> {
   if (profile.mode !== "escpos") throw new Error("交接班報表只支援 ESC/POS 連續紙出單機。");
   if (bytes.length === 0) throw new Error("交接班報表沒有可列印的 bytes。");
+  if (profile.connection === "bluetooth-spp" && !(await ensureBluetoothPermissions())) {
+    throw new Error("需要開啟藍牙與鄰近裝置權限才能連接出單機。");
+  }
   return sendPrinterBytes(targetFor(profile), encodePrinterPayload(bytes));
 }

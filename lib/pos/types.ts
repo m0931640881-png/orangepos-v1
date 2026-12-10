@@ -1,6 +1,8 @@
 export type Category = { id: string; name: string; color: string; sort: number };
 export type Option = { id: string; name: string; price: number };
 export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; maxSelect?: number; options: Option[] };
+export type OrderNoteOption = { id: string; name: string };
+export type OrderNoteGroup = { id: string; name: string; multi: boolean; maxSelect?: number; options: OrderNoteOption[] };
 export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean };
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[]; gifted?: boolean; baseUnitPrice?: number };
@@ -365,6 +367,7 @@ export type PrinterBatchJob = {
   order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change" | "subtotal" | "discountAmount" | "discountLabel"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string; invoiceReceipt?: Pick<ElectronicInvoiceOrderSnapshot, "issueStatus" | "mode" | "carrierCode" | "donationCode" | "buyerTaxId" | "invoiceNumber"> };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
+  isReversal?: boolean;
   delegatedFromName?: string;
   ticketType?: "pickup-ticket";
   payloadOverride?: string;
@@ -407,6 +410,10 @@ export type PosState = {
   categories: Category[];
   products: Product[];
   groups: ModifierGroup[];
+  /** Plain-text order-level note choices; array order is the display and print order. */
+  orderNoteGroups?: OrderNoteGroup[];
+  /** Opens the order-note chooser before checkout; missing legacy value defaults to enabled. */
+  checkoutOrderNotesEnabled?: boolean;
   tables: string[];
   orders: Order[];
   /** Optional in persisted legacy state and backups before v4; normalized to two blank groups. */
@@ -776,6 +783,18 @@ export function normalizePosState(state: PosState): PosState {
   };
   const activeQrOrder = state.orders.find((order) => order.id === state.activeQrOrderId && order.source === "qr" && order.status === "已接單")
     ?? state.orders.find((order) => order.source === "qr" && order.status === "已接單");
+  const orderNoteGroups = Array.isArray(legacy.orderNoteGroups) ? legacy.orderNoteGroups.slice(0, 200).flatMap((entry): OrderNoteGroup[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const source = entry as Record<string, unknown>;
+    if (typeof source.id !== "string" || !source.id.trim() || typeof source.name !== "string" || !source.name.trim()) return [];
+    const options = Array.isArray(source.options) ? source.options.slice(0, 500).flatMap((option): OrderNoteOption[] => {
+      if (!option || typeof option !== "object") return [];
+      const item = option as Record<string, unknown>;
+      return typeof item.id === "string" && item.id.trim() && typeof item.name === "string" && item.name.trim() ? [{ id: item.id.trim(), name: item.name.trim().slice(0, 120) }] : [];
+    }) : [];
+    const maxSelect = Number.isSafeInteger(source.maxSelect) && Number(source.maxSelect) > 0 ? Number(source.maxSelect) : undefined;
+    return [{ id: source.id.trim(), name: source.name.trim().slice(0, 80), multi: source.multi === true, ...(maxSelect ? { maxSelect } : {}), options }];
+  }) : [];
   return {
     ...cleanState,
     products,
@@ -787,6 +806,8 @@ export function normalizePosState(state: PosState): PosState {
     attendanceRecords: Array.isArray(state.attendanceRecords) ? state.attendanceRecords.filter((record) => record && typeof record.id === "string" && typeof record.employeeId === "string" && typeof record.clockIn === "string" && (record.clockOut === undefined || typeof record.clockOut === "string")) : [],
     auditEvents: Array.isArray(state.auditEvents) ? state.auditEvents.filter((event) => event && typeof event.id === "string" && typeof event.occurredAt === "string" && typeof event.employeeId === "string" && typeof event.employeeName === "string" && typeof event.action === "string" && typeof event.summary === "string") : [],
     heldOrders: Array.isArray(legacy.heldOrders) ? legacy.heldOrders as HeldOrder[] : [],
+    orderNoteGroups,
+    checkoutOrderNotesEnabled: typeof legacy.checkoutOrderNotesEnabled === "boolean" ? legacy.checkoutOrderNotesEnabled : true,
     activeQrOrderId: activeQrOrder?.id,
     pickupNumberStart: pickupStart,
     cashDrawerCommandCount,
@@ -827,6 +848,8 @@ export const emptyPosState: PosState = {
   categories: [],
   products: [],
   groups: [],
+  orderNoteGroups: [],
+  checkoutOrderNotesEnabled: true,
   tables: [],
   orders: [],
   emailGroups: createDefaultEmailGroups(),

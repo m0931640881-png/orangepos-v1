@@ -29,21 +29,23 @@ const products: Product[] = [
 ];
 
 describe("交班歷史與商品快照", () => {
-  it("產生最近 14 天的本地日期鍵，今天在最前", () => {
+  it("產生最近 30 天的本地日期鍵，今天在最前且涵蓋 30 個日曆日", () => {
     const dates = getRecentHandoverDateKeys(new Date(2026, 11, 9, 12, 0, 0));
-    expect(dates).toHaveLength(14);
+    expect(dates).toHaveLength(30);
     expect(dates[0]).toBe("2026-12-09");
-    expect(dates[13]).toBe("2026-11-26");
+    expect(dates[29]).toBe("2026-11-10");
     expect(localDateKey("2026-12-09T02:00:00.000Z")).toBe("2026-12-09");
   });
 
-  it("只保留最近 14 個本地日曆日內的交班紀錄並按時間排序", () => {
+  it("保留最近 30 個本地日曆日的含首日紀錄，排除更早與未來資料", () => {
+    const now = new Date(2026, 11, 9, 12, 0, 0);
     const records: HandoverRecord[] = [
-      { id: "old", recordedAt: "2026-11-25T12:00:00.000Z", reportPeriod: "day", reportLabel: "11/25" },
-      { id: "latest", recordedAt: "2026-12-09T10:00:00.000Z", reportPeriod: "day", reportLabel: "12/09" },
-      { id: "first", recordedAt: "2026-11-26T00:00:00.000Z", reportPeriod: "day", reportLabel: "11/26" },
+      { id: "old", recordedAt: new Date(2026, 10, 9, 23, 59, 59).toISOString(), reportPeriod: "day", reportLabel: "11/09" },
+      { id: "latest", recordedAt: new Date(2026, 11, 9, 10, 0, 0).toISOString(), reportPeriod: "day", reportLabel: "12/09" },
+      { id: "first", recordedAt: new Date(2026, 10, 10, 0, 0, 0).toISOString(), reportPeriod: "day", reportLabel: "11/10" },
+      { id: "future", recordedAt: new Date(2026, 11, 9, 12, 0, 1).toISOString(), reportPeriod: "day", reportLabel: "12/09" },
     ];
-    expect(pruneRecentHandoverRecords(records, new Date("2026-12-09T12:00:00.000Z")).map((record) => record.id)).toEqual(["first", "latest"]);
+    expect(pruneRecentHandoverRecords(records, now).map((record) => record.id)).toEqual(["first", "latest"]);
   });
 
   it("依分類 sort 遞增分組，未分類置末並保存贈送標記及數量", () => {

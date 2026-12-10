@@ -1,7 +1,8 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import type { MerchantProfile } from "@/lib/pos/types";
+import { bindUsbBackupDirectory, getUsbBackupDirectoryUri } from "@/lib/pos/usb-storage";
 
 const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" };
 
@@ -27,6 +28,16 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
   const [ownerPin, setOwnerPin] = useState("");
   const [ownerSaving, setOwnerSaving] = useState(false);
   const [localNotice, setLocalNotice] = useState("");
+  const [usbBackupDirectoryBound, setUsbBackupDirectoryBound] = useState(false);
+  const [usbDirectoryBusy, setUsbDirectoryBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getUsbBackupDirectoryUri()
+      .then((uri) => { if (active) setUsbBackupDirectoryBound(Boolean(uri)); })
+      .catch(() => { if (active) setUsbBackupDirectoryBound(false); });
+    return () => { active = false; };
+  }, []);
 
   if (merchantProfile !== previousMerchantProfile) {
     setPreviousMerchantProfile(merchantProfile);
@@ -62,6 +73,23 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
     }
   };
 
+  const configureUsbBackupDirectory = async () => {
+    setUsbDirectoryBusy(true);
+    setLocalNotice("");
+    try {
+      const directoryUri = await bindUsbBackupDirectory();
+      const savedUri = directoryUri ?? await getUsbBackupDirectoryUri();
+      setUsbBackupDirectoryBound(Boolean(savedUri));
+      setLocalNotice(directoryUri
+        ? "USB 自動備份資料夾已綁定；後續備份會直接寫入此資料夾。"
+        : "未選擇資料夾；原有綁定設定維持不變。");
+    } catch (error) {
+      setLocalNotice(error instanceof Error ? error.message : "USB 備份資料夾設定失敗。");
+    } finally {
+      setUsbDirectoryBusy(false);
+    }
+  };
+
   return <View style={styles.root}>
     <View style={styles.section}>
       <View style={styles.sectionHeader}><View style={styles.icon}><Text style={styles.iconText}>店</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>商家基本資料</Text><Text style={styles.caption}>只保存在此裝置，並納入 USB 整機 JSON 備份。</Text></View></View>
@@ -78,6 +106,8 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
 
     <View style={styles.section}>
       <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>USB</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>整機資料備份／換機還原</Text><Text style={styles.caption}>只使用 Android SAF 本機／USB 儲存與文件選擇器；不使用雲端硬碟或系統分享。</Text></View></View>
+      <Text style={styles.backupBindingStatus}>USB 自動備份資料夾：{usbBackupDirectoryBound ? "已綁定" : "未設定"}</Text>
+      <FeedbackPressable disabled={busy || usbDirectoryBusy || Platform.OS !== "android"} onPress={() => void configureUsbBackupDirectory()} style={[styles.secondaryButton, (busy || usbDirectoryBusy || Platform.OS !== "android") && styles.disabled]}><Text style={styles.secondaryText}>{usbDirectoryBusy ? "正在設定資料夾…" : "設定 USB 自動備份資料夾"}</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => void onUsbBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "備份整機資料至 USB（.json）"}</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => void onScanUsbRestore()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>掃描 USB 最新備份並還原</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => void onManualUsbRestore()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>手動選取 JSON 備份還原</Text></FeedbackPressable>
@@ -109,6 +139,7 @@ const styles = StyleSheet.create({
   primaryText: { color: "white", fontSize: 12, fontWeight: "900", textAlign: "center" },
   secondaryButton: { minHeight: 42, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white", alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   secondaryText: { color: C.ink, fontSize: 12, fontWeight: "900", textAlign: "center" },
+  backupBindingStatus: { color: C.ink, fontSize: 11, fontWeight: "800" },
   disabled: { opacity: 0.55 },
   notice: { color: C.green, fontSize: 11, fontWeight: "700", lineHeight: 16 },
   warning: { color: C.muted, fontSize: 10, lineHeight: 16, backgroundColor: "#FFF8EF", borderRadius: 9, padding: 9 },

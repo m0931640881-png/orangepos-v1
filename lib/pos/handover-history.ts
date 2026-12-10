@@ -1,7 +1,7 @@
 import type { Category, HandoverProductSale, HandoverRecord, Order, Product } from "./types";
 import { lineUnitTotal } from "./types";
 
-export const HANDOVER_HISTORY_DAYS = 14;
+export const HANDOVER_HISTORY_DAYS = 30;
 
 export function localDateKey(value: string | Date): string | null {
   const date = value instanceof Date ? value : new Date(value);

@@ -312,6 +312,15 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.heldOrders).toEqual(state.heldOrders);
   });
 
+  it("round-trips order-note groups and the disabled checkout chooser preference", () => {
+    const state = structuredClone(seedState);
+    state.orderNoteGroups = [{ id: "utensils", name: "餐具份數", multi: true, maxSelect: 2, options: [{ id: "one", name: "餐具 1 份" }, { id: "two", name: "餐具 2 份" }] }];
+    state.checkoutOrderNotesEnabled = false;
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.orderNoteGroups).toEqual(state.orderNoteGroups);
+    expect(parsed.state.checkoutOrderNotesEnabled).toBe(false);
+  });
+
   it("round-trips the cashier font-size preference", () => {
     const state = structuredClone(seedState);
     state.screenDisplay = { density: "standard", orientation: "portrait", cashierFontSize: "xxLarge" };

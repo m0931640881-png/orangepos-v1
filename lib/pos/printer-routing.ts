@@ -1,6 +1,7 @@
 import type { Category, Order, PrinterBatchJob, PrinterProfile, Product } from "./types";
 import { lineTotal } from "./types";
 import { orderPayableTotal } from "./order-money";
+import { getOrderStatus } from "./orders";
 import { getPrinterRole } from "./printer-role";
 import type { InvoicePrintData } from "./einvoice-print";
 import { buildInvoiceBarcodeString } from "./einvoice-proof";
@@ -77,8 +78,9 @@ export function sortOrderLinesByCategory<T extends { productId: string }>(
   ).map(({ line }) => line);
 }
 
-export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string, categories: readonly Category[] = []): PrinterBatchJob[] {
+export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string, categories: readonly Category[] = [], isReversal = false): PrinterBatchJob[] {
   const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
+  const reversalPrint = isReversal || getOrderStatus(order) === "已反結帳" || getOrderStatus(order) === "已退貨";
   return profiles.flatMap((profile): PrinterBatchJob[] => {
     if (profile.enabled === false || getPrinterRole(profile) === "einvoice") return [];
     const printFullOrder = profile.printFullOrder === true;
@@ -128,6 +130,7 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
       },
       lines: copiedLines,
       printFullOrder,
+      ...(reversalPrint ? { isReversal: true } : {}),
       ...(isDelegated ? { delegatedFromName: profile.name } : {}),
     };
     return [request];

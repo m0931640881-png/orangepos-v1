@@ -313,3 +313,25 @@ describe("出單機版型設定正規化", () => {
     expect(invalid.printerProfiles?.[0]?.lineFontWeights?.receipt.time).toBe("regular");
   });
 });
+
+
+describe("整單備註狀態正規化", () => {
+  it("舊狀態預設開啟結帳前視窗，並清理備註群組欄位", () => {
+    const normalized = normalizePosState({
+      ...structuredClone(seedState),
+      orderNoteGroups: [{
+        id: "  service  ", name: " 出餐備註 ", multi: true, maxSelect: 2,
+        options: [{ id: "early", name: " 先上 " }, { id: "invalid", name: "   " }],
+      }],
+    });
+    expect(normalized.checkoutOrderNotesEnabled).toBe(true);
+    expect(normalized.orderNoteGroups).toEqual([{
+      id: "service", name: "出餐備註", multi: true, maxSelect: 2,
+      options: [{ id: "early", name: "先上" }],
+    }]);
+  });
+
+  it("保留店家明確關閉結帳前視窗的設定", () => {
+    expect(normalizePosState({ ...structuredClone(seedState), checkoutOrderNotesEnabled: false }).checkoutOrderNotesEnabled).toBe(false);
+  });
+});

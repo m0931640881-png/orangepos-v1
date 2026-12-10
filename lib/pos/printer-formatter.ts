@@ -479,6 +479,7 @@ function formatEscPos(job: PrinterBatchJob): string {
   const sourceLabel = job.order.sourceLabel ?? "現場點餐";
   const isReceipt = job.printFullOrder;
 
+  if (job.isReversal) line("【反結帳單】", "center", "doubleWidthHeight", true);
   if (job.delegatedFromName) {
     const delegation = `【代印：${cleanText(job.delegatedFromName)}】`;
     line(delegation, "center", "doubleHeight", true);
@@ -519,7 +520,7 @@ function formatEscPos(job: PrinterBatchJob): string {
 
     for (const item of job.lines) {
       if (!visibility.receipt.items) continue;
-      const amount = Math.round(lineTotal(item));
+      const amount = Math.round(lineTotal(item)) * (job.isReversal ? -1 : 1);
       const configuredSize = fontSizes.receipt.items ?? itemSize;
       for (const row of positionedRow(item.name, String(item.quantity), String(amount), configuredSize))
         rowLine("receipt", "items", row, configuredSize, "left", undefined, 0, true);
@@ -539,18 +540,18 @@ function formatEscPos(job: PrinterBatchJob): string {
         const discountLine = `原價 ${Math.round(job.order.subtotal ?? (job.order.totalAmount + (job.order.discountAmount ?? 0)))} 折讓 -${Math.round(job.order.discountAmount ?? 0)}`;
         rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : width), "standard");
       }
-      summaryLine(`應收：${Math.round(job.order.totalAmount)}`, `總數：${totalCount}`);
+      summaryLine(`應收：${Math.round(job.order.totalAmount) * (job.isReversal ? -1 : 1)}`, `總數：${totalCount}`);
     }
     if (visibility.receipt.paymentSummary) {
       if (job.order.p2pOrder) line("線上訂單", "left", "standard");
       else if (job.order.precheckout) line("付款：尚未結帳", "left", "standard");
-      else summaryLine(`實收：${Math.round(job.order.received)}`, `找零：${Math.round(job.order.change)}`);
+      else summaryLine(`實收：${Math.round(job.order.received) * (job.isReversal ? -1 : 1)}`, `找零：${Math.round(job.order.change) * (job.isReversal ? -1 : 1)}`);
     }
     if (visibility.receipt.note && note) {
       const size = fontSizes.receipt.note;
       const noteStart = customizationStart(size);
       const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - noteStart);
-      for (const row of wrapColumns(`備註：${note}`, noteColumns)) rowLine("receipt", "note", `${" ".repeat(noteStart)}${row}`, size, "left", undefined, 0, true);
+      for (const row of wrapColumns(`整單備註：${note}`, noteColumns)) rowLine("receipt", "note", `${" ".repeat(noteStart)}${row}`, size, "left", undefined, 0, true);
     }
     if (invoiceReceipt?.issueStatus === "issued" && invoiceReceipt.invoiceNumber?.trim()) {
       const invoiceNumber = invoiceReceipt.invoiceNumber.trim().replace(/^([A-Z]{2})(\d{8})$/i, "$1-$2");
@@ -594,7 +595,7 @@ function formatEscPos(job: PrinterBatchJob): string {
       if (visibility.kitchen.divider && job.lines.length === 0) dividerLine();
       const size = fontSizes.kitchen.note;
       const noteColumns = Math.max(1, Math.floor(width / horizontalScale(size)));
-      for (const row of wrapColumns(`備註：${note}`, noteColumns)) rowLine("kitchen", "note", row, "doubleHeight");
+      for (const row of wrapColumns(`整單備註：${note}`, noteColumns)) rowLine("kitchen", "note", row, "doubleHeight");
     }
     dividerLine();
     const totalQuantity = job.lines.reduce((sum, item) => sum + Math.max(0, Math.trunc(item.quantity)), 0);
