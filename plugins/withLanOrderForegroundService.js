@@ -3,6 +3,7 @@ const { withAndroidManifest } = require("@expo/config-plugins");
 const permissions = [
   "android.permission.FOREGROUND_SERVICE",
   "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+  "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
   "android.permission.WAKE_LOCK",
   "android.permission.CHANGE_NETWORK_STATE",
 ];
@@ -27,7 +28,7 @@ module.exports = function withLanOrderForegroundService(config) {
     const attributes = {
       "android:name": serviceName,
       "android:exported": "false",
-      "android:foregroundServiceType": "connectedDevice",
+      "android:foregroundServiceType": "connectedDevice|dataSync",
     };
     if (service) Object.assign(service.$, attributes);
     else services.push({ $: attributes });

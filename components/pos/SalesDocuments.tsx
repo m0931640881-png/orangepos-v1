@@ -25,6 +25,7 @@ type SalesDocumentsProps = {
   onItemReturn: (orderId: string, lineId: string) => Promise<void>;
   onReprint: (order: Order, kind: PrinterReprintKind) => Promise<void>;
   onReprintInvoice: (order: Order) => Promise<void>;
+  onNotifyRemoteReady: (orderId: string) => Promise<void>;
 };
 
 const statusColors: Record<OrderStatus, { background: string; text: string }> = {
@@ -102,7 +103,7 @@ const EMAIL_SPLITTER = /[,;，；\n\r]+/;
 const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+$/i;
 const ORDER_PAGE_SIZE = 50;
 
-export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, products, onStatusChange, onItemReturn, onReprint, onReprintInvoice }: SalesDocumentsProps) {
+export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, products, onStatusChange, onItemReturn, onReprint, onReprintInvoice, onNotifyRemoteReady }: SalesDocumentsProps) {
   const [filter, setFilter] = useState<Filter>("全部");
   const [dateRange, setDateRange] = useState(getDefaultSalesDocumentDateRange);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -118,6 +119,9 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
   const [pendingItemReturnId, setPendingItemReturnId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [readyNotice, setReadyNotice] = useState("");
+  const [readyNoticeOrderId, setReadyNoticeOrderId] = useState<string | null>(null);
+  const [notifyingOrderId, setNotifyingOrderId] = useState<string | null>(null);
   const queryRequestRef = useRef(0);
   const loadedCountRef = useRef(0);
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? null;
@@ -307,6 +311,24 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
     }
   };
 
+  const notifyRemoteReady = async (order: Order) => {
+    if (!order.remoteOrderId || order.readyNotifiedAt || notifyingOrderId) return;
+    setNotifyingOrderId(order.id);
+    setReadyNoticeOrderId(order.id);
+    setReadyNotice("");
+    setError("");
+    try {
+      await onNotifyRemoteReady(order.id);
+      const updatedOrder = await getLocalOrderById(order.id);
+      if (updatedOrder) setOrders((current) => current.map((item) => item.id === updatedOrder.id ? updatedOrder : item));
+      setReadyNotice(`遠端訂單 ${order.remoteOrderId} 已通知取餐。`);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "通知取餐檔案寫入失敗，請確認共享資料夾授權。";
+      setReadyNotice(message);
+      setError(message);
+    } finally { setNotifyingOrderId(null); }
+  };
+
   const reprint = async (kind: PrinterReprintKind) => {
     if (!selectedOrder || busy) return;
     setBusy(true);
@@ -447,6 +469,7 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
         <Text style={styles.sectionTitle}>狀態歷程</Text>
         {history.map((event, index) => <View key={`${event.status}-${event.changedAt}-${index}`} style={styles.historyRow}><View style={styles.historyDot}/><Text style={styles.metaText}>{event.status}　{orderTime(event.changedAt)}</Text></View>)}
         <View style={styles.detailActions}>
+          {selectedOrder.remoteOrderId && status === "已結帳" ? <FeedbackPressable disabled={Boolean(selectedOrder.readyNotifiedAt) || notifyingOrderId === selectedOrder.id} onPress={() => void notifyRemoteReady(selectedOrder)} style={[styles.readyButton, (selectedOrder.readyNotifiedAt || notifyingOrderId === selectedOrder.id) && styles.disabled]}><Text style={styles.readyButtonText}>{selectedOrder.readyNotifiedAt ? "已通知取餐" : notifyingOrderId === selectedOrder.id ? "通知中…" : "通知取餐（餐點已準備好）"}</Text></FeedbackPressable> : null}
           <ActionButton label="▤　補印收據" onPress={() => void reprint("receipt")}/>
           <ActionButton label="☷　補印廚房單" onPress={() => void reprint("kitchen")}/>
           <ActionButton label="▧　補印標籤" onPress={() => void reprint("label")}/>
@@ -461,6 +484,7 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
           {status === "已結帳" ? <ActionButton label="↶　反結帳" tone="danger" onPress={() => askForStatusChange("已反結帳")}/> : null}
           <ActionButton label="▣　單據預覽" onPress={() => setView("receipt")}/>
         </View>
+        {readyNotice && readyNoticeOrderId === selectedOrder.id ? <Text accessibilityLiveRegion="polite" style={selectedOrder.readyNotifiedAt ? styles.readyNotice : styles.errorText}>{readyNotice}</Text> : null}
       </View>
     </View>;
   }
@@ -495,11 +519,15 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
     {orders.length ? orders.map((order) => {
       const status = getOrderStatus(order);
       const pickup = order.pickupNumber?.trim() || order.number;
-      return <FeedbackPressable key={order.id} accessibilityRole="button" accessibilityLabel={`牌號 ${pickup}，${order.mode}，${orderClock(order.createdAt)}，${quantityCount(order)} 件，${money(orderPayableTotal(order))}，${status}；點擊查看明細與操作`} onPress={() => openOrder(order, "details")} style={styles.salesStrip}>
-        <View style={styles.stripPickup}><Text numberOfLines={1} style={styles.stripPickupText}>牌號 {pickup}</Text></View>
-        <View style={styles.stripMeta}><Text numberOfLines={1} style={styles.stripMode}>{order.mode}</Text><Text style={styles.stripMinor}>{orderClock(order.createdAt)} · {quantityCount(order)} 件</Text>{order.einvoice ? <InvoiceBadge invoice={order.einvoice}/> : null}</View>
-        <View style={styles.stripTotal}><Text numberOfLines={1} style={styles.stripAmount}>{money(orderPayableTotal(order))}</Text><StatusBadge status={status}/></View>
-      </FeedbackPressable>;
+      return <View key={order.id} style={styles.salesCard}>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={`牌號 ${pickup}，${order.mode}，${orderClock(order.createdAt)}，${quantityCount(order)} 件，${money(orderPayableTotal(order))}，${status}；點擊查看明細與操作`} onPress={() => openOrder(order, "details")} style={styles.salesStrip}>
+          <View style={styles.stripPickup}><Text numberOfLines={1} style={styles.stripPickupText}>牌號 {pickup}</Text></View>
+          <View style={styles.stripMeta}><Text numberOfLines={1} style={styles.stripMode}>{order.mode}</Text><Text style={styles.stripMinor}>{orderClock(order.createdAt)} · {quantityCount(order)} 件</Text>{order.einvoice ? <InvoiceBadge invoice={order.einvoice}/> : null}</View>
+          <View style={styles.stripTotal}><Text numberOfLines={1} style={styles.stripAmount}>{money(orderPayableTotal(order))}</Text><StatusBadge status={status}/></View>
+        </FeedbackPressable>
+        {order.remoteOrderId && status === "已結帳" ? <FeedbackPressable disabled={Boolean(order.readyNotifiedAt) || notifyingOrderId === order.id} onPress={() => void notifyRemoteReady(order)} style={[styles.readyButton, (order.readyNotifiedAt || notifyingOrderId === order.id) && styles.disabled]}><Text style={styles.readyButtonText}>{order.readyNotifiedAt ? "已通知取餐" : notifyingOrderId === order.id ? "通知中…" : "通知取餐（餐點已準備好）"}</Text></FeedbackPressable> : null}
+        {readyNotice && readyNoticeOrderId === order.id && order.remoteOrderId ? <Text accessibilityLiveRegion="polite" style={order.readyNotifiedAt ? styles.readyNotice : styles.errorText}>{readyNotice}</Text> : null}
+      </View>;
     }) : !queryLoading && !queryError ? <View style={styles.emptyState}><Text style={styles.emptyTitle}>此條件沒有本機單據</Text><Text style={styles.emptyCopy}>{filter === "全部" ? "完成付款後，銷售單據會顯示在這裡；未收款掃碼單請至「掃碼訂單」。" : `目前沒有「${filter}」的銷售單據。未收款 QR 訂單請至「掃碼訂單」處理。`}</Text></View> : null}
     {orders.length < totalOrders ? <FeedbackPressable accessibilityRole="button" disabled={queryLoading} onPress={() => void loadPage(false)} style={[styles.loadMoreButton, queryLoading && styles.disabled]}><Text style={styles.loadMoreText}>{queryLoading ? "載入中…" : `載入更多（${orders.length}／${totalOrders}）`}</Text></FeedbackPressable> : null}
   </View>;
@@ -532,6 +560,10 @@ const styles = StyleSheet.create({
   filterText: { color: "#77716C", fontWeight: "800", fontSize: 13 },
   filterTextActive: { color: "white" },
   salesStrip: { minHeight: 58, backgroundColor: "white", borderWidth: 1, borderColor: "#EAE6E0", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 6, flexDirection: "row", alignItems: "center", gap: 8 },
+  salesCard: { gap: 4, marginBottom: 6 },
+  readyButton: { minHeight: 42, borderRadius: 10, backgroundColor: "#2F9B68", borderWidth: 1, borderColor: "#268356", alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  readyButtonText: { color: "white", fontSize: 12, fontWeight: "900", textAlign: "center" },
+  readyNotice: { color: "#238060", fontSize: 11, fontWeight: "800", paddingHorizontal: 3 },
   stripPickup: { minWidth: 96, maxWidth: "31%", justifyContent: "center" },
   stripPickupText: { color: "#29272A", fontSize: 15, fontWeight: "900" },
   stripMeta: { flex: 1, minWidth: 0, gap: 2 },

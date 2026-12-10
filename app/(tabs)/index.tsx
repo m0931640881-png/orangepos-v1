@@ -95,12 +95,14 @@ import { QrOrders } from "@/components/pos/QrOrders";
 import { getOpenQrOrders, getOrderStatus, returnOrderLine, transitionSettledOrder } from "@/lib/pos/orders";
 import { acceptQrOrderInState, prepareQrOrder, QrOrderValidationError, settleQrOrderInState, type PreparedQrOrder } from "@/lib/pos/qr-order";
 import { getLanIPv4, isLanOrderServerSupported } from "@/lib/pos/lan-order-server";
-import { isLanOrderBackgroundTaskActive, startLanOrderBackgroundService } from "@/lib/pos/lan-order-background";
+import { isLanOrderBackgroundTaskActive, startLanOrderBackgroundService, startRemoteOrderBackgroundPolling } from "@/lib/pos/lan-order-background";
 import { LAN_ORDER_PORT, type LanOrderServerHandle } from "@/lib/pos/lan-order-server.types";
 import { QrOrderingPanel, type QrOrderingStatus } from "@/components/pos/QrOrderingPanel";
 import { AuditLogPanel } from "@/components/pos/AuditLogPanel";
 import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettingsModal";
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
+import { buildRemoteMenuSnapshot, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "@/lib/pos/remote-order-sync";
+import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteOrderSyncEnabled, listIncomingRemoteOrderFiles, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
 import { composeOrderNote, toggleOrderNoteOption, type OrderNoteSelections } from "@/lib/pos/order-notes";
 import { appendAuditEvent, createAuditEvent } from "@/lib/pos/audit";
@@ -113,6 +115,8 @@ const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const E_INVOICE_PRODUCTION_PERMISSION_KEY = "orangepos_einvoice_production_issue_enabled";
 const E_INVOICE_REMINDER_PREFERENCES_KEY = "orangepos_einvoice_reminder_preferences_v1";
+const REMOTE_ORDER_RETRY_BASE_MS = 2_000;
+const REMOTE_ORDER_RETRY_MAX_MS = 30_000;
 const fmt = (n: number) => money(n);
 const sameChoices = (a: Choice[], b: Choice[]) => JSON.stringify([...a].sort((x,y)=>`${x.groupId}${x.optionId}`.localeCompare(`${y.groupId}${y.optionId}`))) === JSON.stringify([...b].sort((x,y)=>`${x.groupId}${x.optionId}`.localeCompare(`${y.groupId}${y.optionId}`)));
 const posMenuOnly = (state: PosState) => projectMenuOnly({ categories: state.categories, products: state.products, groups: state.groups });
@@ -206,6 +210,10 @@ export default function HomeScreen() {
   const [receiptPreferenceBusy, setReceiptPreferenceBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupNotice, setBackupNotice] = useState("");
+  const [remoteOrderDirectoryUri, setRemoteOrderDirectoryUri] = useState<string | null>(null);
+  const [remoteOrderSyncEnabled, setRemoteOrderSyncEnabled] = useState(false);
+  const [remoteOrderSyncBusy, setRemoteOrderSyncBusy] = useState(false);
+  const [remoteOrderSyncNotice, setRemoteOrderSyncNotice] = useState("");
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [catalogNotice, setCatalogNotice] = useState("");
   const [managementNotice, setManagementNotice] = useState("");
@@ -241,6 +249,16 @@ export default function HomeScreen() {
   const lanServerRef = useRef<LanOrderServerHandle | null>(null);
   const lanStartingRef = useRef(false);
   const qrSubmitQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const heldOrderOperationLockRef = useRef(false);
+  const remoteOrderPollLockRef = useRef(false);
+  const remoteOrderFilesInFlightRef = useRef(new Set<string>());
+  const remoteReadyLocksRef = useRef(new Set<string>());
+  const failedRemoteOrderFileContentsRef = useRef(new Map<string, { content: string; retryAt: number; delayMs: number }>());
+  const remoteOrderScanFailureRef = useRef({ retryAt: 0, delayMs: REMOTE_ORDER_RETRY_BASE_MS });
+  const remoteOrderScannerRef = useRef<() => Promise<void>>(async () => undefined);
+  const remoteOrderServiceStopRef = useRef<(() => Promise<void>) | null>(null);
+  const remoteMenuWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const remoteMenuLastSignatureRef = useRef("");
   const dataRef = useRef(data);
   const fullDataLoadRef = useRef<Promise<PosState> | null>(null);
   const cartRef = useRef(cart);
@@ -529,6 +547,52 @@ export default function HomeScreen() {
     })().catch((error) => console.warn("無法匯入 Firebase 線上掃碼訂單：", error));
     return () => { active = false; };
   }, [firebaseOnlineOrders, data, commitData, firebaseSession?.store.storeId]);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([getRemoteOrderDirectoryUri(), isRemoteOrderSyncEnabled()]).then(([uri, enabled]) => {
+      if (!active) return;
+      setRemoteOrderDirectoryUri(uri);
+      setRemoteOrderSyncEnabled(enabled);
+    }).catch((error) => { if (active) setRemoteOrderSyncNotice(`讀取共享資料夾設定失敗：${error instanceof Error ? error.message : String(error)}`); });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    if (Platform.OS !== "android" || !loggedInEmployeeId || !remoteOrderSyncEnabled || !remoteOrderDirectoryUri) {
+      const stop = remoteOrderServiceStopRef.current;
+      remoteOrderServiceStopRef.current = null;
+      if (stop) void stop().catch((error) => console.warn("停止共享資料夾背景輪詢失敗：", error));
+      return () => { active = false; };
+    }
+    void startRemoteOrderBackgroundPolling(() => remoteOrderScannerRef.current()).then((stop) => {
+      if (!active) void stop();
+      else {
+        remoteOrderServiceStopRef.current = stop;
+        setRemoteOrderSyncNotice("");
+      }
+    }).catch((error) => {
+      if (active) setRemoteOrderSyncNotice(`背景接單服務無法啟動：${error instanceof Error ? error.message : String(error)}`);
+    });
+    return () => {
+      active = false;
+      const stop = remoteOrderServiceStopRef.current;
+      remoteOrderServiceStopRef.current = null;
+      if (stop) void stop().catch((error) => console.warn("停止共享資料夾背景輪詢失敗：", error));
+    };
+  }, [loggedInEmployeeId, remoteOrderDirectoryUri, remoteOrderSyncEnabled]);
+  useEffect(() => {
+    if (!data || !remoteOrderDirectoryUri || Platform.OS !== "android") return;
+    remoteMenuWriteQueueRef.current = remoteMenuWriteQueueRef.current.catch(() => undefined).then(async () => {
+      const latest = dataRef.current;
+      if (!latest) return;
+      const snapshot = buildRemoteMenuSnapshot(latest);
+      const serialized = `${remoteOrderDirectoryUri}:${JSON.stringify([snapshot.categories, snapshot.products, snapshot.modifierGroups])}`;
+      if (remoteMenuLastSignatureRef.current === serialized) return;
+      await exportRemoteMenuSnapshot(snapshot);
+      remoteMenuLastSignatureRef.current = serialized;
+      setRemoteOrderSyncNotice("");
+    }).catch((error) => setRemoteOrderSyncNotice(`菜單背景匯出失敗：${error instanceof Error ? error.message : String(error)}`));
+  }, [data?.categories, data?.products, data?.groups, remoteOrderDirectoryUri]);
   useEffect(() => { if (data) saveLocalState(data).catch((e) => setLoadError(String(e))); }, [data]);
   useEffect(() => {
     if (!requestedOrientation || Platform.OS === "web") return;
@@ -1055,8 +1119,44 @@ export default function HomeScreen() {
     setPanel(null); setProductTarget(null);
   };
   const changeQty = (lineId: string, delta: number) => setCart(c=>c.map(l=>l.id===lineId?{...l,quantity:l.quantity+delta}:l).filter(l=>l.quantity>0));
+  const persistHeldOrderRecord = async (heldOrder: HeldOrder, clearCartAfterSave: boolean, externalImport = false) => {
+    if (heldOrderOperationLockRef.current) throw new Error("掛單正在更新，請稍後再試。");
+    heldOrderOperationLockRef.current = true;
+    setHeldOrderBusy(true);
+    try {
+      const current = dataRef.current;
+      if (!current) throw new Error("本機資料庫尚未就緒。");
+      if (heldOrder.remoteOrderId && current.heldOrders?.some((item) => item.remoteOrderId === heldOrder.remoteOrderId && item.id !== heldOrder.id)) {
+        throw new Error("此遠端訂單已匯入，避免重複建立掛單。");
+      }
+      const updated = { ...current, heldOrders: [heldOrder, ...(current.heldOrders ?? []).filter((order) => order.id !== heldOrder.id)] };
+      await saveLocalState(updated);
+      commitData(updated);
+      if ((updated.printerProfiles ?? []).some((profile) => profile.enabled !== false && profile.printOnHold === true)) {
+        try {
+          await reprintSalesOrder(heldOrderToPrintOrder(heldOrder), "receipt", true, (profile) => profile.enabled !== false && profile.printOnHold === true);
+        } catch (printError) {
+          const message = printError instanceof Error ? printError.message : "請檢查本機印表機設定。";
+          if (externalImport) setPrinterSnackbar(`遠端訂單已掛單保存；依既有掛單列印設定送印失敗：${message}`);
+          else Alert.alert("掛單已保存，列印未完成", message);
+        }
+      }
+      if (clearCartAfterSave) {
+        setCart([]);
+        setTable("");
+        setPhoneNumber("");
+        setNote("");
+        setMode("外帶");
+        setLoadedHeldOrderId(null);
+      }
+    } finally {
+      heldOrderOperationLockRef.current = false;
+      setHeldOrderBusy(false);
+    }
+  };
+
   const holdCurrentCart = async () => {
-    if (heldOrderBusy || !cart.length) return;
+    if (heldOrderBusy || heldOrderOperationLockRef.current || !cart.length) return;
     if (loadedQrOrderIdRef.current) {
       Alert.alert("掃碼訂單暫不支援掛單", "請回到掃碼訂單流程完成或拒絕此訂單；目前購物車內容未變更。");
       return;
@@ -1067,33 +1167,133 @@ export default function HomeScreen() {
     }
     const current = dataRef.current;
     if (!current) return;
+    const previousHeldOrder = current.heldOrders?.find((order) => order.id === loadedHeldOrderId);
     const heldOrder: HeldOrder = {
-      id: current.heldOrders?.find((order) => order.id === loadedHeldOrderId)?.id ?? uid(),
+      id: previousHeldOrder?.id ?? uid(),
       heldAt: new Date().toISOString(),
       mode,
       ...(mode === "內用" && table ? { tableName: table } : {}),
-      ...(mode === "電話" ? { phoneNumber: phoneNumber.trim() } : {}),
+      ...(mode === "電話" && phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : previousHeldOrder?.phoneNumber ? { phoneNumber: previousHeldOrder.phoneNumber } : {}),
+      ...(previousHeldOrder?.customerName ? { customerName: previousHeldOrder.customerName } : {}),
+      ...(previousHeldOrder?.pickupTime ? { pickupTime: previousHeldOrder.pickupTime } : {}),
+      ...(previousHeldOrder?.remoteOrderId ? { remoteOrderId: previousHeldOrder.remoteOrderId } : {}),
+      ...(previousHeldOrder?.readyNotifiedAt ? { readyNotifiedAt: previousHeldOrder.readyNotifiedAt } : {}),
       note,
       lines: cart.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) })),
     };
-    const updated = { ...current, heldOrders: [heldOrder, ...(current.heldOrders ?? []).filter((order) => order.id !== heldOrder.id)] };
-    setHeldOrderBusy(true);
+    try { await persistHeldOrderRecord(heldOrder, true); }
+    catch (error) {
+      Alert.alert("掛單失敗", error instanceof Error ? error.message : "資料尚未保存，購物車內容已保留。");
+    }
+  };
+  const configureRemoteOrderDirectory = async () => {
+    setRemoteOrderSyncBusy(true);
+    setRemoteOrderSyncNotice("");
     try {
+      const uri = await bindRemoteOrderDirectory();
+      if (!uri) {
+        setRemoteOrderSyncNotice("未選擇資料夾；既有共享資料夾設定維持不變。");
+        return;
+      }
+      setRemoteOrderDirectoryUri(uri);
+      remoteMenuLastSignatureRef.current = "";
+      setRemoteOrderSyncNotice("共享資料夾已授權；菜單將背景匯出，incoming_orders 訂單會依設定自動掃描。");
+    } catch (error) {
+      setRemoteOrderSyncNotice(`共享資料夾設定失敗：${error instanceof Error ? error.message : String(error)}`);
+    } finally { setRemoteOrderSyncBusy(false); }
+  };
+  const toggleRemoteOrderSync = async (enabled: boolean) => {
+    setRemoteOrderSyncBusy(true);
+    setRemoteOrderSyncNotice("");
+    try {
+      if (enabled && !remoteOrderDirectoryUri) throw new Error("請先授權 Download/OrangePOS 共享資料夾。");
+      await persistRemoteOrderSyncEnabled(enabled);
+      setRemoteOrderSyncEnabled(enabled);
+      setRemoteOrderSyncNotice(enabled ? "背景訂單掃描已啟用；登入營業畫面時會以 Android 常駐服務每 2 秒檢查。" : "背景訂單掃描已停用；菜單背景匯出仍會在菜單變更時執行。");
+    } catch (error) {
+      setRemoteOrderSyncNotice(error instanceof Error ? error.message : "共享資料夾同步設定失敗。");
+      throw error;
+    } finally { setRemoteOrderSyncBusy(false); }
+  };
+  const scanIncomingRemoteOrders = async () => {
+    if (remoteOrderPollLockRef.current || Date.now() < remoteOrderScanFailureRef.current.retryAt) return;
+    remoteOrderPollLockRef.current = true;
+    try {
+      const files = await listIncomingRemoteOrderFiles();
+      remoteOrderScanFailureRef.current = { retryAt: 0, delayMs: REMOTE_ORDER_RETRY_BASE_MS };
+      for (const file of files) {
+        if (remoteOrderFilesInFlightRef.current.has(file.uri)) continue;
+        const previousFailure = failedRemoteOrderFileContentsRef.current.get(file.uri);
+        if (previousFailure?.content === file.content && Date.now() < previousFailure.retryAt) continue;
+        if (previousFailure && previousFailure.content !== file.content) failedRemoteOrderFileContentsRef.current.delete(file.uri);
+        remoteOrderFilesInFlightRef.current.add(file.uri);
+        try {
+          const parsed = parseIncomingRemoteOrder(JSON.parse(file.content));
+          const current = dataRef.current;
+          if (!current) throw new Error("POS 本機資料尚未就緒，訂單會在下一輪重試。");
+          const isDuplicate = (current.heldOrders ?? []).some((heldOrder) => heldOrder.remoteOrderId === parsed.orderId)
+            || current.orders.some((order) => order.remoteOrderId === parsed.orderId);
+          if (isDuplicate) {
+            await deleteIncomingRemoteOrderFile(file.uri);
+            failedRemoteOrderFileContentsRef.current.delete(file.uri);
+            continue;
+          }
+          const heldOrder = remoteOrderToHeldOrder(parsed, current, uid());
+          await persistHeldOrderRecord(heldOrder, false, true);
+          await deleteIncomingRemoteOrderFile(file.uri);
+          failedRemoteOrderFileContentsRef.current.delete(file.uri);
+        } catch (error) {
+          const priorFailure = failedRemoteOrderFileContentsRef.current.get(file.uri);
+          const delayMs = Math.min(priorFailure?.content === file.content ? priorFailure.delayMs * 2 : REMOTE_ORDER_RETRY_BASE_MS, REMOTE_ORDER_RETRY_MAX_MS);
+          failedRemoteOrderFileContentsRef.current.set(file.uri, { content: file.content, delayMs, retryAt: Date.now() + delayMs });
+          if (failedRemoteOrderFileContentsRef.current.size > 200) {
+            const oldest = failedRemoteOrderFileContentsRef.current.keys().next().value;
+            if (oldest) failedRemoteOrderFileContentsRef.current.delete(oldest);
+          }
+          setRemoteOrderSyncNotice(`外部訂單 ${file.name} 尚未匯入（檔案保留供重試）：${error instanceof Error ? error.message : String(error)}`);
+        } finally { remoteOrderFilesInFlightRef.current.delete(file.uri); }
+      }
+    } catch (error) {
+      const delayMs = Math.min(remoteOrderScanFailureRef.current.retryAt ? remoteOrderScanFailureRef.current.delayMs * 2 : REMOTE_ORDER_RETRY_BASE_MS, REMOTE_ORDER_RETRY_MAX_MS);
+      remoteOrderScanFailureRef.current = { retryAt: Date.now() + delayMs, delayMs };
+      setRemoteOrderSyncNotice(`共享資料夾掃描失敗：${error instanceof Error ? error.message : String(error)}`);
+    } finally { remoteOrderPollLockRef.current = false; }
+  };
+  remoteOrderScannerRef.current = scanIncomingRemoteOrders;
+  const notifyHeldRemoteOrderReady = async (heldOrderId: string) => {
+    const lockKey = `held:${heldOrderId}`;
+    if (remoteReadyLocksRef.current.has(lockKey)) return;
+    remoteReadyLocksRef.current.add(lockKey);
+    try {
+      const current = dataRef.current;
+      const heldOrder = current?.heldOrders?.find((item) => item.id === heldOrderId);
+      if (!current || !heldOrder?.remoteOrderId) throw new Error("找不到此遠端掛單或外部訂單編號。");
+      if (heldOrder.readyNotifiedAt) return;
+      const readyAt = new Date().toISOString();
+      await writeRemoteReadyOrder(heldOrder.remoteOrderId, readyAt);
+      const updatedHeldOrder = { ...heldOrder, readyNotifiedAt: readyAt };
+      const updated = { ...current, heldOrders: (current.heldOrders ?? []).map((item) => item.id === heldOrderId ? updatedHeldOrder : item) };
       await saveLocalState(updated);
       commitData(updated);
-      if ((updated.printerProfiles ?? []).some(profile => profile.enabled !== false && profile.printOnHold === true)) {
-        try { await reprintSalesOrder(heldOrderToPrintOrder(heldOrder), "receipt", true, profile => profile.enabled !== false && profile.printOnHold === true); }
-        catch (printError) { Alert.alert("掛單已保存，列印未完成", printError instanceof Error ? printError.message : "請檢查本機印表機設定。"); }
-      }
-      setCart([]);
-      setTable("");
-      setPhoneNumber("");
-      setNote("");
-      setMode("外帶");
-      setLoadedHeldOrderId(null);
-    } catch (error) {
-      Alert.alert("掛單失敗", error instanceof Error ? error.message : "資料尚未保存，購物車內容已保留。");
-    } finally { setHeldOrderBusy(false); }
+    } finally { remoteReadyLocksRef.current.delete(lockKey); }
+  };
+  const notifySalesRemoteOrderReady = async (orderId: string) => {
+    const lockKey = `sale:${orderId}`;
+    if (remoteReadyLocksRef.current.has(lockKey)) return;
+    remoteReadyLocksRef.current.add(lockKey);
+    try {
+      const order = await getLocalOrderById(orderId);
+      if (!order?.remoteOrderId) throw new Error("找不到此遠端銷售單據或外部訂單編號。");
+      if (order.readyNotifiedAt) return;
+      const readyAt = new Date().toISOString();
+      await writeRemoteReadyOrder(order.remoteOrderId, readyAt);
+      const current = dataRef.current;
+      if (!current) throw new Error("本機資料庫尚未就緒。");
+      const updatedOrder = { ...order, readyNotifiedAt: readyAt };
+      const updated = { ...current, orders: [updatedOrder, ...current.orders.filter((item) => item.id !== orderId)] };
+      await saveLocalState(updated);
+      commitData(updated);
+    } finally { remoteReadyLocksRef.current.delete(lockKey); }
   };
   const clearCurrentCart = () => {
     if (loadedQrOrderIdRef.current) return;
@@ -1361,7 +1561,21 @@ export default function HomeScreen() {
       };
       updatedData = { ...updatedData, pickupNumberNext: { ...currentNext, [order.mode]: Number(order.pickupNumber) + 1 } };
     }
-    if (loadedHeldOrderId) updatedData = { ...updatedData, heldOrders: (updatedData.heldOrders ?? []).filter((heldOrder) => heldOrder.id !== loadedHeldOrderId) };
+    if (loadedHeldOrderId) {
+      const resumedHeldOrder = current.heldOrders?.find((heldOrder) => heldOrder.id === loadedHeldOrderId);
+      if (resumedHeldOrder?.remoteOrderId) {
+        order = {
+          ...order,
+          remoteOrderId: resumedHeldOrder.remoteOrderId,
+          ...(resumedHeldOrder.readyNotifiedAt ? { readyNotifiedAt: resumedHeldOrder.readyNotifiedAt } : {}),
+          ...(resumedHeldOrder.phoneNumber ? { phoneNumber: resumedHeldOrder.phoneNumber } : {}),
+          ...(resumedHeldOrder.customerName ? { customerName: resumedHeldOrder.customerName } : {}),
+          ...(resumedHeldOrder.pickupTime ? { pickupTime: resumedHeldOrder.pickupTime } : {}),
+        };
+        updatedData = { ...updatedData, orders: updatedData.orders.map((item) => item.id === order.id ? order : item) };
+      }
+      updatedData = { ...updatedData, heldOrders: (updatedData.heldOrders ?? []).filter((heldOrder) => heldOrder.id !== loadedHeldOrderId) };
+    }
     const actor = currentActor(current);
     if (actor) updatedData = appendAuditEvent(updatedData, createAuditEvent(actor, "order.checkout", `訂單 ${order.number} 結帳 ${fmt(Math.max(0, order.subtotal - (order.discountAmount ?? 0)))}${order.discountAmount ? `（折讓 ${fmt(order.discountAmount)}）` : ""}`, { targetType: "order", targetId: order.id, before: order.source === "qr" ? "已接單／未付款" : "購物車／未付款", after: JSON.stringify({ status: "已結帳", payments: order.payments, received: order.received, change: order.change }), result: "success" }));
     const sessionRevision = firebaseSession?.getSessionRevision();
@@ -2351,7 +2565,7 @@ export default function HomeScreen() {
     </View>
   </View>
 </View></View></>}
-      {["display","catalog","product-settings","products","categories","modifiers","tables","orders","qr-orders","account","staff","qr","einvoice","printers","held-orders","order-notes","order-note-checkout"].includes(panel??"")&&<>{managementKind&&<FeedbackPressable accessibilityRole="button" onPress={()=>show("catalog")} style={s.catalogBack}><Text style={s.catalogBackText}>‹　商品區</Text></FeedbackPressable>}<ModalHeader title={({display:"畫面大小",catalog:"商品區",products:"商品管理",categories:"分類管理",modifiers:"客製化管理",tables:"桌號管理",orders:"銷售單據","qr-orders":"掃碼訂單",account:"帳號管理",staff:"員工打卡",qr:"掃碼點餐",einvoice:"電子發票設定",printers:"打印機管理","product-settings":"商品設置",audit:"稽核紀錄","held-orders":"掛單管理","order-notes":"備註管理","order-note-checkout":"整單備註選擇"} as any)[panel!]} subtitle={panel==="catalog"?"商品與點餐相關設定":panel==="product-settings"?"客製、廚房機與商品排列":panel==="display"?"套用較精簡、標準或較寬鬆尺寸到整個收銀畫面":panel==="orders"?"依日期與狀態查詢本機歷史單據":panel==="audit"?"僅管理角色可查閱的本機操作紀錄":panel==="qr-orders"?`${openQrOrders.length} 筆 QR 未收款訂單`:panel==="account"?"本機商家資料、備份與還原":panel==="printers"?"設備設定、列舉與測試資料只使用本機":panel==="einvoice"?"服務商與商家開票資料只保存於本機":panel==="staff"?"員工名冊、打卡時間與工時皆存於本機":panel==="held-orders"?"暫存中的內用、外帶與電話訂單；可補印、並單、分單或取回結帳":panel==="order-notes"?"管理整單常用備註與結帳前開關":panel==="order-note-checkout"?"選擇常用備註或輸入臨時文字；確認後進入收銀":panel==="qr"?"Android 平板本機服務 · 僅同 Wi‑Fi":"管理資料儲存在此裝置"} onClose={()=>show(null)}/>{!!managementNotice&&managementKind&&<Text accessibilityLiveRegion="polite" style={{color:C.green,fontWeight:"800",paddingHorizontal:14,paddingVertical:8}}>{managementNotice}</Text>}<ScrollView style={s.modalScroll}>{panel==="order-notes"&&<OrderNoteManagement groups={data.orderNoteGroups??[]} enabled={data.checkoutOrderNotesEnabled!==false} createId={uid} onChange={async(orderNoteGroups)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,orderNoteGroups};await saveLocalState(updated);commitData(updated);}} onEnabledChange={async(checkoutOrderNotesEnabled)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,checkoutOrderNotesEnabled};await saveLocalState(updated);commitData(updated);}}/>}{panel==="order-note-checkout"&&<View style={{paddingHorizontal:18,paddingVertical:14,gap:12}}><Text style={{fontSize:16,fontWeight:"900",color:C.ink}}>選擇此張訂單的整單備註</Text><Text style={s.sectionCaption}>備註只作文字標記，不會改變商品金額。</Text>{(data.orderNoteGroups??[]).map(group=>{const selectedIds=new Set(orderNoteSelections[group.id]??[]);const limit=group.multi?(group.maxSelect??0):1;return <View key={group.id} style={{padding:11,borderRadius:10,borderWidth:1,borderColor:C.line,backgroundColor:"#FFFCFA",gap:8}}><View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8}}><Text style={{fontSize:13,fontWeight:"900",color:C.ink}}>{group.name}</Text><Text style={s.sectionCaption}>{group.multi?"多選":"單選"}{limit?`・限選 ${limit} 項`:""}</Text></View><View style={{flexDirection:"row",flexWrap:"wrap",justifyContent:"space-between",rowGap:6}}>{group.options.map(option=>{const selected=selectedIds.has(option.id);return <FeedbackPressable key={option.id} accessibilityRole="button" accessibilityState={{selected}} onPress={()=>{const result=toggleOrderNoteOption(group,orderNoteSelections,option.id);if(result.limitReached){Alert.alert("已達選取上限",`「${group.name}」最多只能選擇 ${limit} 項。`);return;}setOrderNoteSelections(current=>({...current,[group.id]:result.selections}));}} style={{width:"18%",minHeight:42,paddingHorizontal:4,paddingVertical:5,borderRadius:8,borderWidth:1,borderColor:selected?C.orange:C.line,backgroundColor:selected?C.orange:"white",alignItems:"center",justifyContent:"center"}}><Text numberOfLines={1} adjustsFontSizeToFit style={{fontSize:11,fontWeight:"800",color:selected?"white":C.ink,textAlign:"center"}}>{option.name}</Text></FeedbackPressable>})}</View></View>})}{(data.orderNoteGroups??[]).length===0&&<Text style={[s.sectionCaption,{paddingVertical:8}]}>尚未建立常用備註群組，可直接輸入文字或略過。</Text>}<View style={{gap:6}}><Text style={{fontSize:12,fontWeight:"900",color:C.ink}}>手動輸入其他備註</Text><TextInput accessibilityLabel="手動輸入整單備註" value={orderNoteManualDraft} onChangeText={setOrderNoteManualDraft} placeholder="例如：VIP 招待、先送飲料" placeholderTextColor={C.muted} multiline textAlignVertical="top" maxLength={500} style={{minHeight:72,borderWidth:1,borderColor:C.line,borderRadius:9,padding:10,color:C.ink,backgroundColor:"white",fontSize:13}}/></View><View style={{flexDirection:"row",gap:8,paddingTop:4}}><FeedbackPressable accessibilityRole="button" onPress={skipOrderNoteCheckout} style={[s.secondaryBtn,{flex:1,minHeight:44}]}><Text style={s.secondaryText}>略過／不需備註</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" onPress={confirmOrderNoteCheckout} style={[s.primaryBtn,{flex:1,minHeight:44}]}><Text style={s.primaryText}>確認並前往結帳</Text></FeedbackPressable></View></View>}{panel==="held-orders"&&<HeldOrdersPanel orders={data.heldOrders??[]} canResume={!cart.length&&!loadedQrOrderId&&!heldOrderBusy} busy={heldOrderBusy} lockedOrderId={loadedHeldOrderId} onResume={resumeHeldOrder} onDelete={deleteHeldOrder} onPrint={reprintHeldOrder} onMerge={mergeHeldOrderRecordsInState} onSplit={splitHeldOrderInState}/>}{panel==="product-settings"&&<ProductSettings categories={data.categories} products={data.products} groups={data.groups} printers={data.printerProfiles??[]} onManageModifiers={()=>show("modifiers")} onManagePrinters={()=>show("printers")} onAssignModifiers={async(groupId,productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:syncModifierGroupProducts(current.products,groupId,productIds)};await saveLocalState(updated);commitData(updated);}} onAssignKitchen={async(productIds,printerIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:assignKitchenPrinters(current.products,productIds,printerIds)};await saveLocalState(updated);commitData(updated);}} onClearKitchen={async(productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:clearKitchenPrinters(current.products,productIds)};await saveLocalState(updated);commitData(updated);}} onSaveArrangement={async(categories,products)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,categories,products};await saveLocalState(updated);commitData(updated);}} onOpenArrangement={beginProductArrangement}/>}{panel==="catalog"&&<View style={s.catalogMenu}>{([ ["畫面大小","display","調整收銀畫面尺寸與密度"],["商品設置","product-settings","設定客製化、廚房機與商品排列"],["商品管理","products","管理商品資料、價格與販售狀態"],["分類管理","categories","建立與整理商品分類"],["客製化管理","modifiers","設定口味、加料與客製選項"],["備註管理","order-notes","設定整單備註群組與結帳前選擇"],["桌號管理","tables","管理內用桌號"] ] as const).map(([label,key,detail])=><FeedbackPressable key={key} accessibilityRole="button" onPress={()=>show(key)} style={s.catalogMenuItem}><View style={{flex:1}}><Text style={s.catalogMenuTitle}>{label}</Text><Text style={s.sectionCaption}>{detail}</Text></View><Text style={s.adminArrow}>›</Text></FeedbackPressable>)}</View>}{managementKind&&<View style={s.managementToolbar}><FeedbackPressable accessibilityRole="button" accessibilityLabel={managementAllSelected?"取消全選":"全選"} onPress={()=>selectAllManagement(managementKind,managementIds)} disabled={!managementIds.length} style={[s.managementSelectAll,!managementIds.length&&{opacity:0.5}]}><Text style={s.managementSelectText}>{managementAllSelected?"取消全選":"全選"}</Text></FeedbackPressable><Text style={s.managementCount}>已選 {selectedManagementIds.length} / {managementIds.length}</Text><FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除已選 ${selectedManagementIds.length} 項`} disabled={!selectedManagementIds.length} onPress={()=>deleteSelectedManagement(managementKind,selectedManagementIds)} style={[s.managementDelete,!selectedManagementIds.length&&{opacity:0.45}]}><Text style={s.managementDeleteText}>批量刪除（{selectedManagementIds.length} 項）</Text></FeedbackPressable></View>}{panel==="display"&&<ScreenDisplayControls density={screenDisplay.density} orientation={screenDisplay.orientation} cashierFontSize={screenDisplay.cashierFontSize} orientationNotice={orientationNotice} onChange={updateScreenDisplay}/ >}{panel==="qr"&&<QrOrderingPanel supported={isLanOrderServerSupported} status={lanStatus} ipAddress={lanIpAddress} error={lanError} tables={data.tables} pendingCount={pendingQrOrderCount} onRefreshIp={()=>{void refreshLanIp().catch(()=>undefined);}} onStart={()=>{void startLanService();}} onStop={()=>{void stopLanService();}}/>}{panel==="qr-orders"&&<QrOrders orders={openQrOrders} onAccept={acceptQrOrder} cloudScanPermission={Boolean(firebaseSession?.store.enableScan)} cloudScanEnabled={Boolean(firebaseSession?.store.customerOrderingEnabled)} storeOpen={Boolean(firebaseSession?.store.isOpen)} onToggleCloudScan={(enabled) => firebaseSession ? firebaseSession.setCustomerOrderingEnabled(enabled) : Promise.resolve()}/>}{panel==="staff"&&<EmployeeAttendancePanel employees={data.employees??[]} attendanceRecords={data.attendanceRecords??[]} currentEmployeeId={currentEmployee.id} emailGroups={data.emailGroups??["",""]} printerProfiles={data.printerProfiles??[]} merchantName={data.merchantProfile?.businessName??""} onSaveEmployeeEmail={async(employeeId,email)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,employees:(current.employees??[]).map(employee=>employee.id===employeeId?{...employee,email}:employee)};await saveLocalState(updated);commitData(updated);}} canManageEmployees={hasPermission(currentEmployee.role,"staff:manage")} canAssignManager={currentEmployee.role==="owner"} onAddEmployee={async(name,role,pin,pay)=>{assertPermission(currentEmployee.role,"staff:manage");let created:{id:string;employeeNumber:string}|undefined;await requireOwnerApproval("新增員工／設定角色",async()=>{created=await addEmployee(name,pin??"",role,pay)});if(!created)throw new Error("新增員工未完成。");return created}} onSaveEmployeePay={async(employeeId,pay,email)=>{assertPermission(currentEmployee.role,"staff:manage");const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,employees:(current.employees??[]).map((employee)=>employee.id===employeeId?{...employee,...pay,email}:employee)};await saveLocalState(updated);commitData(updated)}} onResetManagerPin={async(employeeId,pin)=>{assertPermission(currentEmployee.role,"staff:manage");await requireOwnerApproval("重設店長登入 PIN",async()=>{if(!/^\d{4}$/.test(pin))throw new Error("店長 PIN 必須是 4 位數字。");const target=data.employees?.find((employee)=>employee.id===employeeId&&employee.role==="manager"&&employee.active!==false);if(!target)throw new Error("找不到有效店長帳戶。");await setEmployeePin(employeeId,pin);const updated=appendAuditEvent(data,createAuditEvent(currentEmployee,"settings.change",`重設店長登入 PIN：${target.name}`,{targetType:"employee",targetId:employeeId,after:"PIN 已更新",result:"success"}));await saveLocalState(updated);commitData(updated);});}} onOffboardEmployee={finalizeEmployeeOffboarding} onRestoreEmployee={(employeeId)=>{assertPermission(currentEmployee.role,"staff:manage");return requireOwnerApproval("還原員工",()=>setEmployeeActive(employeeId,true))}} onClockIn={clockInEmployee} onClockOut={clockOutEmployee} onAdjustAttendance={adjustAttendanceRecord}/ >}{panel==="products"&&<><ProductDisplayControls preferences={displayPreferences} onChange={updateProductDisplay}/><View style={{flexDirection:"row",gap:8}}><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelExport()}><Text style={s.secondaryText}>{catalogBusy?"處理中…":"匯出商品 Excel"}</Text></FeedbackPressable><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelImport()}><Text style={s.secondaryText}>匯入商品 Excel</Text></FeedbackPressable></View>{!!catalogNotice&&<Text accessibilityLiveRegion="polite" style={[s.sectionCaption,{color:C.orangeDark}]}>{catalogNotice}</Text>}<FeedbackPressable style={[s.addRow,{backgroundColor:"#FFF4EC",borderColor:"#F3D8C8"}]} onPress={beginQuickPriceAdjustment}><Text style={[s.addRowText,{color:C.orangeDark}]}>快速調價　·　回到點餐畫面選取商品</Text></FeedbackPressable><FeedbackPressable style={s.addRow} onPress={()=>openForm("product-form")}><Text style={s.addRowText}>＋ 新增商品</Text></FeedbackPressable>{data.products.map(p=><ManageRow key={p.id} name={p.name} detail={`${p.isVariablePrice?"時價":fmt(p.price)} · ${data.categories.find(c=>c.id===p.categoryId)?.name??"未分類"}`} active={p.active} onToggle={(active)=>patchData(s=>({...s,products:s.products.map(item=>item.id===p.id?{...item,active}:item)}))} variablePrice={p.isVariablePrice===true} onToggleVariablePrice={(isVariablePrice)=>patchData(s=>({...s,products:s.products.map(item=>item.id===p.id?{...item,isVariablePrice}:item)}))} onEdit={()=>openForm("product-form",p)} onDelete={()=>deleteSelectedManagement("products",[p.id])} selectable selected={selectedManagementIds.includes(p.id)} onSelect={()=>toggleManagementSelection("products",p.id)}/>)}</>}{panel==="categories"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("category-form")}><Text style={s.addRowText}>＋ 新增分類</Text></FeedbackPressable><Text style={s.sectionCaption}>{categoryArrangementSaving?"正在保存分類順序…":categoryArrangementSelectedId?"已反白分類；再點目標分類即可移動並立即保存。":"點一下分類卡片反白，再點目標卡片移動排序。"}</Text>{data.categories.map(c=><ManageRow key={c.id} name={c.name} detail="商品分類" onEdit={()=>openForm("category-form",c)} onDelete={()=>deleteSelectedManagement("categories",[c.id])} selectable selected={selectedManagementIds.includes(c.id)} onSelect={()=>toggleManagementSelection("categories",c.id)} arrangementSelected={categoryArrangementSelectedId===c.id} onRowPress={()=>void selectArrangementCategory(c.id)}/>)}</>}{panel==="modifiers"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("group-form")}><Text style={s.addRowText}>＋ 新增客製群組</Text></FeedbackPressable>{data.groups.map(g=><ManageRow key={g.id} name={g.name} detail={`${g.required?"必選":"非必選"} · ${g.multi?"多選":"單選"}${normalizeModifierMaxSelect(g.maxSelect)?` · 限選 ${g.maxSelect} 份`:""} · ${g.options.length} 個選項`} onEdit={()=>openForm("group-form",g)} onDelete={()=>deleteSelectedManagement("modifiers",[g.id])} selectable selected={selectedManagementIds.includes(g.id)} onSelect={()=>toggleManagementSelection("modifiers",g.id)}/>)}</>}{panel==="tables"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("table-form")}><Text style={s.addRowText}>＋ 新增桌號</Text></FeedbackPressable>{data.tables.map(t=><ManageRow key={t} name={t} detail="內用桌號" onEdit={()=>openForm("table-form",{id:t,name:t})} selectable selected={selectedManagementIds.includes(t)} onSelect={()=>toggleManagementSelection("tables",t)}/>)}</>}{panel==="orders"&&<SalesDocuments categories={data.categories??[]} products={data.products??[]} emailGroups={data.emailGroups??["",""]} einvoiceAuthorized={invoiceAuthorized} onStatusChange={updateOrderStatus} onItemReturn={updateOrderItemReturn} onReprint={reprintSalesOrder} onReprintInvoice={reprintInvoiceProof}/>}{panel==="einvoice"&&<EInvoiceSettings settings={data.einvoiceSettings??createDefaultElectronicInvoiceSettings()} merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} einvoiceAuthorized={invoiceAuthorized} productionIssueEnabled={productionIssueEnabled} productionIssuePermissionLoaded={productionIssuePermissionLoaded} onProductionIssueEnabledChange={(enabled)=>void saveProductionIssuePermission(enabled)} onOpenInvoiceHelper={openInvoiceReminderManually} onRequestAuthorization={()=>setFeatureAuthorization("e-invoice")} onSettingsChange={(einvoiceSettingsPatch)=>patchData(state=>({...state,einvoiceSettings:{...(state.einvoiceSettings??createDefaultElectronicInvoiceSettings()),...einvoiceSettingsPatch}}))} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}}/>}{panel==="account"&&<AccountManagement merchantProfile={data.merchantProfile} ownerConfigured={ownerConfigured} onConfigureOwner={async(name,pin)=>{const owner=await createFirstOwnerLocally(name,pin);handleEmployeeLogin(owner.id);}} busy={backupBusy} notice={backupNotice} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}} onUsbBackup={handleUsbBackup} onScanUsbRestore={()=>handleUsbRestore("latest")} onManualUsbRestore={()=>handleUsbRestore("manual")}/>}{panel==="printers"&&<PrinterManagement merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} categories={data.categories} profiles={data.printerProfiles??[]} pickupTicketAutoPrint={data.pickupTicketAutoPrint} pickupTicketPrinterId={data.pickupTicketPrinterId} skipDineInPickupTicket={data.skipDineInPickupTicket} skipDineInProductLabels={data.skipDineInProductLabels} autoOpenCashDrawer={data.autoOpenCashDrawer} onSaveAutoOpenCashDrawer={async(enabled)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,autoOpenCashDrawer:enabled};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change",`收現金結帳自動開錢箱${enabled?"已啟用":"已停用"}`,{targetType:"cash-drawer-auto-open",before:current.autoOpenCashDrawer===false?"停用":"啟用",after:enabled?"啟用":"停用",result:"success"})):updated;await saveLocalState(audited);commitData(audited);}} onSaveDineInPrintSettings={async(skipTicket,skipLabels)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,skipDineInPickupTicket:skipTicket,skipDineInProductLabels:skipLabels};await saveLocalState(updated);commitData(updated);}} onSavePickupTicketSettings={async(enabled,printerId)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,pickupTicketAutoPrint:enabled,pickupTicketPrinterId:printerId};await saveLocalState(updated);commitData(updated);}} einvoiceAuthorized={invoiceAuthorized} onRequestEInvoiceAuthorization={()=>setFeatureAuthorization("e-invoice")} onSave={async(printerProfiles)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,printerProfiles};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存打印機設定",{targetType:"printer-settings",before:`${current.printerProfiles?.length??0} 台`,after:`${printerProfiles.length} 台`,result:"success"})):updated;await saveLocalState(audited);commitData(audited);}}/>}</ScrollView></>}
+      {["display","catalog","product-settings","products","categories","modifiers","tables","orders","qr-orders","account","staff","qr","einvoice","printers","held-orders","order-notes","order-note-checkout"].includes(panel??"")&&<>{managementKind&&<FeedbackPressable accessibilityRole="button" onPress={()=>show("catalog")} style={s.catalogBack}><Text style={s.catalogBackText}>‹　商品區</Text></FeedbackPressable>}<ModalHeader title={({display:"畫面大小",catalog:"商品區",products:"商品管理",categories:"分類管理",modifiers:"客製化管理",tables:"桌號管理",orders:"銷售單據","qr-orders":"掃碼訂單",account:"帳號管理",staff:"員工打卡",qr:"掃碼點餐",einvoice:"電子發票設定",printers:"打印機管理","product-settings":"商品設置",audit:"稽核紀錄","held-orders":"掛單管理","order-notes":"備註管理","order-note-checkout":"整單備註選擇"} as any)[panel!]} subtitle={panel==="catalog"?"商品與點餐相關設定":panel==="product-settings"?"客製、廚房機與商品排列":panel==="display"?"套用較精簡、標準或較寬鬆尺寸到整個收銀畫面":panel==="orders"?"依日期與狀態查詢本機歷史單據":panel==="audit"?"僅管理角色可查閱的本機操作紀錄":panel==="qr-orders"?`${openQrOrders.length} 筆 QR 未收款訂單`:panel==="account"?"本機商家資料、備份與還原":panel==="printers"?"設備設定、列舉與測試資料只使用本機":panel==="einvoice"?"服務商與商家開票資料只保存於本機":panel==="staff"?"員工名冊、打卡時間與工時皆存於本機":panel==="held-orders"?"暫存中的內用、外帶與電話訂單；可補印、並單、分單或取回結帳":panel==="order-notes"?"管理整單常用備註與結帳前開關":panel==="order-note-checkout"?"選擇常用備註或輸入臨時文字；確認後進入收銀":panel==="qr"?"Android 平板本機服務 · 僅同 Wi‑Fi":"管理資料儲存在此裝置"} onClose={()=>show(null)}/>{!!managementNotice&&managementKind&&<Text accessibilityLiveRegion="polite" style={{color:C.green,fontWeight:"800",paddingHorizontal:14,paddingVertical:8}}>{managementNotice}</Text>}<ScrollView style={s.modalScroll}>{panel==="order-notes"&&<OrderNoteManagement groups={data.orderNoteGroups??[]} enabled={data.checkoutOrderNotesEnabled!==false} createId={uid} onChange={async(orderNoteGroups)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,orderNoteGroups};await saveLocalState(updated);commitData(updated);}} onEnabledChange={async(checkoutOrderNotesEnabled)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,checkoutOrderNotesEnabled};await saveLocalState(updated);commitData(updated);}}/>}{panel==="order-note-checkout"&&<View style={{paddingHorizontal:18,paddingVertical:14,gap:12}}><Text style={{fontSize:16,fontWeight:"900",color:C.ink}}>選擇此張訂單的整單備註</Text><Text style={s.sectionCaption}>備註只作文字標記，不會改變商品金額。</Text>{(data.orderNoteGroups??[]).map(group=>{const selectedIds=new Set(orderNoteSelections[group.id]??[]);const limit=group.multi?(group.maxSelect??0):1;return <View key={group.id} style={{padding:11,borderRadius:10,borderWidth:1,borderColor:C.line,backgroundColor:"#FFFCFA",gap:8}}><View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8}}><Text style={{fontSize:13,fontWeight:"900",color:C.ink}}>{group.name}</Text><Text style={s.sectionCaption}>{group.multi?"多選":"單選"}{limit?`・限選 ${limit} 項`:""}</Text></View><View style={{flexDirection:"row",flexWrap:"wrap",justifyContent:"space-between",rowGap:6}}>{group.options.map(option=>{const selected=selectedIds.has(option.id);return <FeedbackPressable key={option.id} accessibilityRole="button" accessibilityState={{selected}} onPress={()=>{const result=toggleOrderNoteOption(group,orderNoteSelections,option.id);if(result.limitReached){Alert.alert("已達選取上限",`「${group.name}」最多只能選擇 ${limit} 項。`);return;}setOrderNoteSelections(current=>({...current,[group.id]:result.selections}));}} style={{width:"18%",minHeight:42,paddingHorizontal:4,paddingVertical:5,borderRadius:8,borderWidth:1,borderColor:selected?C.orange:C.line,backgroundColor:selected?C.orange:"white",alignItems:"center",justifyContent:"center"}}><Text numberOfLines={1} adjustsFontSizeToFit style={{fontSize:11,fontWeight:"800",color:selected?"white":C.ink,textAlign:"center"}}>{option.name}</Text></FeedbackPressable>})}</View></View>})}{(data.orderNoteGroups??[]).length===0&&<Text style={[s.sectionCaption,{paddingVertical:8}]}>尚未建立常用備註群組，可直接輸入文字或略過。</Text>}<View style={{gap:6}}><Text style={{fontSize:12,fontWeight:"900",color:C.ink}}>手動輸入其他備註</Text><TextInput accessibilityLabel="手動輸入整單備註" value={orderNoteManualDraft} onChangeText={setOrderNoteManualDraft} placeholder="例如：VIP 招待、先送飲料" placeholderTextColor={C.muted} multiline textAlignVertical="top" maxLength={500} style={{minHeight:72,borderWidth:1,borderColor:C.line,borderRadius:9,padding:10,color:C.ink,backgroundColor:"white",fontSize:13}}/></View><View style={{flexDirection:"row",gap:8,paddingTop:4}}><FeedbackPressable accessibilityRole="button" onPress={skipOrderNoteCheckout} style={[s.secondaryBtn,{flex:1,minHeight:44}]}><Text style={s.secondaryText}>略過／不需備註</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" onPress={confirmOrderNoteCheckout} style={[s.primaryBtn,{flex:1,minHeight:44}]}><Text style={s.primaryText}>確認並前往結帳</Text></FeedbackPressable></View></View>}{panel==="held-orders"&&<HeldOrdersPanel orders={data.heldOrders??[]} canResume={!cart.length&&!loadedQrOrderId&&!heldOrderBusy} busy={heldOrderBusy} lockedOrderId={loadedHeldOrderId} onResume={resumeHeldOrder} onDelete={deleteHeldOrder} onPrint={reprintHeldOrder} onNotifyReady={notifyHeldRemoteOrderReady} onMerge={mergeHeldOrderRecordsInState} onSplit={splitHeldOrderInState}/>}{panel==="product-settings"&&<ProductSettings categories={data.categories} products={data.products} groups={data.groups} printers={data.printerProfiles??[]} onManageModifiers={()=>show("modifiers")} onManagePrinters={()=>show("printers")} onAssignModifiers={async(groupId,productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:syncModifierGroupProducts(current.products,groupId,productIds)};await saveLocalState(updated);commitData(updated);}} onAssignKitchen={async(productIds,printerIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:assignKitchenPrinters(current.products,productIds,printerIds)};await saveLocalState(updated);commitData(updated);}} onClearKitchen={async(productIds)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,products:clearKitchenPrinters(current.products,productIds)};await saveLocalState(updated);commitData(updated);}} onSaveArrangement={async(categories,products)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,categories,products};await saveLocalState(updated);commitData(updated);}} onOpenArrangement={beginProductArrangement}/>}{panel==="catalog"&&<View style={s.catalogMenu}>{([ ["畫面大小","display","調整收銀畫面尺寸與密度"],["商品設置","product-settings","設定客製化、廚房機與商品排列"],["商品管理","products","管理商品資料、價格與販售狀態"],["分類管理","categories","建立與整理商品分類"],["客製化管理","modifiers","設定口味、加料與客製選項"],["備註管理","order-notes","設定整單備註群組與結帳前選擇"],["桌號管理","tables","管理內用桌號"] ] as const).map(([label,key,detail])=><FeedbackPressable key={key} accessibilityRole="button" onPress={()=>show(key)} style={s.catalogMenuItem}><View style={{flex:1}}><Text style={s.catalogMenuTitle}>{label}</Text><Text style={s.sectionCaption}>{detail}</Text></View><Text style={s.adminArrow}>›</Text></FeedbackPressable>)}</View>}{managementKind&&<View style={s.managementToolbar}><FeedbackPressable accessibilityRole="button" accessibilityLabel={managementAllSelected?"取消全選":"全選"} onPress={()=>selectAllManagement(managementKind,managementIds)} disabled={!managementIds.length} style={[s.managementSelectAll,!managementIds.length&&{opacity:0.5}]}><Text style={s.managementSelectText}>{managementAllSelected?"取消全選":"全選"}</Text></FeedbackPressable><Text style={s.managementCount}>已選 {selectedManagementIds.length} / {managementIds.length}</Text><FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除已選 ${selectedManagementIds.length} 項`} disabled={!selectedManagementIds.length} onPress={()=>deleteSelectedManagement(managementKind,selectedManagementIds)} style={[s.managementDelete,!selectedManagementIds.length&&{opacity:0.45}]}><Text style={s.managementDeleteText}>批量刪除（{selectedManagementIds.length} 項）</Text></FeedbackPressable></View>}{panel==="display"&&<ScreenDisplayControls density={screenDisplay.density} orientation={screenDisplay.orientation} cashierFontSize={screenDisplay.cashierFontSize} orientationNotice={orientationNotice} onChange={updateScreenDisplay}/ >}{panel==="qr"&&<QrOrderingPanel supported={isLanOrderServerSupported} status={lanStatus} ipAddress={lanIpAddress} error={lanError} tables={data.tables} pendingCount={pendingQrOrderCount} onRefreshIp={()=>{void refreshLanIp().catch(()=>undefined);}} onStart={()=>{void startLanService();}} onStop={()=>{void stopLanService();}}/>}{panel==="qr-orders"&&<QrOrders orders={openQrOrders} onAccept={acceptQrOrder} cloudScanPermission={Boolean(firebaseSession?.store.enableScan)} cloudScanEnabled={Boolean(firebaseSession?.store.customerOrderingEnabled)} storeOpen={Boolean(firebaseSession?.store.isOpen)} onToggleCloudScan={(enabled) => firebaseSession ? firebaseSession.setCustomerOrderingEnabled(enabled) : Promise.resolve()}/>}{panel==="staff"&&<EmployeeAttendancePanel employees={data.employees??[]} attendanceRecords={data.attendanceRecords??[]} currentEmployeeId={currentEmployee.id} emailGroups={data.emailGroups??["",""]} printerProfiles={data.printerProfiles??[]} merchantName={data.merchantProfile?.businessName??""} onSaveEmployeeEmail={async(employeeId,email)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated={...current,employees:(current.employees??[]).map(employee=>employee.id===employeeId?{...employee,email}:employee)};await saveLocalState(updated);commitData(updated);}} canManageEmployees={hasPermission(currentEmployee.role,"staff:manage")} canAssignManager={currentEmployee.role==="owner"} onAddEmployee={async(name,role,pin,pay)=>{assertPermission(currentEmployee.role,"staff:manage");let created:{id:string;employeeNumber:string}|undefined;await requireOwnerApproval("新增員工／設定角色",async()=>{created=await addEmployee(name,pin??"",role,pay)});if(!created)throw new Error("新增員工未完成。");return created}} onSaveEmployeePay={async(employeeId,pay,email)=>{assertPermission(currentEmployee.role,"staff:manage");const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,employees:(current.employees??[]).map((employee)=>employee.id===employeeId?{...employee,...pay,email}:employee)};await saveLocalState(updated);commitData(updated)}} onResetManagerPin={async(employeeId,pin)=>{assertPermission(currentEmployee.role,"staff:manage");await requireOwnerApproval("重設店長登入 PIN",async()=>{if(!/^\d{4}$/.test(pin))throw new Error("店長 PIN 必須是 4 位數字。");const target=data.employees?.find((employee)=>employee.id===employeeId&&employee.role==="manager"&&employee.active!==false);if(!target)throw new Error("找不到有效店長帳戶。");await setEmployeePin(employeeId,pin);const updated=appendAuditEvent(data,createAuditEvent(currentEmployee,"settings.change",`重設店長登入 PIN：${target.name}`,{targetType:"employee",targetId:employeeId,after:"PIN 已更新",result:"success"}));await saveLocalState(updated);commitData(updated);});}} onOffboardEmployee={finalizeEmployeeOffboarding} onRestoreEmployee={(employeeId)=>{assertPermission(currentEmployee.role,"staff:manage");return requireOwnerApproval("還原員工",()=>setEmployeeActive(employeeId,true))}} onClockIn={clockInEmployee} onClockOut={clockOutEmployee} onAdjustAttendance={adjustAttendanceRecord}/ >}{panel==="products"&&<><ProductDisplayControls preferences={displayPreferences} onChange={updateProductDisplay}/><View style={{flexDirection:"row",gap:8}}><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelExport()}><Text style={s.secondaryText}>{catalogBusy?"處理中…":"匯出商品 Excel"}</Text></FeedbackPressable><FeedbackPressable disabled={catalogBusy} style={[s.secondaryBtn,{flex:1,opacity:catalogBusy?0.55:1}]} onPress={()=>void handleProductExcelImport()}><Text style={s.secondaryText}>匯入商品 Excel</Text></FeedbackPressable></View>{!!catalogNotice&&<Text accessibilityLiveRegion="polite" style={[s.sectionCaption,{color:C.orangeDark}]}>{catalogNotice}</Text>}<FeedbackPressable style={[s.addRow,{backgroundColor:"#FFF4EC",borderColor:"#F3D8C8"}]} onPress={beginQuickPriceAdjustment}><Text style={[s.addRowText,{color:C.orangeDark}]}>快速調價　·　回到點餐畫面選取商品</Text></FeedbackPressable><FeedbackPressable style={s.addRow} onPress={()=>openForm("product-form")}><Text style={s.addRowText}>＋ 新增商品</Text></FeedbackPressable>{data.products.map(p=><ManageRow key={p.id} name={p.name} detail={`${p.isVariablePrice?"時價":fmt(p.price)} · ${data.categories.find(c=>c.id===p.categoryId)?.name??"未分類"}`} active={p.active} onToggle={(active)=>patchData(s=>({...s,products:s.products.map(item=>item.id===p.id?{...item,active}:item)}))} variablePrice={p.isVariablePrice===true} onToggleVariablePrice={(isVariablePrice)=>patchData(s=>({...s,products:s.products.map(item=>item.id===p.id?{...item,isVariablePrice}:item)}))} onEdit={()=>openForm("product-form",p)} onDelete={()=>deleteSelectedManagement("products",[p.id])} selectable selected={selectedManagementIds.includes(p.id)} onSelect={()=>toggleManagementSelection("products",p.id)}/>)}</>}{panel==="categories"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("category-form")}><Text style={s.addRowText}>＋ 新增分類</Text></FeedbackPressable><Text style={s.sectionCaption}>{categoryArrangementSaving?"正在保存分類順序…":categoryArrangementSelectedId?"已反白分類；再點目標分類即可移動並立即保存。":"點一下分類卡片反白，再點目標卡片移動排序。"}</Text>{data.categories.map(c=><ManageRow key={c.id} name={c.name} detail="商品分類" onEdit={()=>openForm("category-form",c)} onDelete={()=>deleteSelectedManagement("categories",[c.id])} selectable selected={selectedManagementIds.includes(c.id)} onSelect={()=>toggleManagementSelection("categories",c.id)} arrangementSelected={categoryArrangementSelectedId===c.id} onRowPress={()=>void selectArrangementCategory(c.id)}/>)}</>}{panel==="modifiers"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("group-form")}><Text style={s.addRowText}>＋ 新增客製群組</Text></FeedbackPressable>{data.groups.map(g=><ManageRow key={g.id} name={g.name} detail={`${g.required?"必選":"非必選"} · ${g.multi?"多選":"單選"}${normalizeModifierMaxSelect(g.maxSelect)?` · 限選 ${g.maxSelect} 份`:""} · ${g.options.length} 個選項`} onEdit={()=>openForm("group-form",g)} onDelete={()=>deleteSelectedManagement("modifiers",[g.id])} selectable selected={selectedManagementIds.includes(g.id)} onSelect={()=>toggleManagementSelection("modifiers",g.id)}/>)}</>}{panel==="tables"&&<><FeedbackPressable style={s.addRow} onPress={()=>openForm("table-form")}><Text style={s.addRowText}>＋ 新增桌號</Text></FeedbackPressable>{data.tables.map(t=><ManageRow key={t} name={t} detail="內用桌號" onEdit={()=>openForm("table-form",{id:t,name:t})} selectable selected={selectedManagementIds.includes(t)} onSelect={()=>toggleManagementSelection("tables",t)}/>)}</>}{panel==="orders"&&<SalesDocuments categories={data.categories??[]} products={data.products??[]} emailGroups={data.emailGroups??["",""]} einvoiceAuthorized={invoiceAuthorized} onStatusChange={updateOrderStatus} onItemReturn={updateOrderItemReturn} onReprint={reprintSalesOrder} onReprintInvoice={reprintInvoiceProof} onNotifyRemoteReady={notifySalesRemoteOrderReady}/>}{panel==="einvoice"&&<EInvoiceSettings settings={data.einvoiceSettings??createDefaultElectronicInvoiceSettings()} merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} einvoiceAuthorized={invoiceAuthorized} productionIssueEnabled={productionIssueEnabled} productionIssuePermissionLoaded={productionIssuePermissionLoaded} onProductionIssueEnabledChange={(enabled)=>void saveProductionIssuePermission(enabled)} onOpenInvoiceHelper={openInvoiceReminderManually} onRequestAuthorization={()=>setFeatureAuthorization("e-invoice")} onSettingsChange={(einvoiceSettingsPatch)=>patchData(state=>({...state,einvoiceSettings:{...(state.einvoiceSettings??createDefaultElectronicInvoiceSettings()),...einvoiceSettingsPatch}}))} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}}/>}{panel==="account"&&<AccountManagement merchantProfile={data.merchantProfile} ownerConfigured={ownerConfigured} onConfigureOwner={async(name,pin)=>{const owner=await createFirstOwnerLocally(name,pin);handleEmployeeLogin(owner.id);}} busy={backupBusy} notice={backupNotice} remoteOrderDirectoryBound={Boolean(remoteOrderDirectoryUri)} remoteOrderSyncEnabled={remoteOrderSyncEnabled} remoteOrderSyncBusy={remoteOrderSyncBusy} remoteOrderSyncNotice={remoteOrderSyncNotice} onConfigureRemoteOrderDirectory={configureRemoteOrderDirectory} onSetRemoteOrderSyncEnabled={toggleRemoteOrderSync} onSaveMerchant={async(profile)=>{const updated:PosState={...data,merchantProfile:profile};const actor=currentActor(data);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存商家基本資料",{targetType:"merchant-profile",after:"資料已更新",result:"success"})):updated;await saveLocalState(audited);commitData(audited);await maybeMarkLocalSetupComplete(audited);}} onUsbBackup={handleUsbBackup} onScanUsbRestore={()=>handleUsbRestore("latest")} onManualUsbRestore={()=>handleUsbRestore("manual")}/>}{panel==="printers"&&<PrinterManagement merchantProfile={data.merchantProfile??createDefaultMerchantProfile()} categories={data.categories} profiles={data.printerProfiles??[]} pickupTicketAutoPrint={data.pickupTicketAutoPrint} pickupTicketPrinterId={data.pickupTicketPrinterId} skipDineInPickupTicket={data.skipDineInPickupTicket} skipDineInProductLabels={data.skipDineInProductLabels} autoOpenCashDrawer={data.autoOpenCashDrawer} onSaveAutoOpenCashDrawer={async(enabled)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,autoOpenCashDrawer:enabled};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change",`收現金結帳自動開錢箱${enabled?"已啟用":"已停用"}`,{targetType:"cash-drawer-auto-open",before:current.autoOpenCashDrawer===false?"停用":"啟用",after:enabled?"啟用":"停用",result:"success"})):updated;await saveLocalState(audited);commitData(audited);}} onSaveDineInPrintSettings={async(skipTicket,skipLabels)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,skipDineInPickupTicket:skipTicket,skipDineInProductLabels:skipLabels};await saveLocalState(updated);commitData(updated);}} onSavePickupTicketSettings={async(enabled,printerId)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,pickupTicketAutoPrint:enabled,pickupTicketPrinterId:printerId};await saveLocalState(updated);commitData(updated);}} einvoiceAuthorized={invoiceAuthorized} onRequestEInvoiceAuthorization={()=>setFeatureAuthorization("e-invoice")} onSave={async(printerProfiles)=>{const current=dataRef.current;if(!current)throw new Error("本機資料庫尚未就緒。");const updated:PosState={...current,printerProfiles};const actor=currentActor(current);const audited=actor?appendAuditEvent(updated,createAuditEvent(actor,"settings.change","保存打印機設定",{targetType:"printer-settings",before:`${current.printerProfiles?.length??0} 台`,after:`${printerProfiles.length} 台`,result:"success"})):updated;await saveLocalState(audited);commitData(audited);}}/>}</ScrollView></>}
       {["product-form","category-form","group-form","table-form"].includes(panel??"")&&<>
         <ModalHeader title={formId?"編輯資料":"新增資料"} subtitle="內容儲存在本機 SQLite" onClose={()=>show(panel==="product-form"?"products":panel==="category-form"?"categories":panel==="group-form"?"modifiers":"tables")}/>
         <ScrollView style={s.formScroll}>

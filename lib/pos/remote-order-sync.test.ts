@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { buildRemoteMenuSnapshot, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "./remote-order-sync";
+import type { Category, ModifierGroup, Product } from "./types";
+
+const categories: Category[] = [
+  { id: "cat-late", name: "飲品", color: "blue", sort: 2 },
+  { id: "cat-first", name: "主餐", color: "orange", sort: 1 },
+];
+const products: Product[] = [
+  { id: "fixed", name: "固定價商品", subtitle: "", price: 80, categoryId: "cat-first", groupIds: ["required", "extras"], active: true },
+  { id: "variable", name: "時價商品", subtitle: "", price: 0, categoryId: "cat-late", groupIds: [], active: false, isVariablePrice: true },
+];
+const groups: ModifierGroup[] = [
+  { id: "required", name: "辣度", required: true, multi: false, options: [{ id: "mild", name: "微辣", price: 0 }] },
+  { id: "extras", name: "加料", required: false, multi: true, maxSelect: 2, options: [{ id: "egg", name: "加蛋", price: 10 }, { id: "cheese", name: "加起司", price: 15 }] },
+];
+const state = { categories, products, groups };
+
+function item(productId: string, choices: unknown[] = [], extra: Record<string, unknown> = {}) {
+  return { productId, quantity: 1, choices, ...extra };
+}
+
+function rawOrder(orderType: string, items: unknown[], extra: Record<string, unknown> = {}) {
+  return { orderId: "web-001", orderType, items, note: "少冰", ...extra };
+}
+
+describe("遠端菜單與訂單同步", () => {
+  it("匯出排序後的分類、價格、時價/販售狀態與客製選項 ID", () => {
+    const snapshot = buildRemoteMenuSnapshot(state, "2026-12-01T00:00:00.000Z");
+    expect(snapshot.categories.map((category) => category.id)).toEqual(["cat-first", "cat-late"]);
+    expect(snapshot.products[0]).toMatchObject({ id: "fixed", price: 80, isVariablePrice: false, active: true, modifierGroupIds: ["required", "extras"] });
+    expect(snapshot.products[0]?.modifierGroups[0]?.options[0]).toEqual({ id: "mild", name: "微辣", price: 0 });
+    expect(snapshot.products[1]).toMatchObject({ id: "variable", isVariablePrice: true, active: false });
+    expect(snapshot.modifierGroups[1]).toMatchObject({ id: "extras", maxSelect: 2 });
+  });
+
+  it.each([
+    ["DINE_IN", "內用"],
+    ["TAKEOUT", "外帶"],
+    ["REMOTE", "外帶"],
+  ] as const)("%s 訂單轉成對應本機掛單並保留聯絡/取餐資料", (orderType, mode) => {
+    const remote = parseIncomingRemoteOrder(rawOrder(orderType, [item("fixed", [{ groupId: "required", optionId: "mild" }])], {
+      tableNumber: "A3", customerName: "王小明", phoneNumber: "0912000000", estimatedPickupTime: "18:30",
+    }));
+    const held = remoteOrderToHeldOrder(remote, state, "local-held", "2026-12-01T00:00:00.000Z");
+    expect(held).toMatchObject({ id: "local-held", mode, remoteOrderId: "web-001", note: "少冰", customerName: "王小明", phoneNumber: "0912000000", pickupTime: "18:30" });
+    expect(held.tableName).toBe(orderType === "DINE_IN" ? "A3" : undefined);
+    expect(held.lines[0]).toMatchObject({ productId: "fixed", unitPrice: 80, baseUnitPrice: 80, choices: [{ groupId: "required", optionId: "mild", unitPrice: 0 }] });
+  });
+
+  it("接受 lines 與客製化別名、選項 ID 及數量，固定價格使用本機價", () => {
+    const remote = parseIncomingRemoteOrder({
+      orderId: "web-002", orderType: "TAKEOUT", orderNote: "分開包裝",
+      lines: [item("fixed", [
+        { groupId: "required", optionId: "mild" },
+        { groupId: "extras", optionId: "egg", quantity: 2 },
+      ], { unitPrice: 1 })],
+    });
+    const held = remoteOrderToHeldOrder(remote, state, "held-2");
+    expect(held.note).toBe("分開包裝");
+    expect(held.lines[0]?.unitPrice).toBe(80);
+    expect(held.lines[0]?.choices[1]).toMatchObject({ optionId: "egg", quantity: 2, unitPrice: 10 });
+  });
+
+  it("只允許時價商品從外部指定合法 unitPrice", () => {
+    const withoutPrice = parseIncomingRemoteOrder(rawOrder("REMOTE", [item("variable")]));
+    expect(() => remoteOrderToHeldOrder(withoutPrice, state, "held-v")).toThrow("時價商品");
+    const withPrice = parseIncomingRemoteOrder(rawOrder("REMOTE", [item("variable", [], { unitPrice: 135 })]));
+    expect(remoteOrderToHeldOrder(withPrice, state, "held-v").lines[0]?.unitPrice).toBe(135);
+  });
+
+  it("拒絕不存在商品/客製化 ID、非適用群組、缺必選與超過限選", () => {
+    const parse = (entry: unknown) => parseIncomingRemoteOrder(rawOrder("TAKEOUT", [entry]));
+    expect(() => remoteOrderToHeldOrder(parse(item("missing")), state, "held-x")).toThrow("不存在於本機菜單");
+    expect(() => remoteOrderToHeldOrder(parse(item("fixed", [{ groupId: "required", optionId: "deleted" }])), state, "held-x")).toThrow("客製化選項");
+    expect(() => remoteOrderToHeldOrder(parse(item("fixed", [{ groupId: "other", optionId: "mild" }])), state, "held-x")).toThrow("沒有客製化群組");
+    expect(() => remoteOrderToHeldOrder(parse(item("fixed")), state, "held-x")).toThrow("缺少必選客製項目");
+    expect(() => remoteOrderToHeldOrder(parse(item("fixed", [
+      { groupId: "required", optionId: "mild" },
+      { groupId: "extras", optionId: "egg", quantity: 2 },
+      { groupId: "extras", optionId: "cheese" },
+    ])), state, "held-x")).toThrow("超過限選 2 項");
+  });
+
+  it("拒絕缺桌號的內用單及不合法外部訂單識別碼", () => {
+    expect(() => parseIncomingRemoteOrder(rawOrder("DINE_IN", [item("fixed")]))).toThrow("缺少 tableNumber");
+    expect(() => parseIncomingRemoteOrder(rawOrder("REMOTE", [item("fixed")], { orderId: "../unsafe" }))).toThrow("orderId");
+  });
+});

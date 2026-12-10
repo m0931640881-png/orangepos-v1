@@ -91,6 +91,7 @@ const config: ExpoConfig & { logoUrl: string } = {
       "INTERNET",
       "ACCESS_NETWORK_STATE",
       "POST_NOTIFICATIONS",
+      "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
       "android.permission.BLUETOOTH",
       "android.permission.BLUETOOTH_ADMIN",
       "android.permission.BLUETOOTH_SCAN",

@@ -1,6 +1,6 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
-import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import type { MerchantProfile } from "@/lib/pos/types";
 import { bindUsbBackupDirectory, getUsbBackupDirectoryUri } from "@/lib/pos/usb-storage";
 
@@ -14,13 +14,19 @@ type Props = {
   onUsbBackup: () => Promise<void>;
   onScanUsbRestore: () => Promise<void>;
   onManualUsbRestore: () => Promise<void>;
+  remoteOrderDirectoryBound: boolean;
+  remoteOrderSyncEnabled: boolean;
+  remoteOrderSyncBusy: boolean;
+  remoteOrderSyncNotice: string;
+  onConfigureRemoteOrderDirectory: () => Promise<void>;
+  onSetRemoteOrderSyncEnabled: (enabled: boolean) => Promise<void>;
   ownerConfigured: boolean;
   onConfigureOwner: (name: string, pin: string) => Promise<unknown>;
 };
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", ink: "#292724", muted: "#8A8580", line: "#E2DED7", green: "#3B8D65", pale: "#FFF0E8" };
 
-export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchant, onUsbBackup, onScanUsbRestore, onManualUsbRestore, ownerConfigured, onConfigureOwner }: Props) {
+export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchant, onUsbBackup, onScanUsbRestore, onManualUsbRestore, remoteOrderDirectoryBound, remoteOrderSyncEnabled, remoteOrderSyncBusy, remoteOrderSyncNotice, onConfigureRemoteOrderDirectory, onSetRemoteOrderSyncEnabled, ownerConfigured, onConfigureOwner }: Props) {
   const [draft, setDraft] = useState<MerchantProfile>(merchantProfile ?? blankProfile);
   const [previousMerchantProfile, setPreviousMerchantProfile] = useState(merchantProfile);
   const [saving, setSaving] = useState(false);
@@ -114,6 +120,14 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       <Text style={styles.warning}>備份檔名為 OrangePOS_FullBackup_YYYYMMDD_HHmm.json，包含店舖資料、商品圖片、訂單、員工 PIN 憑證、打卡薪資紀錄及出單機設定，不包含本機主授權或二次模組授權。換機前請先以新申請碼完成新平板主授權；還原會先顯示店名與備份時間並要求 PIN 確認。只能選擇 Android 裝置本機、SD 卡或 USB 位置。</Text>
     </View>
+    <View style={styles.section}>
+      <View style={styles.sectionHeader}><View style={[styles.icon, styles.remoteIcon]}><Text style={[styles.iconText, { color: C.green }]}>同步</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>遠端接單助手共享資料夾</Text><Text style={styles.caption}>Android SAF 一次授權後，在背景同步菜單、匯入外部訂單及輸出取餐通知。</Text></View></View>
+      <Text style={styles.backupBindingStatus}>OrangePOS 共享資料夾：{remoteOrderDirectoryBound ? "已授權" : "未設定"}</Text>
+      <FeedbackPressable disabled={remoteOrderSyncBusy || Platform.OS !== "android"} onPress={() => void onConfigureRemoteOrderDirectory()} style={[styles.secondaryButton, (remoteOrderSyncBusy || Platform.OS !== "android") && styles.disabled]}><Text style={styles.secondaryText}>{remoteOrderSyncBusy ? "正在授權資料夾…" : "設定 Download/OrangePOS 共享資料夾"}</Text></FeedbackPressable>
+      <View style={styles.syncSwitchRow}><View style={{ flex: 1 }}><Text style={styles.label}>背景自動接收外部訂單</Text><Text style={styles.caption}>{remoteOrderSyncEnabled ? "啟用中：Android 顯示常駐背景服務通知" : "關閉中：不掃描 incoming_orders 資料夾"}</Text></View><Switch value={remoteOrderSyncEnabled} disabled={remoteOrderSyncBusy || !remoteOrderDirectoryBound || Platform.OS !== "android"} onValueChange={(enabled) => void onSetRemoteOrderSyncEnabled(enabled).catch((error) => setLocalNotice(error instanceof Error ? error.message : "共享資料夾同步設定失敗。"))} trackColor={{ false: "#D9D4CE", true: "#9BCDB0" }} thumbColor={remoteOrderSyncEnabled ? C.green : "#F4F3F0"} /> </View>
+      <Text style={styles.warning}>請在資料夾選擇器中選取 Download 或 OrangePOS 目錄；若選取 Download，App 會建立 OrangePOS/incoming_orders 與 ready_orders。菜單會在商品、分類或客製化變更後覆蓋輸出至 menu_sync.json。Android 強制停止 App、重開機或廠牌電池限制可能中斷背景服務；背景輪詢會顯示常駐通知。</Text>
+      {!!remoteOrderSyncNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{remoteOrderSyncNotice}</Text>}
+    </View>
     <Text style={styles.caption}>版本：v1.0.55 · {Platform.OS === "android" ? "Android 本機文件存取" : "USB 備份功能僅支援 Android"}</Text>
   </View>;
 }
@@ -129,6 +143,7 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 2 },
   icon: { width: 34, height: 34, borderRadius: 10, backgroundColor: C.pale, alignItems: "center", justifyContent: "center" },
   backupIcon: { backgroundColor: "#EFF7F1" },
+  remoteIcon: { backgroundColor: "#EFF7F1" },
   iconText: { color: C.orangeDark, fontSize: 12, fontWeight: "900" },
   title: { color: C.ink, fontSize: 15, fontWeight: "900" },
   caption: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 2 },
@@ -140,6 +155,7 @@ const styles = StyleSheet.create({
   secondaryButton: { minHeight: 42, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white", alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   secondaryText: { color: C.ink, fontSize: 12, fontWeight: "900", textAlign: "center" },
   backupBindingStatus: { color: C.ink, fontSize: 11, fontWeight: "800" },
+  syncSwitchRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 2 },
   disabled: { opacity: 0.55 },
   notice: { color: C.green, fontSize: 11, fontWeight: "700", lineHeight: 16 },
   warning: { color: C.muted, fontSize: 10, lineHeight: 16, backgroundColor: "#FFF8EF", borderRadius: 9, padding: 9 },

@@ -14,6 +14,7 @@ type Props = {
   onResume: (id: string) => void;
   onDelete: (id: string) => void;
   onPrint: (id: string, kind: ReprintKind) => Promise<void>;
+  onNotifyReady: (id: string) => Promise<void>;
   onMerge: (ids: string[]) => Promise<void>;
   onSplit: (id: string, quantitiesToMove: Record<string, number>) => Promise<void>;
 };
@@ -30,11 +31,12 @@ function contextLabel(order: HeldOrder): string {
   return "外帶";
 }
 
-export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResume, onDelete, onPrint, onMerge, onSplit }: Props) {
+export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResume, onDelete, onPrint, onNotifyReady, onMerge, onSplit }: Props) {
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [splitOrderId, setSplitOrderId] = useState<string | null>(null);
   const [splitQuantities, setSplitQuantities] = useState<Record<string, number>>({});
   const [notice, setNotice] = useState("");
+  const [notifyingOrderId, setNotifyingOrderId] = useState<string | null>(null);
   const activeSelectedIds = useMemo(() => {
     const current = new Set(orders.map((order) => order.id));
     return selectedOrderIds.filter((id) => current.has(id));
@@ -53,6 +55,7 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
   const mergeSelected = async () => {
     setNotice("");
     try {
+      if (orders.some((order) => activeSelectedIds.includes(order.id) && order.remoteOrderId)) throw new Error("遠端訂單須保留原始通知對應，請勿與其他掛單並單。");
       await onMerge(activeSelectedIds);
       setSelectedOrderIds([]);
       setSplitOrderId(null);
@@ -74,6 +77,18 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "分單失敗，原掛單已保留。");
     }
+  };
+
+  const notifyReady = async (order: HeldOrder) => {
+    if (!order.remoteOrderId || notifyingOrderId) return;
+    setNotifyingOrderId(order.id);
+    setNotice("");
+    try {
+      await onNotifyReady(order.id);
+      setNotice(`遠端訂單 ${order.remoteOrderId} 已寫入通知取餐狀態。`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "通知取餐檔案寫入失敗，請確認共享資料夾授權。");
+    } finally { setNotifyingOrderId(null); }
   };
 
   if (!orders.length) {
@@ -111,20 +126,24 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
         return (
           <View key={order.id} style={styles.orderBlock}>
             <View style={styles.card}>
-              <FeedbackPressable accessibilityRole="checkbox" accessibilityState={{ checked: selected, disabled: busy || locked }} accessibilityLabel={`選取${context}以並單`} disabled={busy || locked} onPress={() => { setNotice(""); setSelectedOrderIds((current) => current.includes(order.id) ? current.filter((id) => id !== order.id) : [...current, order.id]); }} style={[styles.select, selected && styles.selectSelected, (busy || locked) && styles.disabled]}>
+              <FeedbackPressable accessibilityRole="checkbox" accessibilityState={{ checked: selected, disabled: busy || locked || Boolean(order.remoteOrderId) }} accessibilityLabel={`選取${context}以並單`} disabled={busy || locked || Boolean(order.remoteOrderId)} onPress={() => { setNotice(""); setSelectedOrderIds((current) => current.includes(order.id) ? current.filter((id) => id !== order.id) : [...current, order.id]); }} style={[styles.select, selected && styles.selectSelected, (busy || locked || order.remoteOrderId) && styles.disabled]}>
                 <Text style={[styles.selectText, selected && styles.selectTextSelected]}>{selected ? "✓" : "＋"}</Text>
               </FeedbackPressable>
               <View style={styles.details}>
                 <Text style={styles.title}>{context}</Text>
                 {locked && <Text style={styles.lockedNote}>此掛單已取回編輯；請先結帳或清空購物車後再管理。</Text>}
                 <Text style={styles.meta}>{heldAtLabel(order.heldAt)}　·　{quantity} 件　·　{money(cartTotal(order.lines))}</Text>
+                {order.remoteOrderId ? <Text style={styles.remoteBadge}>遠端接單 · {order.remoteOrderId}</Text> : null}
+                {order.customerName ? <Text style={styles.note}>顧客：{order.customerName}</Text> : null}
+                {order.pickupTime ? <Text style={styles.note}>預計取餐：{order.pickupTime}</Text> : null}
                 <Text numberOfLines={2} style={styles.items}>{order.lines.map((line) => `${line.name} ×${line.quantity}`).join("、")}</Text>
                 {!!order.note.trim() && <Text numberOfLines={1} style={styles.note}>備註：{order.note.trim()}</Text>}
                 <View style={styles.actions}>
                   <ActionButton label="取回結帳" primary disabled={!canResume || busy} onPress={() => onResume(order.id)} />
                   <ActionButton label="補印收據" disabled={busy || locked} onPress={() => void print(order.id, "receipt")} />
                   <ActionButton label="補印廚房單" disabled={busy || locked} onPress={() => void print(order.id, "kitchen")} />
-                  <ActionButton label={splitActive ? "取消分單" : "分單"} disabled={busy || locked} onPress={() => { setNotice(""); setSplitOrderId((current) => current === order.id ? null : order.id); setSplitQuantities({}); }} />
+                  {order.remoteOrderId ? <ActionButton label={order.readyNotifiedAt ? "已通知取餐" : notifyingOrderId === order.id ? "通知中…" : "通知取餐（餐點已準備好）"} success disabled={busy || locked || Boolean(order.readyNotifiedAt) || Boolean(notifyingOrderId)} onPress={() => void notifyReady(order)} /> : null}
+                  <ActionButton label={splitActive ? "取消分單" : "分單"} disabled={busy || locked || Boolean(order.remoteOrderId)} onPress={() => { setNotice(""); setSplitOrderId((current) => current === order.id ? null : order.id); setSplitQuantities({}); }} />
                   <ActionButton label="刪除" danger disabled={busy || locked} onPress={() => onDelete(order.id)} />
                 </View>
               </View>
@@ -161,8 +180,8 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
   );
 }
 
-function ActionButton({ label, primary, danger, disabled, onPress }: { label: string; primary?: boolean; danger?: boolean; disabled?: boolean; onPress: () => void }) {
-  return <FeedbackPressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.actionButton, primary && styles.actionPrimary, danger && styles.actionDanger, disabled && styles.disabled]}><Text style={[styles.actionText, primary && styles.actionPrimaryText, danger && styles.actionDangerText]}>{label}</Text></FeedbackPressable>;
+function ActionButton({ label, primary, danger, success, disabled, onPress }: { label: string; primary?: boolean; danger?: boolean; success?: boolean; disabled?: boolean; onPress: () => void }) {
+  return <FeedbackPressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.actionButton, primary && styles.actionPrimary, danger && styles.actionDanger, success && styles.actionSuccess, disabled && styles.disabled]}><Text style={[styles.actionText, primary && styles.actionPrimaryText, danger && styles.actionDangerText, success && styles.actionSuccessText]}>{label}</Text></FeedbackPressable>;
 }
 
 const styles = StyleSheet.create({
@@ -191,7 +210,10 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingTop: 5 },
   actionButton: { minHeight: 40, paddingHorizontal: 9, borderRadius: 8, borderWidth: 1, borderColor: "#E2DED7", backgroundColor: "white", alignItems: "center", justifyContent: "center" },
   actionPrimary: { borderColor: "#F15A24", backgroundColor: "#F15A24" },
-  actionDanger: { borderColor: "#F1D5CA", backgroundColor: "#FFF5F0" },
+  actionDanger: { borderColor: "#F2C7C7", backgroundColor: "#FFF3F3" },
+  actionSuccess: { borderColor: "#4CA579", backgroundColor: "#2F9B68" },
+  actionSuccessText: { color: "white" },
+  remoteBadge: { alignSelf: "flex-start", color: "#21875A", backgroundColor: "#EAF6EF", borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: "900" },
   actionText: { color: "#51463D", fontSize: 11, fontWeight: "800" },
   actionPrimaryText: { color: "white" },
   actionDangerText: { color: "#963B17" },
