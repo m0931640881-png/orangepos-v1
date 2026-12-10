@@ -2164,7 +2164,7 @@ export default function HomeScreen() {
     </View>
     <View style={{ flexDirection:"row", justifyContent:"space-between" }}><Text style={{ color:C.muted, fontSize:10 }}>原價 {fmt(total)}{appliedDiscount>0?`　折讓 −${appliedDiscount.toLocaleString("zh-TW")}`:""}</Text><Text style={{ color:C.orangeDark, fontWeight:"900", fontSize:11 }}>折後應收 {fmt(payableTotal)}</Text></View>
   </View>
-  {invoiceAuthorized && <EInvoiceCheckoutControls value={invoiceDraft} onChange={setInvoiceDraft} donationOptions={data?.einvoiceSettings?.donationCodes ?? []} provider={invoiceProvider} />}
+  {invoiceAuthorized && <EInvoiceCheckoutControls value={invoiceDraft} onChange={setInvoiceDraft} donationOptions={data?.einvoiceSettings?.donationCodes ?? []} provider={invoiceProvider} portraitMode={portraitStacked} />}
   <View style={[s.paymentModes,height<500&&!checkoutPhoneLayout&&s.paymentModesShort]}>
     <View style={{flexDirection:"row",gap:8}}>
       <FeedbackPressable onPress={()=>setPayMethod("組合支付")} style={[s.paymentType,payMethod==="組合支付"&&s.payTypeActive]}><Text style={[s.paymentTypeText,{fontSize:Math.round(13*cashierFontScale)},payMethod==="組合支付"&&{color:"white"}]}>組合支付</Text></FeedbackPressable>

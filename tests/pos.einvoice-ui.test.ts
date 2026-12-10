@@ -5,6 +5,8 @@ import {
   isInvoiceEnvironmentAllowed,
   invoiceRequiresPaper,
   normalizeCarrierCode,
+  parseMobileCarrierScan,
+  sanitizeMobileCarrierInput,
   validateMobileCarrierCode,
   validateInvoiceCheckoutDraft,
 } from "../lib/pos/einvoice-ui";
@@ -36,6 +38,10 @@ describe("electronic invoice checkout validation", () => {
 
   it("normalizes scanner input and validates the cloud mobile carrier code without issuing an invoice", () => {
     expect(normalizeCarrierCode("  /ab12c3d  ")).toBe("/AB12C3D");
+    expect(sanitizeMobileCarrierInput("中文 /ab 12c3d　＋")).toBe("/AB12C3D");
+    expect(sanitizeMobileCarrierInput("/ab12c3dXYZ")).toBe("/AB12C3D");
+    expect(parseMobileCarrierScan(" /ab12c3d ")).toBe("/AB12C3D");
+    expect(parseMobileCarrierScan("/AB12C3")).toBeNull();
     expect(validateMobileCarrierCode("  /ab12c3d  ")).toBeNull();
     expect(validateMobileCarrierCode("/AB12 C3D")).toContain("共 8 碼");
     expect(validateMobileCarrierCode("/AB12C3界")).toContain("英數字");

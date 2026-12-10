@@ -24,6 +24,15 @@ export const createInvoiceCheckoutDraft = (): InvoiceCheckoutDraft => ({
 
 export const normalizeCarrierCode = (value: string) => value.trim().toUpperCase();
 
+export function sanitizeMobileCarrierInput(value: string): string {
+  return value.toUpperCase().replace(/[^/0-9A-Z.+-]/g, "").slice(0, 8);
+}
+
+export function parseMobileCarrierScan(value: string): string | null {
+  const cleaned = value.toUpperCase().replace(/[^/0-9A-Z.+-]/g, "");
+  return /^\/[0-9A-Z.+-]{7}$/.test(cleaned) ? cleaned : null;
+}
+
 export function validateMobileCarrierCode(value: string): string | null {
   return /^\/[0-9A-Z.+-]{7}$/.test(normalizeCarrierCode(value))
     ? null

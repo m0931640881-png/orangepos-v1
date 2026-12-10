@@ -128,6 +128,14 @@ const config: ExpoConfig & { logoUrl: string } = {
     "expo-sharing",
     "expo-mail-composer",
     [
+      "expo-camera",
+      {
+        cameraPermission: "允許橘點 POS 使用相機掃描手機條碼。",
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      },
+    ],
+    [
       "expo-audio",
       {
         microphonePermission: "Allow $(PRODUCT_NAME) to access your microphone.",
