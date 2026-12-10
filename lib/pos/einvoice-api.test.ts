@@ -52,7 +52,7 @@ describe("ECPay AES transport", () => {
   });
 
   it("posts to the selected stage endpoint, wraps encrypted outer JSON, and normalizes the decrypted response", async () => {
-    const invoiceData = { RtnCode: 1, InvoiceNo: "AB12345678", InvoiceDate: "2026-12-09 12:34:56", RandomNumber: "5678" };
+    const invoiceData = { RtnCode: 1, InvoiceNo: "AB12345678", InvoiceDate: "2026-12-09 12:34:56", RandomNumber: "5678", RemainingInvoiceCount: 73, TransactionCount: 999 };
     const fetcher = vi.fn<EInvoiceFetcher>(async (_url, _init) => responseJson({
       TransCode: 1,
       Data: encryptEcpayData(invoiceData, ecpayCredentials.hashKey, ecpayCredentials.hashIV),
@@ -74,6 +74,7 @@ describe("ECPay AES transport", () => {
       barcodeString: "11512AB123456785678",
       leftQrString: "",
       rightQrString: "",
+      remainingInvoiceCount: 73,
     });
   });
 
@@ -237,6 +238,7 @@ describe("AMEGO form transport", () => {
         invoice_number: "AE30053187",
         invoice_time: "2026-12-09 12:00:00",
         random_number: "4821",
+        remaining_invoice_count: "0",
         barcode: "provider-barcode",
         qrcode_left: "provider-left-qr",
         qrcode_right: "provider-right-qr",
@@ -250,6 +252,7 @@ describe("AMEGO form transport", () => {
       barcodeString: "provider-barcode",
       leftQrString: "provider-left-qr",
       rightQrString: "provider-right-qr",
+      remainingInvoiceCount: 0,
     });
   });
 

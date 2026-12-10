@@ -14,6 +14,7 @@ import { buildHandoverBackupEmailBody, formatHandoverBackupSubject } from "@/lib
 import type { CsvCell } from "@/lib/pos/usb-csv";
 import { buildHandoverProductSales, getRecentHandoverDateKeys, localDateKey, pruneRecentHandoverRecords } from "@/lib/pos/handover-history";
 import { sendHandoverReportPair } from "@/lib/pos/handover-print";
+import { buildInvoiceHandoverReminderLines, getEffectiveInvoiceRemainingCount, type EInvoiceReminderSettings } from "@/lib/pos/einvoice-reminders";
 
 const C = {
   orange: "#F15A24",
@@ -56,6 +57,8 @@ type Props = {
   onUsbBackup?: () => Promise<void>;
   usbBackupBusy?: boolean;
   usbBackupNotice?: string;
+  einvoiceAuthorized: boolean;
+  einvoiceSettings?: EInvoiceReminderSettings;
 };
 
 function dateLabel(date: Date, period: RevenuePeriod): string {
@@ -297,7 +300,7 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, categories = [], products = [], employees, attendanceRecords, handoverBackupMode, onHandoverBackupModeChange, onRecordHandover, onHandoverBackup, onEmailGroupsChange, onHandoverComplete, onPruneHandoverHistory, openingCashAmount, onSaveOpeningCash, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "" }: Props) {
+export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, categories = [], products = [], employees, attendanceRecords, handoverBackupMode, onHandoverBackupModeChange, onRecordHandover, onHandoverBackup, onEmailGroupsChange, onHandoverComplete, onPruneHandoverHistory, openingCashAmount, onSaveOpeningCash, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "", einvoiceAuthorized, einvoiceSettings }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -463,6 +466,17 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     const profile = selectPrinterForShiftReport(printerProfiles);
     if (!profile) throw new Error("找不到符合條件的收據機：請至打印機管理編輯 ESC/POS 收據機，啟用「打印交接班報表」與設備本身開關，並確認連線設定。");
     const paperWidth = profile.paperWidth ?? 80;
+    const provider = einvoiceSettings?.integrationMode === "ecpay" || einvoiceSettings?.integrationMode === "amego" ? einvoiceSettings.integrationMode : null;
+    settlement = {
+      ...settlement,
+      invoiceReminderLines: buildInvoiceHandoverReminderLines({
+        enabled: einvoiceAuthorized,
+        provider,
+        date: new Date(),
+        remainingCount: getEffectiveInvoiceRemainingCount(einvoiceSettings),
+        lowWatermark: einvoiceSettings?.invoiceLowWatermark ?? 50,
+      }),
+    };
     if (Platform.OS === "web") {
       if (typeof window === "undefined" || typeof document === "undefined" || !document.body || typeof document.createElement !== "function") {
         throw new Error("目前環境無法使用瀏覽器列印功能。");
@@ -512,6 +526,10 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           rows.push(["－ 現金退款／支出", settlement.cashRefunds == null ? "—" : money(settlement.cashRefunds)]);
           rows.push(["錢箱應有現金", settlement.expectedCash == null ? "—" : money(settlement.expectedCash)]);
           rows.push(["交班人員簽名：________________", ""]);
+          if (part === "accounts" && settlement.invoiceReminderLines?.length) {
+            rows.push(["--------------------------------", ""]);
+            rows.push(...settlement.invoiceReminderLines.map((line) => [line, ""] as [string, string]));
+          }
           if (part === "full") {
             rows.push(["[ 當班人員出勤紀錄 ]", ""]);
             rows.push(...(settlement.attendanceDetails?.length ? settlement.attendanceDetails.map((item) => [item.employeeName, `${item.clockIn} ~ ${item.clockOut}`] as [string, string]) : [["本期無打卡紀錄", ""] as [string, string]]));

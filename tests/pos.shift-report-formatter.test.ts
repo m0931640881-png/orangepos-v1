@@ -107,6 +107,19 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(Array.from(productBytes.slice(-7))).toEqual([0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00]);
   });
 
+  it("只在帳務聯簽名欄底部加入動態電子發票提醒，不污染商品統計聯", () => {
+    const report: ShiftSettlementReport = {
+      ...createShiftReportSample(),
+      invoiceReminderLines: ["【提醒】雙月底快到了，請於月底前登入後台確認下一期字軌。", "【警告】電子發票字軌僅剩 12 張！請盡快增配。"],
+    };
+    const account = decodeBig5(buildShiftReport(report, { reportPart: "accounts" }));
+    const products = decodeBig5(buildShiftReport(report, { reportPart: "products" }));
+    expect(account).toContain("【提醒】雙月底快到了");
+    expect(account).toContain("【警告】電子發票字軌僅剩 12 張");
+    expect(account.indexOf("【提醒】雙月底快到了")).toBeGreaterThan(account.indexOf("交班人員簽名："));
+    expect(products).not.toContain("電子發票字軌");
+  });
+
   it("商品總銷售數將數字與份單位緊貼輸出在同一行", () => {
     const report = { ...createShiftReportSample(), totalProductQuantity: 4 };
     const decoded = decodeBig5(buildShiftReport(report));

@@ -20,9 +20,10 @@ type Props = {
   productionIssueEnabled: boolean;
   productionIssuePermissionLoaded: boolean;
   onProductionIssueEnabledChange: (enabled: boolean) => void;
+  onOpenInvoiceHelper: () => void;
 };
 
-export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized, onRequestAuthorization, onSettingsChange, onSaveMerchant, productionIssueEnabled, productionIssuePermissionLoaded, onProductionIssueEnabledChange }: Props) {
+export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized, onRequestAuthorization, onSettingsChange, onSaveMerchant, productionIssueEnabled, productionIssuePermissionLoaded, onProductionIssueEnabledChange, onOpenInvoiceHelper }: Props) {
   const [profileDraft, setProfileDraft] = useState(merchantProfile);
   const [savedProfile, setSavedProfile] = useState(merchantProfile);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -310,6 +311,23 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
     <Section title="58mm 電子發票證明聯列印" detail="使用服務商成功回傳的真實資料列印，不產生示意發票。">
       <Text style={styles.notice}>只在服務商確認開立並回傳真實發票號碼與隨機碼後列印。缺少服務商 QR 時，系統可用店家實際統編、訂單明細與財政部 AES Key 組合；金鑰或必要資料不足時會明確拒印。財政部金鑰不是通用值，不能用服務商 API 密鑰代替。</Text>
     </Section>
+
+    <Section title="電子發票字軌預警" detail="服務商明確回傳剩餘張數時優先採用；未回傳時依結束號碼與最新開票號碼估算。">
+      <View style={styles.twoFields}>
+        <View style={[styles.field, { flex: 1 }]}>
+          <Text style={styles.label}>本期字軌結束號碼（8 碼數字）</Text>
+          <TextInput accessibilityLabel="本期字軌結束號碼" value={settings.invoiceRangeEndNumber ?? ""} onChangeText={(value) => updateInvoice({ invoiceRangeEndNumber: value.replace(/\D/g, "").slice(0, 8) })} placeholder="例如 30054000" keyboardType="number-pad" maxLength={8} style={styles.input} />
+        </View>
+        <View style={[styles.field, { flex: 1 }]}>
+          <Text style={styles.label}>低水位警戒張數（預設 50）</Text>
+          <TextInput accessibilityLabel="低水位警戒張數" value={String(settings.invoiceLowWatermark ?? 50)} onChangeText={(value) => { const digits = value.replace(/\D/g, "").slice(0, 7); updateInvoice({ invoiceLowWatermark: digits ? Number(digits) : 0 }); }} placeholder="50" keyboardType="number-pad" maxLength={7} style={styles.input} />
+        </View>
+      </View>
+      <Text style={styles.note}>開票成功後會更新本機餘額。低水位達警戒值時每天最多自動提醒一次；這些數值會隨整機資料保存。</Text>
+      <FeedbackPressable accessibilityRole="button" onPress={onOpenInvoiceHelper} style={styles.helperButton}>
+        <Text style={styles.helperButtonText}>發票取號小幫手／前往後台</Text>
+      </FeedbackPressable>
+    </Section>
   </View>;
 }
 
@@ -380,5 +398,7 @@ const styles = StyleSheet.create({
   notice: { color: C.green, fontSize: 10, lineHeight: 15, fontWeight: "700" },
   secondaryButton: { minHeight: 38, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, alignItems: "center", justifyContent: "center", paddingHorizontal: 9 },
   secondaryText: { color: C.orangeDark, fontSize: 10, fontWeight: "900", textAlign: "center" },
+  helperButton: { minHeight: 44, borderRadius: 10, backgroundColor: C.orange, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  helperButtonText: { color: C.paper, fontSize: 12, fontWeight: "900", textAlign: "center" },
   donationCodesInput: { minHeight: 84, textAlignVertical: "top" },
 });

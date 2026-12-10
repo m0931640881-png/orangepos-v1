@@ -213,7 +213,7 @@ describe("舊版打印狀態移除與電子發票遷移", () => {
     (legacy.products[0] as typeof legacy.products[number] & { printLabel?: boolean }).printLabel = true;
 
     const normalized = normalizePosState(legacy);
-    expect(normalized.einvoiceSettings).toEqual({ integrationMode: "none", providerName: "", environment: "production", donationCodes: [] });
+    expect(normalized.einvoiceSettings).toEqual({ integrationMode: "none", providerName: "", environment: "production", donationCodes: [], invoiceRangeEndNumber: "", invoiceLowWatermark: 50 });
     expect(normalizePosState({ ...legacy, printerSettings: { invoice: { integrationMode: "service-center", providerName: "ECPay 綠界", environment: "test" } } } as unknown as PosState).einvoiceSettings?.integrationMode).toBe("ecpay");
     expect(normalizePosState({ ...legacy, printerSettings: { invoice: { integrationMode: "turnkey", providerName: "AMEGO 光貿", environment: "test" } } } as unknown as PosState).einvoiceSettings?.integrationMode).toBe("amego");
     expect(normalized).not.toHaveProperty("printerSettings");
@@ -229,7 +229,7 @@ describe("舊版打印狀態移除與電子發票遷移", () => {
 
   it("缺少電子發票偏好時使用未設定預設", () => {
     expect(normalizePosState(structuredClone(seedState)).einvoiceSettings).toEqual({
-      integrationMode: "none", providerName: "", environment: "test", donationCodes: [],
+      integrationMode: "none", providerName: "", environment: "test", donationCodes: [], invoiceRangeEndNumber: "", invoiceLowWatermark: 50,
     });
   });
 });

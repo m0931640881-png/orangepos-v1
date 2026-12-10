@@ -30,6 +30,7 @@ export interface ShiftSettlementReport {
   expectedCash?: number | null;
   cashCounted?: number | null;
   cashDifference?: number | null;
+  invoiceReminderLines?: string[];
 }
 
 export type ShiftReport = ShiftSettlementReport;
@@ -344,6 +345,10 @@ export function buildShiftReport(
     if (reportPart === "full") {
       append("");
       signature("接班人簽名：");
+    }
+    if (reportPart === "accounts" && report.invoiceReminderLines?.length) {
+      append("-".repeat(columns), { size: "standard" });
+      for (const line of report.invoiceReminderLines) append(line, { size: "standard", bold: true });
     }
   }
   output.push(...rows, `${lineSpacingDots === undefined ? "" : `${ESC}2`}${ESC}d\x05${GS}V\x42\x00`);

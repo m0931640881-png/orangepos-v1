@@ -104,7 +104,7 @@ describe("POS local JSON backup", () => {
     backup.state.products[0].printLabel = true;
 
     const restored = parsePosBackup(JSON.stringify(backup));
-    expect(restored.state.einvoiceSettings).toEqual({ integrationMode: "none", providerName: "", environment: "production", donationCodes: [] });
+    expect(restored.state.einvoiceSettings).toEqual({ integrationMode: "none", providerName: "", environment: "production", donationCodes: [], invoiceRangeEndNumber: "", invoiceLowWatermark: 50 });
     expect(restored.state).not.toHaveProperty("printerSettings");
     expect(restored.state.cashDrawerCommandCount).toBe(2);
     expect(restored.state).not.toHaveProperty("cashDrawerOperations");

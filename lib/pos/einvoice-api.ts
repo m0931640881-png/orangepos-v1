@@ -1,6 +1,7 @@
 import CryptoJS from "crypto-js";
 import type { AmegoCredentials, EInvoiceEnvironment, EcpayCredentials } from "./einvoice-credentials";
 import { buildInvoiceBarcodeString } from "./einvoice-proof";
+import { parseRemainingInvoiceCount } from "./einvoice-reminders";
 
 export type EInvoiceProvider = "ecpay" | "amego";
 
@@ -48,6 +49,7 @@ export interface NormalizedEInvoiceResult {
   barcodeString: string;
   leftQrString: string;
   rightQrString: string;
+  remainingInvoiceCount?: number;
 }
 
 export interface EInvoiceCredentialsByProvider {
@@ -363,6 +365,7 @@ function amegoResult(data: Record<string, unknown>, operation: "issue" | "void")
   }
   const issuedAt = normalizeAmegoInvoiceTime(data.invoice_time, operation);
   const randomCode = requireResponseText(data.random_number, "amego", operation, "random_number");
+  const remainingInvoiceCount = parseRemainingInvoiceCount(data);
   return {
     invoiceNumber,
     issuedAt,
@@ -370,6 +373,7 @@ function amegoResult(data: Record<string, unknown>, operation: "issue" | "void")
     barcodeString: optionalProofField(data, "barcode") || barcodeFallback(invoiceNumber, issuedAt, randomCode),
     leftQrString: optionalProofField(data, "qrcode_left", "QRCodeLeft", "QRCode_Left"),
     rightQrString: optionalProofField(data, "qrcode_right", "QRCodeRight", "QRCode_Right"),
+    ...(remainingInvoiceCount !== undefined ? { remainingInvoiceCount } : {}),
   };
 }
 
@@ -393,6 +397,7 @@ function resultFromEcpay(data: Record<string, unknown>, operation: "issue" | "vo
   const realInvoiceNumber = requireResponseText(result.InvoiceNo, "ecpay", operation, "InvoiceNo");
   const issuedAt = requireResponseText(result.InvoiceDate, "ecpay", operation, "InvoiceDate");
   const randomCode = requireResponseText(result.RandomNumber, "ecpay", operation, "RandomNumber");
+  const remainingInvoiceCount = parseRemainingInvoiceCount(result);
   return {
     invoiceNumber: realInvoiceNumber,
     issuedAt,
@@ -401,6 +406,7 @@ function resultFromEcpay(data: Record<string, unknown>, operation: "issue" | "vo
     barcodeString: optionalProofField(result, "barcode", "Barcode", "BarCode") || barcodeFallback(realInvoiceNumber, issuedAt, randomCode),
     leftQrString: optionalProofField(result, "qrcode_left", "QRCodeLeft", "QRCode_Left"),
     rightQrString: optionalProofField(result, "qrcode_right", "QRCodeRight", "QRCode_Right"),
+    ...(remainingInvoiceCount !== undefined ? { remainingInvoiceCount } : {}),
   };
 }
 

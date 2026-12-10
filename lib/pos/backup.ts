@@ -400,6 +400,11 @@ const stateSchema = z.object({
     providerName: z.string().max(200),
     environment: z.enum(["test", "production"]),
     donationCodes: z.array(z.object({ label: z.string().min(1).max(80), code: z.string().regex(/^\d{1,16}$/) }).strict()).max(100).optional(),
+    invoiceRangeEndNumber: z.string().regex(/^\d{0,8}$/).optional(),
+    invoiceLowWatermark: z.number().int().min(0).max(1_000_000).optional(),
+    invoiceRemainingCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    invoiceRemainingSource: z.enum(["api", "estimate"]).optional(),
+    lastIssuedInvoiceNumber: z.string().regex(/^[A-Z]{2}\d{8}$/i).optional(),
   }).strict().optional(),
   peerOrderingSettings: z.object({
     enabled: z.boolean(),

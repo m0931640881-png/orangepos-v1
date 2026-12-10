@@ -404,6 +404,11 @@ export type ElectronicInvoiceSettings = {
   providerName: string;
   environment: "test" | "production";
   donationCodes?: { label: string; code: string }[];
+  invoiceRangeEndNumber?: string;
+  invoiceLowWatermark?: number;
+  invoiceRemainingCount?: number;
+  invoiceRemainingSource?: "api" | "estimate";
+  lastIssuedInvoiceNumber?: string;
 };
 
 export type PosState = {
@@ -477,6 +482,8 @@ export const createDefaultElectronicInvoiceSettings = (): ElectronicInvoiceSetti
   providerName: "",
   environment: "test",
   donationCodes: [],
+  invoiceRangeEndNumber: "",
+  invoiceLowWatermark: 50,
 });
 export const createDefaultPeerOrderingSettings = (): PeerOrderingSettings => ({
   enabled: false,
@@ -654,6 +661,19 @@ function normalizeElectronicInvoiceSettings(value: unknown): ElectronicInvoiceSe
     providerName: integrationMode === "ecpay" ? "綠界（ECPay）" : integrationMode === "amego" ? "光貿（AMEGO）" : "",
     environment: source.environment === "production" ? "production" : "test",
     donationCodes,
+    invoiceRangeEndNumber: safeText(source.invoiceRangeEndNumber, "", 8).replace(/[^0-9]/g, "").slice(0, 8),
+    invoiceLowWatermark: typeof source.invoiceLowWatermark === "number" && Number.isFinite(source.invoiceLowWatermark)
+      ? Math.max(0, Math.min(1_000_000, Math.floor(source.invoiceLowWatermark)))
+      : 50,
+    ...(typeof source.invoiceRemainingCount === "number" && Number.isSafeInteger(source.invoiceRemainingCount) && source.invoiceRemainingCount >= 0
+      ? { invoiceRemainingCount: source.invoiceRemainingCount }
+      : {}),
+    ...(source.invoiceRemainingSource === "api" || source.invoiceRemainingSource === "estimate"
+      ? { invoiceRemainingSource: source.invoiceRemainingSource }
+      : {}),
+    ...(typeof source.lastIssuedInvoiceNumber === "string" && /^[A-Z]{2}\d{8}$/i.test(source.lastIssuedInvoiceNumber.trim())
+      ? { lastIssuedInvoiceNumber: source.lastIssuedInvoiceNumber.trim().toUpperCase() }
+      : {}),
   };
 }
 
