@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
+import { isDuplicateRemoteOrderDirectoryName, safDisplayName } from "./remote-order-directory-utils";
 
 export const REMOTE_ORDER_DIRECTORY_KEY = "orangepos_remote_order_directory_uri_v1";
 export const REMOTE_ORDER_ENABLED_KEY = "orangepos_remote_order_sync_enabled_v1";
@@ -9,6 +10,32 @@ const MIME_JSON = "application/json";
 
 export type IncomingJsonFile = { uri: string; name: string; content: string };
 
+const directoryCache = new Map<string, string>();
+const directoryCreationPromises = new Map<string, Promise<string>>();
+const initializedRoots = new Set<string>();
+const rootInitializationPromises = new Map<string, Promise<void>>();
+
+const directoryCacheKey = (parentUri: string, childName: string) => `${parentUri}\u0000${childName}`;
+
+function invalidateCachedChildren(parentUri: string): void {
+  const prefix = `${parentUri}\u0000`;
+  for (const key of directoryCache.keys()) if (key.startsWith(prefix)) directoryCache.delete(key);
+}
+
+async function isExistingDirectory(uri: string): Promise<boolean> {
+  const info = await FileSystem.getInfoAsync(uri);
+  if (!info.exists) return false;
+  if (info.isDirectory) return true;
+  // Some SAF document providers omit or misreport isDirectory for document URIs.
+  // A successful child listing is the fallback proof that this URI is a directory.
+  try {
+    await FileSystem.StorageAccessFramework.readDirectoryAsync(uri);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function assertAndroidSafUri(uri: string): void {
   if (Platform.OS !== "android") throw new Error("Android 共享資料夾串接僅支援 Android 原生 POS。 ");
   if (!uri.startsWith("content://") || !/\/tree\//.test(uri) || !/(?:externalstorage|downloads)\.documents/i.test(uri)) {
@@ -16,28 +43,78 @@ function assertAndroidSafUri(uri: string): void {
   }
 }
 
-export function safDisplayName(uri: string): string {
-  const last = uri.split("?")[0]?.split("/").pop() ?? "";
-  let decoded = last;
-  try { decoded = decodeURIComponent(last); } catch { /* Use the raw provider segment. */ }
-  const documentPath = decoded.includes(":") ? decoded.slice(decoded.indexOf(":") + 1) : decoded;
-  return documentPath.split(/[\\/]/).filter(Boolean).pop() ?? "";
-}
-
 async function directoryChild(parentUri: string, childName: string): Promise<string | null> {
   const children = await FileSystem.StorageAccessFramework.readDirectoryAsync(parentUri);
   for (const childUri of children) {
-    if (safDisplayName(childUri).toLocaleLowerCase() !== childName.toLocaleLowerCase()) continue;
+    if (safDisplayName(childUri) !== childName) continue;
+    if (await isExistingDirectory(childUri)) return childUri;
     const info = await FileSystem.getInfoAsync(childUri);
-    if (info.exists && info.isDirectory) return childUri;
+    if (info.exists) throw new Error(`共享資料夾中的「${childName}」同名項目不是資料夾，為避免建立重複目錄請先移除或更名。`);
   }
   return null;
 }
 
 async function ensureDirectory(parentUri: string, childName: string): Promise<string> {
-  const existing = await directoryChild(parentUri, childName);
-  if (existing) return existing;
-  return FileSystem.StorageAccessFramework.makeDirectoryAsync(parentUri, childName);
+  const key = directoryCacheKey(parentUri, childName);
+  const cached = directoryCache.get(key);
+  if (cached) return cached;
+  const pending = directoryCreationPromises.get(key);
+  if (pending) return pending;
+
+  const createOrFind = (async () => {
+    const existing = await directoryChild(parentUri, childName);
+    if (existing) return existing;
+    return FileSystem.StorageAccessFramework.makeDirectoryAsync(parentUri, childName);
+  })();
+  directoryCreationPromises.set(key, createOrFind);
+  try {
+    const uri = await createOrFind;
+    directoryCache.set(key, uri);
+    return uri;
+  } finally {
+    if (directoryCreationPromises.get(key) === createOrFind) directoryCreationPromises.delete(key);
+  }
+}
+
+async function removeEmptyDuplicateDirectories(rootUri: string): Promise<void> {
+  let children: string[];
+  try { children = await FileSystem.StorageAccessFramework.readDirectoryAsync(rootUri); }
+  catch (error) {
+    console.warn("OrangePOS SAF 重複目錄清理略過，無法讀取根目錄：", error);
+    return;
+  }
+  for (const childUri of children) {
+    const name = safDisplayName(childUri);
+    if (!isDuplicateRemoteOrderDirectoryName(name)) continue;
+    try {
+      if (!await isExistingDirectory(childUri)) continue;
+      const contents = await FileSystem.StorageAccessFramework.readDirectoryAsync(childUri);
+      if (contents.length !== 0) continue;
+      await FileSystem.StorageAccessFramework.deleteAsync(childUri);
+      directoryCache.delete(directoryCacheKey(rootUri, name));
+      console.info(`OrangePOS SAF 已移除空的重複目錄：${name}`);
+    } catch (error) {
+      // Cleanup is best-effort; never block the correctly named shared folders.
+      console.warn(`OrangePOS SAF 無法清除空的重複目錄「${name}」，保留原目錄：`, error);
+    }
+  }
+}
+
+async function initializeRemoteOrderRoot(rootUri: string): Promise<void> {
+  if (initializedRoots.has(rootUri)) return;
+  const pending = rootInitializationPromises.get(rootUri);
+  if (pending) return pending;
+  const initialize = (async () => {
+    await removeEmptyDuplicateDirectories(rootUri);
+    await ensureDirectory(rootUri, "incoming_orders");
+    await ensureDirectory(rootUri, "ready_orders");
+    initializedRoots.add(rootUri);
+  })();
+  rootInitializationPromises.set(rootUri, initialize);
+  try { await initialize; }
+  finally {
+    if (rootInitializationPromises.get(rootUri) === initialize) rootInitializationPromises.delete(rootUri);
+  }
 }
 
 export async function getRemoteOrderDirectoryUri(): Promise<string | null> {
@@ -61,8 +138,9 @@ export async function bindRemoteOrderDirectory(): Promise<string | null> {
   const orangePosUri = selectedName.toLocaleLowerCase() === "orangepos"
     ? result.directoryUri
     : await ensureDirectory(result.directoryUri, "OrangePOS");
-  await ensureDirectory(orangePosUri, "incoming_orders");
-  await ensureDirectory(orangePosUri, "ready_orders");
+  invalidateCachedChildren(orangePosUri);
+  initializedRoots.delete(orangePosUri);
+  await initializeRemoteOrderRoot(orangePosUri);
   await AsyncStorage.setItem(REMOTE_ORDER_DIRECTORY_KEY, orangePosUri);
   return orangePosUri;
 }
@@ -76,12 +154,13 @@ async function boundRoot(): Promise<string> {
 
 export async function ensureRemoteOrderChildDirectory(name: "incoming_orders" | "ready_orders"): Promise<string> {
   const root = await boundRoot();
+  await initializeRemoteOrderRoot(root);
   return ensureDirectory(root, name);
 }
 
 async function findFile(directoryUri: string, fileName: string): Promise<string | null> {
   const children = await FileSystem.StorageAccessFramework.readDirectoryAsync(directoryUri);
-  return children.find((childUri) => safDisplayName(childUri).toLocaleLowerCase() === fileName.toLocaleLowerCase()) ?? null;
+  return children.find((childUri) => safDisplayName(childUri) === fileName) ?? null;
 }
 
 /** Replaces a named shared JSON document; SAF grants are reused without reopening the picker. */
