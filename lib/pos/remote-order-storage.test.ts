@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   writeAsStringAsync: vi.fn(),
   makeDirectoryAsync: vi.fn(),
   deleteAsync: vi.fn(),
+  requestDirectoryPermissionsAsync: vi.fn(),
   setItem: vi.fn(),
 }));
 
@@ -31,6 +32,7 @@ vi.mock("expo-file-system/legacy", () => ({
     writeAsStringAsync: mocks.writeAsStringAsync,
     makeDirectoryAsync: mocks.makeDirectoryAsync,
     deleteAsync: mocks.deleteAsync,
+    requestDirectoryPermissionsAsync: mocks.requestDirectoryPermissionsAsync,
   },
   getInfoAsync: mocks.getInfoAsync,
   EncodingType: { UTF8: "utf8" },
@@ -84,11 +86,26 @@ beforeEach(() => {
     mocks.files.delete(uri);
   });
   mocks.setItem.mockReset().mockImplementation(async (key: string, value: string) => { mocks.storage.set(key, value); });
+  mocks.requestDirectoryPermissionsAsync.mockReset();
   mocks.storage.set("orangepos_remote_order_directory_uri_v1", mocks.rootUri);
   mocks.directories.set(mocks.rootUri, []);
 });
 
 describe("SAF 遠端訂單資料夾初始化", () => {
+  it("Download 下已存在 OrangePOS 及精確子目錄時全部重用，不再建立同名資料夾", async () => {
+    const downloadUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload";
+    mocks.directories.set(downloadUri, [mocks.rootUri]);
+    addDirectory(mocks.rootUri, "incoming_orders");
+    addDirectory(mocks.rootUri, "ready_orders");
+    mocks.requestDirectoryPermissionsAsync.mockResolvedValue({ granted: true, directoryUri: downloadUri });
+    const { bindRemoteOrderDirectory } = await import("./remote-order-storage");
+
+    await expect(bindRemoteOrderDirectory()).resolves.toBe(mocks.rootUri);
+    expect(mocks.readDirectoryAsync).toHaveBeenCalledWith(downloadUri);
+    expect(mocks.makeDirectoryAsync).not.toHaveBeenCalled();
+    expect(mocks.setItem).toHaveBeenCalledWith("orangepos_remote_order_directory_uri_v1", mocks.rootUri);
+  });
+
   it("先讀取既有精確名稱資料夾並快取，不呼叫 makeDirectoryAsync", async () => {
     const incomingUri = addDirectory(mocks.rootUri, "incoming_orders");
     addDirectory(mocks.rootUri, "ready_orders");
