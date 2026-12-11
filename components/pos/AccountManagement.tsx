@@ -111,14 +111,14 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
     </View>
 
     <View style={styles.section}>
-      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>USB</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>整機資料備份／換機還原</Text><Text style={styles.caption}>只使用 Android SAF 本機／USB 儲存與文件選擇器；不使用雲端硬碟或系統分享。</Text></View></View>
+      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>USB</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>整機資料備份／換機還原</Text><Text style={styles.caption}>使用 Android SAF 本機／USB 資料夾，並同步到已授權的 OrangePOS 共享目錄；不使用雲端硬碟或系統分享。</Text></View></View>
       <Text style={styles.backupBindingStatus}>USB 自動備份資料夾：{usbBackupDirectoryBound ? "已綁定" : "未設定"}</Text>
       <FeedbackPressable disabled={busy || usbDirectoryBusy || Platform.OS !== "android"} onPress={() => void configureUsbBackupDirectory()} style={[styles.secondaryButton, (busy || usbDirectoryBusy || Platform.OS !== "android") && styles.disabled]}><Text style={styles.secondaryText}>{usbDirectoryBusy ? "正在設定資料夾…" : "設定 USB 自動備份資料夾"}</Text></FeedbackPressable>
-      <FeedbackPressable disabled={busy} onPress={() => void onUsbBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "備份整機資料至 USB（.json）"}</Text></FeedbackPressable>
+      <FeedbackPressable disabled={busy} onPress={() => void onUsbBackup()} style={[styles.primaryButton, busy && styles.disabled]}><Text style={styles.primaryText}>{busy ? "處理中…" : "備份整機資料至 USB（JSON + Excel CSV）"}</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => void onScanUsbRestore()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>掃描 USB 最新備份並還原</Text></FeedbackPressable>
       <FeedbackPressable disabled={busy} onPress={() => void onManualUsbRestore()} style={[styles.secondaryButton, busy && styles.disabled]}><Text style={styles.secondaryText}>手動選取 JSON 備份還原</Text></FeedbackPressable>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-      <Text style={styles.warning}>備份檔名為 OrangePOS_FullBackup_YYYYMMDD_HHmm.json，包含店舖資料、商品圖片、訂單、員工 PIN 憑證、打卡薪資紀錄及出單機設定，不包含本機主授權或二次模組授權。換機前請先以新申請碼完成新平板主授權；還原會先顯示店名與備份時間並要求 PIN 確認。只能選擇 Android 裝置本機、SD 卡或 USB 位置。</Text>
+      <Text style={styles.warning}>每次只保留最新一組：OrangePOS_全機備份_YYYYMMDD.json 與 OrangePOS_營業報表明細_YYYYMMDD.csv（CSV 含 UTF-8 BOM，可用 Excel 開啟）。JSON 包含店舖資料、商品圖片、銷售單據與電子發票設定／發票快照、員工 PIN 憑證、打卡紀錄及設備設定；不包含本機主授權或二次模組授權。換機前請先以新申請碼完成新主機主授權；還原會先顯示店名與備份時間並要求 PIN 確認。亦支援讀取舊版 OrangePOS_FullBackup_YYYYMMDD_HHmm.json。</Text>
     </View>
     <View style={styles.section}>
       <View style={styles.sectionHeader}><View style={[styles.icon, styles.remoteIcon]}><Text style={[styles.iconText, { color: C.green }]}>同步</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>遠端接單助手共享資料夾</Text><Text style={styles.caption}>Android SAF 一次授權後，在背景同步菜單、匯入外部訂單及輸出取餐通知。</Text></View></View>

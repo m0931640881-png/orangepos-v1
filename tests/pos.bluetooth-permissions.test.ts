@@ -64,6 +64,21 @@ describe("ensureBluetoothPermissions", () => {
     ]);
   });
 
+  it("Android 11 不會因未請求的藍牙掃描／連線權限被拒而擋住搜尋", async () => {
+    permissionMocks.platform.Version = 30;
+    permissionMocks.requestMultiple.mockResolvedValue({
+      "android.permission.ACCESS_FINE_LOCATION": "granted",
+      "android.permission.BLUETOOTH_SCAN": "never_ask_again",
+      "android.permission.BLUETOOTH_CONNECT": "denied",
+    });
+
+    await expect(ensureBluetoothPermissions()).resolves.toBe(true);
+    expect(permissionMocks.requestMultiple).toHaveBeenCalledWith([
+      "android.permission.ACCESS_FINE_LOCATION",
+    ]);
+    expect(permissionMocks.alert).not.toHaveBeenCalled();
+  });
+
   it("權限未授予時提示前往設定，且永遠拒絕時說明手動開啟", async () => {
     permissionMocks.requestMultiple.mockResolvedValue({
       "android.permission.BLUETOOTH_SCAN": "never_ask_again",

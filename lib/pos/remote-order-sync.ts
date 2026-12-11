@@ -28,7 +28,7 @@ const safeText = (value: unknown, label: string, maximum: number, optional = fal
   return text;
 };
 
-export function buildRemoteMenuSnapshot(state: Pick<PosState, "categories" | "products" | "groups">, generatedAt = new Date().toISOString()) {
+export function buildRemoteMenuSnapshot(state: Pick<PosState, "categories" | "products" | "groups" | "tables">, generatedAt = new Date().toISOString()) {
   const categories = [...state.categories].sort((a, b) => a.sort - b.sort).map((category: Category) => ({
     id: category.id,
     name: category.name,
@@ -62,7 +62,7 @@ export function buildRemoteMenuSnapshot(state: Pick<PosState, "categories" | "pr
     maxSelect: normalizeModifierMaxSelect(group.maxSelect) ?? null,
     options: group.options.map((option) => ({ id: option.id, name: option.name, price: option.price })),
   }));
-  return { format: "orangepos.remote-menu", schemaVersion: 1, generatedAt, categories, products, modifierGroups };
+  return { format: "orangepos.remote-menu", schemaVersion: 1, generatedAt, categories, products, modifierGroups, tables: [...state.tables] };
 }
 
 export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {

@@ -3,9 +3,39 @@ import * as LegacyFileSystem from "expo-file-system/legacy";
 import { Platform } from "react-native";
 import { encodeBase64Bytes } from "./base64";
 import { isDeviceLocalBackupTreeUri } from "./backup";
+import { safDisplayName } from "./remote-order-directory-utils";
 
 const UTF8 = LegacyFileSystem.EncodingType.UTF8;
 export const USB_BACKUP_DIRECTORY_URI_KEY = "usb_backup_directory_uri";
+const isManagedBackupFileName = (name: string) =>
+  /^OrangePOS_全機備份_.*\.json$/u.test(name) || /^OrangePOS_營業報表明細_.*\.csv$/u.test(name);
+
+function isSafeFileName(fileName: string): boolean {
+  return fileName.length > 0 && fileName.length <= 180 && !/[\\/\u0000-\u001f]/.test(fileName);
+}
+
+async function removeOldBackupFilesFromSafDirectory(directoryUri: string): Promise<void> {
+  const saf = LegacyFileSystem.StorageAccessFramework;
+  const children = await saf.readDirectoryAsync(directoryUri);
+  for (const uri of children) {
+    const name = safDisplayName(uri);
+    if (!isManagedBackupFileName(name)) continue;
+    const info = await LegacyFileSystem.getInfoAsync(uri);
+    if (info.exists && !info.isDirectory) await saf.deleteAsync(uri);
+  }
+}
+
+async function removeOldBackupFilesFromLocalDirectory(directoryUri: string): Promise<void> {
+  try {
+    const children = await LegacyFileSystem.readDirectoryAsync(directoryUri);
+    for (const name of children) {
+      if (!isManagedBackupFileName(name)) continue;
+      await LegacyFileSystem.deleteAsync(`${directoryUri.replace(/\/$/, "")}/${name}`, { idempotent: true });
+    }
+  } catch (error) {
+    console.warn("OrangePOS 本機備份舊檔清理略過：", error);
+  }
+}
 
 export type BackupTextFile = {
   fileName: string;
@@ -70,7 +100,7 @@ export async function writeTextFileToLocalStorageDirectory(
   mimeType: string,
 ): Promise<void> {
   if (!isDeviceLocalBackupTreeUri(directoryUri)) throw new Error("只允許寫入 Android 本機儲存、SD 卡或 USB 資料夾；雲端與網路位置不支援。");
-  if (!/^[A-Za-z0-9_.-]{1,180}$/.test(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
+  if (!isSafeFileName(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
   const saf = LegacyFileSystem.StorageAccessFramework;
   if (typeof saf.createFileAsync !== "function" || typeof LegacyFileSystem.writeAsStringAsync !== "function") {
     throw new Error("Android SAF 文件寫入不可用；檔案未寫入。");
@@ -85,7 +115,7 @@ export async function writeBackupFilesToBoundDirectoryOrLocal(
 ): Promise<BackupWriteResult> {
   if (!files.length) throw new Error("沒有可寫入的備份檔案。");
   for (const file of files) {
-    if (!/^[A-Za-z0-9_.-]{1,180}$/.test(file.fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
+    if (!isSafeFileName(file.fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
   }
 
   const fileNames = files.map((file) => file.fileName);
@@ -95,6 +125,7 @@ export async function writeBackupFilesToBoundDirectoryOrLocal(
       directoryUri = await bindUsbBackupDirectory();
       if (!directoryUri) throw new Error("未選擇 USB 備份資料夾。");
     }
+    await removeOldBackupFilesFromSafDirectory(directoryUri);
     for (const file of files) {
       await writeTextFileToLocalStorageDirectory(directoryUri, file.fileName, file.content, file.mimeType);
     }
@@ -106,6 +137,7 @@ export async function writeBackupFilesToBoundDirectoryOrLocal(
   } catch {
     const documentDirectory = LegacyFileSystem.documentDirectory;
     if (!documentDirectory) throw new Error("USB 寫入失敗，且本機文件目錄不可用；備份未保存。");
+    await removeOldBackupFilesFromLocalDirectory(documentDirectory);
     for (const file of files) {
       const localUri = `${documentDirectory.replace(/\/$/, "")}/${file.fileName}`;
       await LegacyFileSystem.writeAsStringAsync(localUri, file.content, { encoding: UTF8 });
@@ -125,7 +157,7 @@ export async function writeBinaryFileToLocalStorageDirectory(
   mimeType: string,
 ): Promise<void> {
   if (!isDeviceLocalBackupTreeUri(directoryUri)) throw new Error("只允許寫入 Android 本機儲存、SD 卡或 USB 資料夾；雲端與網路位置不支援。");
-  if (!/^[A-Za-z0-9_.-]{1,180}$/.test(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
+  if (!isSafeFileName(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
   const saf = LegacyFileSystem.StorageAccessFramework;
   if (typeof saf.createFileAsync !== "function" || typeof saf.writeAsStringAsync !== "function") {
     throw new Error("Android SAF 文件寫入不可用；檔案未寫入。請確認 SAF 權限。");

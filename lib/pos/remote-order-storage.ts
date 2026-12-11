@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import { isDuplicateRemoteOrderDirectoryName, safDisplayName } from "./remote-order-directory-utils";
+import { isRemoteHelperStatusFresh } from "./remote-helper-status";
 
 export const REMOTE_ORDER_DIRECTORY_KEY = "orangepos_remote_order_directory_uri_v1";
 export const REMOTE_ORDER_ENABLED_KEY = "orangepos_remote_order_sync_enabled_v1";
@@ -161,6 +162,54 @@ export async function ensureRemoteOrderChildDirectory(name: "incoming_orders" | 
 async function findFile(directoryUri: string, fileName: string): Promise<string | null> {
   const children = await FileSystem.StorageAccessFramework.readDirectoryAsync(directoryUri);
   return children.find((childUri) => safDisplayName(childUri) === fileName) ?? null;
+}
+
+export async function isRemoteHelperOnline(nowMs = Date.now()): Promise<boolean> {
+  try {
+    const root = await getRemoteOrderDirectoryUri();
+    if (!root) return false;
+    assertAndroidSafUri(root);
+    const statusUri = await findFile(root, "helper_status.json");
+    if (!statusUri) return false;
+    const content = await FileSystem.StorageAccessFramework.readAsStringAsync(statusUri, { encoding: FileSystem.EncodingType.UTF8 });
+    return isRemoteHelperStatusFresh(content, nowMs);
+  } catch {
+    return false;
+  }
+}
+
+export type SharedBackupFile = { fileName: string; content: string; mimeType: string };
+
+const isManagedBackupFile = (name: string) =>
+  /^OrangePOS_全機備份_.*\.json$/u.test(name) || /^OrangePOS_營業報表明細_.*\.csv$/u.test(name);
+
+/** Writes today's full-system JSON/CSV pair into the already-authorized OrangePOS shared root. */
+export async function writeRemoteSharedBackupFiles(files: readonly SharedBackupFile[]): Promise<boolean> {
+  const root = await getRemoteOrderDirectoryUri();
+  if (!root) return false;
+  assertAndroidSafUri(root);
+  if (files.length === 0) throw new Error("沒有可寫入共享目錄的備份檔案。");
+  for (const file of files) {
+    if (!file.fileName || file.fileName.length > 180 || /[\\/\u0000-\u001f]/.test(file.fileName)) {
+      throw new Error("共享目錄備份檔名無效。");
+    }
+  }
+
+  const children = await FileSystem.StorageAccessFramework.readDirectoryAsync(root);
+  for (const uri of children) {
+    const name = safDisplayName(uri);
+    if (!isManagedBackupFile(name)) continue;
+    const info = await FileSystem.getInfoAsync(uri);
+    if (info.exists && !info.isDirectory) await FileSystem.StorageAccessFramework.deleteAsync(uri);
+  }
+
+  for (const file of files) {
+    const extension = /\.[^.]+$/.exec(file.fileName)?.[0] ?? "";
+    const baseName = extension ? file.fileName.slice(0, -extension.length) : file.fileName;
+    const uri = await FileSystem.StorageAccessFramework.createFileAsync(root, baseName, file.mimeType);
+    await FileSystem.StorageAccessFramework.writeAsStringAsync(uri, file.content, { encoding: FileSystem.EncodingType.UTF8 });
+  }
+  return true;
 }
 
 /** Replaces a named shared JSON document; SAF grants are reused without reopening the picker. */

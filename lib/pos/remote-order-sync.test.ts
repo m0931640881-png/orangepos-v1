@@ -14,7 +14,7 @@ const groups: ModifierGroup[] = [
   { id: "required", name: "辣度", required: true, multi: false, options: [{ id: "mild", name: "微辣", price: 0 }] },
   { id: "extras", name: "加料", required: false, multi: true, maxSelect: 2, options: [{ id: "egg", name: "加蛋", price: 10 }, { id: "cheese", name: "加起司", price: 15 }] },
 ];
-const state = { categories, products, groups };
+const state = { categories, products, groups, tables: ["A1", "A2", "B1"] };
 
 function item(productId: string, choices: unknown[] = [], extra: Record<string, unknown> = {}) {
   return { productId, quantity: 1, choices, ...extra };
@@ -32,6 +32,7 @@ describe("遠端菜單與訂單同步", () => {
     expect(snapshot.products[0]?.modifierGroups[0]?.options[0]).toEqual({ id: "mild", name: "微辣", price: 0 });
     expect(snapshot.products[1]).toMatchObject({ id: "variable", isVariablePrice: true, active: false });
     expect(snapshot.modifierGroups[1]).toMatchObject({ id: "extras", maxSelect: 2 });
+    expect(snapshot.tables).toEqual(["A1", "A2", "B1"]);
   });
 
   it.each([

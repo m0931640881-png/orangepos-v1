@@ -4,9 +4,13 @@ const mocks = vi.hoisted(() => ({
   rootUri: "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FOrangePOS",
   directories: new Map<string, string[]>(),
   directoryUris: new Set<string>(),
+  files: new Map<string, string>(),
   storage: new Map<string, string>(),
   getInfoAsync: vi.fn(),
   readDirectoryAsync: vi.fn(),
+  readAsStringAsync: vi.fn(),
+  createFileAsync: vi.fn(),
+  writeAsStringAsync: vi.fn(),
   makeDirectoryAsync: vi.fn(),
   deleteAsync: vi.fn(),
   setItem: vi.fn(),
@@ -22,6 +26,9 @@ vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("expo-file-system/legacy", () => ({
   StorageAccessFramework: {
     readDirectoryAsync: mocks.readDirectoryAsync,
+    readAsStringAsync: mocks.readAsStringAsync,
+    createFileAsync: mocks.createFileAsync,
+    writeAsStringAsync: mocks.writeAsStringAsync,
     makeDirectoryAsync: mocks.makeDirectoryAsync,
     deleteAsync: mocks.deleteAsync,
   },
@@ -45,13 +52,28 @@ beforeEach(() => {
   vi.resetModules();
   mocks.directories.clear();
   mocks.directoryUris.clear();
+  mocks.files.clear();
   mocks.storage.clear();
-  mocks.getInfoAsync.mockReset().mockImplementation(async (uri: string) => ({ exists: mocks.directoryUris.has(uri), isDirectory: mocks.directoryUris.has(uri) }));
+  mocks.getInfoAsync.mockReset().mockImplementation(async (uri: string) => ({
+    exists: mocks.directoryUris.has(uri) || mocks.files.has(uri) || [...mocks.directories.values()].some((items) => items.includes(uri)),
+    isDirectory: mocks.directoryUris.has(uri),
+  }));
   mocks.readDirectoryAsync.mockReset().mockImplementation(async (uri: string) => {
     if (!mocks.directories.has(uri)) throw new Error("Not a directory");
     return [...(mocks.directories.get(uri) ?? [])];
   });
   mocks.makeDirectoryAsync.mockReset().mockImplementation(async (parentUri: string, name: string) => addDirectory(parentUri, name));
+  mocks.readAsStringAsync.mockReset().mockImplementation(async (uri: string) => mocks.files.get(uri) ?? "");
+  mocks.createFileAsync.mockReset().mockImplementation(async (parentUri: string, name: string, mimeType: string) => {
+    const extension = mimeType === "application/json" ? ".json" : mimeType === "text/csv" ? ".csv" : "";
+    const uri = childUri(`${name}${extension}`);
+    const children = mocks.directories.get(parentUri) ?? [];
+    if (!children.includes(uri)) children.push(uri);
+    mocks.directories.set(parentUri, children);
+    mocks.files.set(uri, "");
+    return uri;
+  });
+  mocks.writeAsStringAsync.mockReset().mockImplementation(async (uri: string, content: string) => { mocks.files.set(uri, content); });
   mocks.deleteAsync.mockReset().mockImplementation(async (uri: string) => {
     for (const [parentUri, children] of mocks.directories) {
       const index = children.indexOf(uri);
@@ -59,6 +81,7 @@ beforeEach(() => {
       if (parentUri === uri) mocks.directories.delete(parentUri);
     }
     mocks.directoryUris.delete(uri);
+    mocks.files.delete(uri);
   });
   mocks.setItem.mockReset().mockImplementation(async (key: string, value: string) => { mocks.storage.set(key, value); });
   mocks.storage.set("orangepos_remote_order_directory_uri_v1", mocks.rootUri);
@@ -105,5 +128,36 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     expect(mocks.directories.get(mocks.rootUri)).toContain(nonEmptyDuplicate);
     expect(mocks.directories.get(mocks.rootUri)).toContain(incomingUri);
     expect(mocks.directories.get(mocks.rootUri)).toContain(readyUri);
+  });
+
+  it("讀取共享根目錄 helper_status.json 的 updatedAt 心跳", async () => {
+    const statusUri = childUri("helper_status.json");
+    mocks.directories.set(mocks.rootUri, [statusUri]);
+    mocks.files.set(statusUri, JSON.stringify({ updatedAt: "2026-12-11T08:00:00.000Z" }));
+    const { isRemoteHelperOnline } = await import("./remote-order-storage");
+
+    await expect(isRemoteHelperOnline(Date.parse("2026-12-11T08:00:15.000Z"))).resolves.toBe(true);
+    await expect(isRemoteHelperOnline(Date.parse("2026-12-11T08:00:16.000Z"))).resolves.toBe(false);
+  });
+
+  it("共享目錄輸出時刪除舊日期備份／CSV，再寫入今日雙檔，保留其他內容", async () => {
+    const oldJson = childUri("OrangePOS_全機備份_20261210.json");
+    const oldCsv = childUri("OrangePOS_營業報表明細_20261210.csv");
+    const menuSnapshot = childUri("menu_sync.json");
+    mocks.directories.set(mocks.rootUri, [oldJson, oldCsv, menuSnapshot]);
+    mocks.files.set(oldJson, "old-json");
+    mocks.files.set(oldCsv, "old-csv");
+    const { writeRemoteSharedBackupFiles } = await import("./remote-order-storage");
+
+    await expect(writeRemoteSharedBackupFiles([
+      { fileName: "OrangePOS_全機備份_20261211.json", content: "{}", mimeType: "application/json" },
+      { fileName: "OrangePOS_營業報表明細_20261211.csv", content: "\uFEFF標題", mimeType: "text/csv" },
+    ])).resolves.toBe(true);
+
+    expect(mocks.deleteAsync).toHaveBeenCalledWith(oldJson);
+    expect(mocks.deleteAsync).toHaveBeenCalledWith(oldCsv);
+    expect(mocks.createFileAsync).toHaveBeenCalledWith(mocks.rootUri, "OrangePOS_全機備份_20261211", "application/json");
+    expect(mocks.createFileAsync).toHaveBeenCalledWith(mocks.rootUri, "OrangePOS_營業報表明細_20261211", "text/csv");
+    expect(mocks.directories.get(mocks.rootUri)).toContain(menuSnapshot);
   });
 });

@@ -2,10 +2,12 @@ import { z } from "zod";
 import { MAX_BACKUP_CHARACTERS, parsePosBackup, type PosBackup } from "./backup";
 import type { EmployeeCredentialRecord } from "./credentials";
 
-export const FULL_BACKUP_PREFIX = "OrangePOS_FullBackup_";
+export const FULL_BACKUP_PREFIX = "OrangePOS_全機備份_";
+export const LEGACY_FULL_BACKUP_PREFIX = "OrangePOS_FullBackup_";
 const FORMAT = "orangepos-usb-backup";
 const FORMAT_VERSION = 1;
-const BACKUP_FILE_PATTERN = /^OrangePOS_FullBackup_(\d{8})_(\d{4})\.json$/;
+const BACKUP_FILE_PATTERN = /^OrangePOS_全機備份_(\d{8})\.json$/u;
+const LEGACY_BACKUP_FILE_PATTERN = /^OrangePOS_FullBackup_(\d{8})_(\d{4})\.json$/;
 
 const credentialSchema = z.object({
   version: z.literal(2),
@@ -34,13 +36,15 @@ export type UsbBackupDirectoryEntry = { name: string; uri: string };
 
 export function createFullBackupFileName(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
-  return `${FULL_BACKUP_PREFIX}${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}.json`;
+  return `${FULL_BACKUP_PREFIX}${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}.json`;
 }
 
 export function getFullBackupTimestamp(fileName: string): string | null {
-  const match = BACKUP_FILE_PATTERN.exec(fileName);
-  if (!match) return null;
-  const [, datePart, timePart] = match;
+  const currentMatch = BACKUP_FILE_PATTERN.exec(fileName);
+  const legacyMatch = LEGACY_BACKUP_FILE_PATTERN.exec(fileName);
+  if (!currentMatch && !legacyMatch) return null;
+  const datePart = (currentMatch ?? legacyMatch)![1];
+  const timePart = currentMatch ? "2359" : legacyMatch![2];
   const year = Number(datePart.slice(0, 4));
   const month = Number(datePart.slice(4, 6));
   const day = Number(datePart.slice(6, 8));
