@@ -1,67 +1,67 @@
 import { Alert, Linking, PermissionsAndroid, Platform } from "react-native";
 
-const PERMISSION_TITLE = "需要藍牙與鄰近裝置權限";
-const PERMISSION_MESSAGE = "需要開啟藍牙與鄰近裝置權限才能連接出單機。請允許藍牙掃描、藍牙連線及定位權限後再試。";
-const LEGACY_PERMISSION_TITLE = "需要位置資訊權限";
-const LEGACY_PERMISSION_MESSAGE = "Android 11 及以下版本需要開啟位置資訊權限才能搜尋藍牙出單機。";
-
-function showPermissionAlert(neverAskAgain: boolean, isAndroid12OrNewer: boolean): void {
-  const title = isAndroid12OrNewer ? PERMISSION_TITLE : LEGACY_PERMISSION_TITLE;
-  const message = isAndroid12OrNewer ? PERMISSION_MESSAGE : LEGACY_PERMISSION_MESSAGE;
-  const detail = neverAskAgain
-    ? `${message}\n\n此權限已設為永遠拒絕，請前往應用程式設定手動開啟。`
-    : message;
-  Alert.alert(title, detail, [
-    { text: "取消", style: "cancel" },
-    {
-      text: "前往設定",
-      onPress: () => {
-        void Linking.openSettings().catch(() => {
-          const requiredPermission = isAndroid12OrNewer ? "藍牙與鄰近裝置權限" : "位置資訊權限";
-          Alert.alert(title, `無法自動開啟設定，請至 Android「應用程式資訊」手動開啟${requiredPermission}。`, [
-            { text: "確定", style: "default" },
-          ]);
-        });
-      },
-    },
-  ]);
-}
-
-/** Request the runtime permissions required before Android Bluetooth discovery or printing. */
+/**
+ * Ask for the permissions expected by this Android generation, but do not treat
+ * a denied/never-ask-again result as proof that the native operation cannot run.
+ * The native printer module remains the source of truth for actual access.
+ */
 export async function ensureBluetoothPermissions(): Promise<boolean> {
   if (Platform.OS !== "android") return true;
 
   const isAndroid12OrNewer = Number(Platform.Version) >= 31;
-
   try {
-    if (!isAndroid12OrNewer) {
-      const locationPermission = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
-      if (await PermissionsAndroid.check(locationPermission)) return true;
-
-      const result = await PermissionsAndroid.request(locationPermission);
-      if (result === PermissionsAndroid.RESULTS.GRANTED) return true;
-      showPermissionAlert(result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN, false);
-      return false;
+    if (isAndroid12OrNewer) {
+      await PermissionsAndroid.requestMultiple([
+        PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
+        PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+      ]);
+      return true;
     }
 
-    const permissions = [
-      PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
-      PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
-      PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-    ];
-    const results = await PermissionsAndroid.requestMultiple(permissions);
-    const allGranted = permissions.every(
-      (permission) => results[permission] === PermissionsAndroid.RESULTS.GRANTED,
-    );
-    if (allGranted) return true;
-
-    const neverAskAgain = permissions.some(
-      (permission) => results[permission] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN,
-    );
-    showPermissionAlert(neverAskAgain, true);
-    return false;
+    const fineLocation = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+    const coarseLocation = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
+    const locationGranted =
+      (await PermissionsAndroid.check(fineLocation)) ||
+      (await PermissionsAndroid.check(coarseLocation));
+    if (!locationGranted) {
+      // Android 7–11 discovery may use location permission; a denied request
+      // must not prevent attempting the paired-device/native operation.
+      await PermissionsAndroid.request(fineLocation);
+    }
   } catch {
-    showPermissionAlert(false, isAndroid12OrNewer);
-    return false;
+    // Some OEM Android builds report permission state inconsistently. Continue
+    // and let the native call report a real SecurityException if access fails.
   }
+
+  return true;
+}
+
+/** Show Settings guidance only when the native Bluetooth call actually failed with SecurityException. */
+export function showBluetoothSecurityExceptionAlert(error: unknown): boolean {
+  if (Platform.OS !== "android") return false;
+
+  const errorText = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  if (!/SecurityException/i.test(errorText)) return false;
+
+  const isAndroid12OrNewer = Number(Platform.Version) >= 31;
+  const title = "藍牙權限不足";
+  const permissionName = isAndroid12OrNewer ? "藍牙／鄰近裝置權限" : "位置資訊或藍牙權限";
+  Alert.alert(
+    title,
+    `Android 原生藍牙操作回報 SecurityException。請確認已開啟${permissionName}後再試。`,
+    [
+      { text: "取消", style: "cancel" },
+      {
+        text: "前往設定",
+        onPress: () => {
+          void Linking.openSettings().catch(() => {
+            Alert.alert(title, `無法自動開啟設定，請至 Android「應用程式資訊」手動開啟${permissionName}。`, [
+              { text: "確定", style: "default" },
+            ]);
+          });
+        },
+      },
+    ],
+  );
+  return true;
 }

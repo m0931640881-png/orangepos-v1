@@ -128,7 +128,7 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
       <Text style={styles.warning}>請在資料夾選擇器中選取 Download 或 OrangePOS 目錄；若選取 Download，App 會建立 OrangePOS/incoming_orders 與 ready_orders。菜單會在商品、分類或客製化變更後覆蓋輸出至 menu_sync.json。Android 強制停止 App、重開機或廠牌電池限制可能中斷背景服務；背景輪詢會顯示常駐通知。</Text>
       {!!remoteOrderSyncNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{remoteOrderSyncNotice}</Text>}
     </View>
-    <Text style={styles.caption}>版本：v1.0.55 · {Platform.OS === "android" ? "Android 本機文件存取" : "USB 備份功能僅支援 Android"}</Text>
+    <Text style={styles.caption}>版本：v1.0.56 · {Platform.OS === "android" ? "Android 本機文件存取" : "USB 備份功能僅支援 Android"}</Text>
   </View>;
 }
 

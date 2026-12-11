@@ -65,7 +65,7 @@ class OrangePosPrinterModule : Module() {
 
     AsyncFunction("getPairedBluetoothDevices") { promise: Promise ->
       val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
-      if (Build.VERSION.SDK_INT >= 31 && context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
         val permissions = appContext.permissions
         if (permissions == null) { promise.reject("E_BT_PERMISSION", "無法請求藍牙權限；請至 Android 應用程式權限設定允許附近裝置。", null); return@AsyncFunction }
         permissions.askForPermissions({ result ->
@@ -313,7 +313,7 @@ class OrangePosPrinterModule : Module() {
   @Suppress("MissingPermission")
   private fun sendBluetoothSequence(target: Map<String, Any>, payloads: List<ByteArray>, deadline: Long): List<Int> {
     val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
-    if (Build.VERSION.SDK_INT >= 31 && (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED)) throw SecurityException("缺少 Bluetooth Connect／Scan 權限，請重新掃描已配對裝置並允許附近裝置權限。")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED)) throw SecurityException("缺少 Bluetooth Connect／Scan 權限，請重新掃描已配對裝置並允許附近裝置權限。")
     val address = target["address"] as? String ?: throw IllegalArgumentException("請先選擇已配對藍牙設備。")
     val adapter = BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("此 Android 裝置沒有 Bluetooth Adapter。")
     val key = address.trim().replace('-', ':').uppercase()
@@ -495,7 +495,7 @@ class OrangePosPrinterModule : Module() {
   @Suppress("MissingPermission")
   private fun sendBluetooth(target: Map<String, Any>, bytes: ByteArray, deadline: Long): Int {
     val context = appContext.reactContext ?: throw IllegalStateException("Android context unavailable")
-    if (Build.VERSION.SDK_INT >= 31 && (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED)) throw SecurityException("缺少 Bluetooth Connect／Scan 權限，請重新掃描已配對裝置並允許附近裝置權限。")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != android.content.pm.PackageManager.PERMISSION_GRANTED)) throw SecurityException("缺少 Bluetooth Connect／Scan 權限，請重新掃描已配對裝置並允許附近裝置權限。")
     val address = target["address"] as? String ?: throw IllegalArgumentException("請先選擇已配對藍牙設備。")
     val adapter = BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("此 Android 裝置沒有 Bluetooth Adapter。")
     val device = adapter.getRemoteDevice(address)

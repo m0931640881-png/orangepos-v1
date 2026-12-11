@@ -45,7 +45,10 @@ import {
   importPrinterProfiles,
 } from "@/lib/pos/printer-profile-files";
 import { formatPrinterJob } from "@/lib/pos/printer-formatter";
-import { ensureBluetoothPermissions } from "@/lib/pos/bluetooth-permissions";
+import {
+  ensureBluetoothPermissions,
+  showBluetoothSecurityExceptionAlert,
+} from "@/lib/pos/bluetooth-permissions";
 import { PrinterLayoutPreview } from "./PrinterLayoutPreview";
 
 type Props = {
@@ -390,8 +393,10 @@ export function PrinterManagement({
     const all = draft?.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(draft?.paperWidth === 58 ? 58 : 80);
     patch({ receiptColumnOffsets: { ...all, [columnPreset]: createDefaultReceiptColumnOffsets(draft?.paperWidth === 58 ? 58 : 80)[columnPreset] }, receiptColumnOffsetsVersion: 2 });
   };
-  const fail = (e: unknown) =>
+  const fail = (e: unknown) => {
     setNotice(e instanceof Error ? e.message : String(e));
+    if (Platform.OS === "android") showBluetoothSecurityExceptionAlert(e);
+  };
   const saveDineInPrintSettings = async (skipPickupTicket: boolean, skipProductLabels: boolean) => {
     setBusy(true);
     setNotice("");
