@@ -61,7 +61,6 @@ import { buildInvoiceBarcodeString, buildTaiwanInvoiceProofData, formatTaiwanInv
 import { buildAmegoIssuePayload, buildEcpayIssuePayload } from "@/lib/pos/einvoice-payload";
 import { formatEInvoicePrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
-import { ensureBluetoothPermissions } from "@/lib/pos/bluetooth-permissions";
 import { hasRequiredEInvoiceCredentials, loadEInvoiceCredentials } from "@/lib/pos/einvoice-credentials";
 import { invoiceRequiresPaper } from "@/lib/pos/einvoice-ui";
 import { canVoidConfirmedInvoice, createPendingInvoiceSnapshot, hasCompleteInvoiceProof } from "@/lib/pos/einvoice-lifecycle";
@@ -1843,10 +1842,6 @@ export default function HomeScreen() {
     if (!requests.length) return;
     void (async () => {
       try {
-        if (requests.some((request) => request.profile.connection === "bluetooth-spp") && !(await ensureBluetoothPermissions())) {
-          setPrinterSnackbar("列印未送出：需要開啟藍牙與鄰近裝置權限才能連接出單機。");
-          return;
-        }
         const results = await printPrinterBatch(requests);
         await finishNativePrinterBatch(requests, results, openDrawerAfterReceipt);
       } catch (error) {
@@ -2170,9 +2165,6 @@ export default function HomeScreen() {
       commitData(updated);
     };
     try {
-      if (printer.connection === "bluetooth-spp" && !(await ensureBluetoothPermissions())) {
-        throw new Error("需要開啟藍牙與鄰近裝置權限才能連接出單機。");
-      }
       const sent = await sendPrinterBytes(getPrinterTarget(printer), encodePrinterPayload(Uint8Array.from(CASH_DRAWER_OPEN_PULSE)));
       try {
         await record("success", `${sent.bytesWritten} bytes`);
