@@ -1,5 +1,13 @@
 import type { ScreenDensity, ScreenOrientationPreference } from "./types";
 
+export type PosLayoutTier = "large" | "tablet" | "compact";
+
+export function getPosLayoutTier(width: number): PosLayoutTier {
+  if (!Number.isFinite(width) || width < 768) return "compact";
+  if (width < 1100) return "tablet";
+  return "large";
+}
+
 export type PosLayoutMetrics = {
   densityScale: number;
   isPortraitLayout: boolean;

@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { getPosLayoutMetrics } from "../lib/pos/screen-layout";
+import { getPosLayoutMetrics, getPosLayoutTier } from "../lib/pos/screen-layout";
 
 describe("POS 螢幕響應式布局", () => {
+  it("依即時視窗寬度切換手機、平板與大螢幕 POS 三段布局", () => {
+    expect(getPosLayoutTier(767)).toBe("compact");
+    expect(getPosLayoutTier(768)).toBe("tablet");
+    expect(getPosLayoutTier(1099)).toBe("tablet");
+    expect(getPosLayoutTier(1100)).toBe("large");
+  });
+
   it("選擇直向時改用上下堆疊，保留直向商品區空間", () => {
     const metrics = getPosLayoutMetrics("standard", "portrait");
     expect(metrics.isPortraitLayout).toBe(true);

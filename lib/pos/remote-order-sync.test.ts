@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRemoteMenuSnapshot, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "./remote-order-sync";
+import { buildRemoteMenuSnapshot, isRemoteScanHeldOrder, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "./remote-order-sync";
 import type { Category, ModifierGroup, Product } from "./types";
 
 const categories: Category[] = [
@@ -44,9 +44,29 @@ describe("遠端菜單與訂單同步", () => {
       tableNumber: "A3", customerName: "王小明", phoneNumber: "0912000000", estimatedPickupTime: "18:30",
     }));
     const held = remoteOrderToHeldOrder(remote, state, "local-held", "2026-12-01T00:00:00.000Z");
-    expect(held).toMatchObject({ id: "local-held", mode, remoteOrderId: "web-001", note: "少冰", customerName: "王小明", phoneNumber: "0912000000", pickupTime: "18:30" });
+    expect(held).toMatchObject({ id: "local-held", mode, sourceType: orderType === "DINE_IN" ? "dine_in" : orderType === "TAKEOUT" ? "takeout" : "remote", remoteOrderId: "web-001", note: "少冰", customerName: "王小明", phoneNumber: "0912000000", pickupTime: "18:30" });
     expect(held.tableName).toBe(orderType === "DINE_IN" ? "A3" : undefined);
     expect(held.lines[0]).toMatchObject({ productId: "fixed", unitPrice: 80, baseUnitPrice: 80, choices: [{ groupId: "required", optionId: "mild", unitPrice: 0 }] });
+  });
+
+
+  it("以 sourceType 對映新格式，保留舊 orderType，並保存有效載具", () => {
+    const fromSourceType = parseIncomingRemoteOrder({
+      orderId: "scan-001", sourceType: "remote", items: [item("fixed", [{ groupId: "required", optionId: "mild" }])],
+      carrierId: "ab123cd", phoneNumber: "0912000000", pickupTime: "18:30",
+    });
+    expect(fromSourceType).toMatchObject({ orderType: "REMOTE", sourceType: "remote", carrierId: "/AB123CD" });
+    const held = remoteOrderToHeldOrder(fromSourceType, state, "held-scan");
+    expect(held).toMatchObject({ sourceType: "remote", carrierId: "/AB123CD" });
+    expect(isRemoteScanHeldOrder(held)).toBe(true);
+    expect(isRemoteScanHeldOrder({ remoteOrderId: "old-import" })).toBe(true);
+    expect(isRemoteScanHeldOrder({ sourceType: "takeout", remoteOrderId: "shared-takeout" })).toBe(false);
+    const legacy = parseIncomingRemoteOrder(rawOrder("DINE_IN", [item("fixed", [{ groupId: "required", optionId: "mild" }])], { tableNumber: "A1" }));
+    expect(legacy).toMatchObject({ orderType: "DINE_IN", sourceType: "dine_in" });
+  });
+
+  it("拒絕格式不正確的掃碼載具，不把無效內容寫入掛單", () => {
+    expect(() => parseIncomingRemoteOrder(rawOrder("REMOTE", [item("fixed")], { carrierId: "BAD" }))).toThrow("有效手機條碼");
   });
 
   it("接受 lines 與客製化別名、選項 ID 及數量，固定價格使用本機價", () => {

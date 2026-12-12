@@ -1,16 +1,20 @@
 import type { CartLine, Category, Choice, HeldOrder, ModifierGroup, PosState, Product } from "./types";
 import { normalizeModifierMaxSelect } from "./modifier-selection";
+import { sanitizeMobileCarrierInput, validateMobileCarrierCode } from "./einvoice-ui";
 
 export type RemoteOrderType = "DINE_IN" | "TAKEOUT" | "REMOTE";
+export type IncomingSourceType = "dine_in" | "takeout" | "remote";
 export type IncomingOrderChoice = { groupId: string; optionId: string; quantity: number };
 export type IncomingOrderItem = { productId: string; quantity: number; unitPrice?: number; choices: IncomingOrderChoice[] };
 export type IncomingRemoteOrder = {
   orderId: string;
   orderType: RemoteOrderType;
+  sourceType: IncomingSourceType;
   tableNumber?: string;
   customerName?: string;
   phoneNumber?: string;
   pickupTime?: string;
+  carrierId?: string;
   note: string;
   items: IncomingOrderItem[];
 };
@@ -69,7 +73,14 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
   if (!isRecord(input)) throw new Error("訂單內容必須是 JSON 物件。");
   const orderId = safeText(input.orderId, "orderId", 120);
   if (!orderId || !/^[A-Za-z0-9._:-]{1,120}$/.test(orderId)) throw new Error("orderId 僅可包含英數字、點、底線、冒號或連字號。 ");
-  if (input.orderType !== "DINE_IN" && input.orderType !== "TAKEOUT" && input.orderType !== "REMOTE") throw new Error("orderType 僅接受 DINE_IN、TAKEOUT 或 REMOTE。");
+  const sourceTypeText = safeText(input.sourceType, "sourceType", 20, true)?.toLowerCase();
+  const sourceTypeMap: Record<IncomingSourceType, RemoteOrderType> = { dine_in: "DINE_IN", takeout: "TAKEOUT", remote: "REMOTE" };
+  const sourceType = sourceTypeText ? (sourceTypeMap[sourceTypeText as IncomingSourceType] ? sourceTypeText as IncomingSourceType : undefined) : undefined;
+  if (sourceTypeText && !sourceType) throw new Error("sourceType 僅接受 dine_in、takeout 或 remote。");
+  const legacyOrderType = input.orderType === "DINE_IN" || input.orderType === "TAKEOUT" || input.orderType === "REMOTE" ? input.orderType : undefined;
+  if (!sourceType && !legacyOrderType) throw new Error("訂單需提供有效的 sourceType，或舊版 orderType（DINE_IN、TAKEOUT、REMOTE）。");
+  const orderType: RemoteOrderType = sourceType ? sourceTypeMap[sourceType] : legacyOrderType!;
+  const normalizedSourceType: IncomingSourceType = sourceType ?? (orderType === "DINE_IN" ? "dine_in" : orderType === "TAKEOUT" ? "takeout" : "remote");
   const sourceItems = Array.isArray(input.items) ? input.items : Array.isArray(input.lines) ? input.lines : null;
   if (!sourceItems?.length || sourceItems.length > 200) throw new Error("訂單至少需要一筆商品，且商品行數不得超過 200。 ");
   const items = sourceItems.map((value, index): IncomingOrderItem => {
@@ -93,17 +104,23 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
   });
   const phoneNumber = safeText(input.phoneNumber ?? input.customerPhone ?? input.phone, "顧客電話", 100, true);
   const pickupTime = safeText(input.estimatedPickupTime ?? input.pickupTime, "預計取餐時間", 100, true);
+  const rawCarrierId = safeText(input.carrierId, "發票載具", 8, true);
+  let carrierId = rawCarrierId ? sanitizeMobileCarrierInput(rawCarrierId) : undefined;
+  if (carrierId && !carrierId.startsWith("/") && carrierId.length === 7) carrierId = `/${carrierId}`;
+  if (carrierId && validateMobileCarrierCode(carrierId)) throw new Error("外部訂單 carrierId 必須是斜線開頭共 8 碼的有效手機條碼。");
   const customerName = safeText(input.customerName, "顧客姓名", 100, true);
   const tableNumber = safeText(input.tableNumber, "內用桌號", 100, true);
   const note = safeText(input.note ?? input.orderNote, "整單備註", 2000) ?? "";
-  if (input.orderType === "DINE_IN" && !tableNumber) throw new Error("內用訂單缺少 tableNumber。 ");
+  if (orderType === "DINE_IN" && !tableNumber) throw new Error("內用訂單缺少 tableNumber。 ");
   return {
     orderId,
-    orderType: input.orderType,
+    orderType,
+    sourceType: normalizedSourceType,
     ...(tableNumber ? { tableNumber } : {}),
     ...(customerName ? { customerName } : {}),
     ...(phoneNumber ? { phoneNumber } : {}),
     ...(pickupTime ? { pickupTime } : {}),
+    ...(carrierId ? { carrierId } : {}),
     note,
     items,
   };
@@ -164,8 +181,16 @@ export function remoteOrderToHeldOrder(
     ...(order.phoneNumber ? { phoneNumber: order.phoneNumber } : {}),
     ...(order.customerName ? { customerName: order.customerName } : {}),
     ...(order.pickupTime ? { pickupTime: order.pickupTime } : {}),
+    sourceType: order.sourceType,
+    ...(order.carrierId ? { carrierId: order.carrierId } : {}),
     note: order.note,
     lines,
     remoteOrderId: order.orderId,
   };
+}
+
+
+/** Older persisted remote orders have no sourceType; their remoteOrderId marks them as remote. */
+export function isRemoteScanHeldOrder(order: Pick<HeldOrder, "sourceType" | "remoteOrderId">): boolean {
+  return order.sourceType === "remote" || (!order.sourceType && Boolean(order.remoteOrderId));
 }

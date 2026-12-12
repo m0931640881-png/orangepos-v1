@@ -1,9 +1,10 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { HeldOrder } from "@/lib/pos/types";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import { cartTotal, money } from "@/lib/pos/types";
+import { isRemoteScanHeldOrder } from "@/lib/pos/remote-order-sync";
 
 type ReprintKind = Extract<PrinterReprintKind, "receipt" | "kitchen">;
 type Props = {
@@ -37,6 +38,9 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
   const [splitQuantities, setSplitQuantities] = useState<Record<string, number>>({});
   const [notice, setNotice] = useState("");
   const [notifyingOrderId, setNotifyingOrderId] = useState<string | null>(null);
+  const remoteOrders = useMemo(() => orders.filter(isRemoteScanHeldOrder), [orders]);
+  const localOrders = useMemo(() => orders.filter((order) => !isRemoteScanHeldOrder(order)), [orders]);
+  const displayOrders = [...localOrders, ...remoteOrders];
   const activeSelectedIds = useMemo(() => {
     const current = new Set(orders.map((order) => order.id));
     return selectedOrderIds.filter((id) => current.has(id));
@@ -113,7 +117,9 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
         </FeedbackPressable>
       </View>
       {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-      {orders.map((order) => {
+      {displayOrders.map((order, index) => {
+        const isRemoteScan = isRemoteScanHeldOrder(order);
+        const isSectionStart = index === 0 || isRemoteScan !== isRemoteScanHeldOrder(displayOrders[index - 1]!);
         const quantity = order.lines.reduce((sum, line) => sum + line.quantity, 0);
         const context = contextLabel(order);
         const selected = activeSelectedIds.includes(order.id);
@@ -124,7 +130,9 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
         const canCommitSplit = movedUnits > 0 && movedUnits < totalUnits;
 
         return (
-          <View key={order.id} style={styles.orderBlock}>
+          <Fragment key={order.id}>
+          {isSectionStart && <View style={[styles.sectionHeading, isRemoteScan && styles.sectionHeadingRemote]}><Text style={[styles.sectionHeadingText, isRemoteScan && styles.sectionHeadingRemoteText]}>{isRemoteScan ? `遠端掃碼單（${remoteOrders.length}）` : `現場／桌號掛單（${localOrders.length}）`}</Text></View>}
+          <View style={styles.orderBlock}>
             <View style={styles.card}>
               <FeedbackPressable accessibilityRole="checkbox" accessibilityState={{ checked: selected, disabled: busy || locked || Boolean(order.remoteOrderId) }} accessibilityLabel={`選取${context}以並單`} disabled={busy || locked || Boolean(order.remoteOrderId)} onPress={() => { setNotice(""); setSelectedOrderIds((current) => current.includes(order.id) ? current.filter((id) => id !== order.id) : [...current, order.id]); }} style={[styles.select, selected && styles.selectSelected, (busy || locked || order.remoteOrderId) && styles.disabled]}>
                 <Text style={[styles.selectText, selected && styles.selectTextSelected]}>{selected ? "✓" : "＋"}</Text>
@@ -133,16 +141,17 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
                 <Text style={styles.title}>{context}</Text>
                 {locked && <Text style={styles.lockedNote}>此掛單已取回編輯；請先結帳或清空購物車後再管理。</Text>}
                 <Text style={styles.meta}>{heldAtLabel(order.heldAt)}　·　{quantity} 件　·　{money(cartTotal(order.lines))}</Text>
-                {order.remoteOrderId ? <Text style={styles.remoteBadge}>遠端接單 · {order.remoteOrderId}</Text> : null}
+                {order.remoteOrderId ? <Text style={styles.remoteBadge}>{isRemoteScan ? "遠端掃碼單" : "共享資料夾訂單"} · {order.remoteOrderId}</Text> : null}
                 {order.customerName ? <Text style={styles.note}>顧客：{order.customerName}</Text> : null}
-                {order.pickupTime ? <Text style={styles.note}>預計取餐：{order.pickupTime}</Text> : null}
+                {isRemoteScan && <View style={styles.remoteDetails}><Text style={styles.remoteContact}>聯絡電話：{order.phoneNumber || "未提供"}</Text><Text style={styles.remoteContact}>預計取餐時間：{order.pickupTime || "未提供"}</Text></View>}
+                {order.carrierId ? <Text style={styles.carrierNotice}>發票載具：{order.carrierId}</Text> : null}
                 <Text numberOfLines={2} style={styles.items}>{order.lines.map((line) => `${line.name} ×${line.quantity}`).join("、")}</Text>
                 {!!order.note.trim() && <Text numberOfLines={1} style={styles.note}>備註：{order.note.trim()}</Text>}
                 <View style={styles.actions}>
                   <ActionButton label="取回結帳" primary disabled={!canResume || busy} onPress={() => onResume(order.id)} />
                   <ActionButton label="補印收據" disabled={busy || locked} onPress={() => void print(order.id, "receipt")} />
                   <ActionButton label="補印廚房單" disabled={busy || locked} onPress={() => void print(order.id, "kitchen")} />
-                  {order.remoteOrderId ? <ActionButton label={order.readyNotifiedAt ? "已通知取餐" : notifyingOrderId === order.id ? "通知中…" : "通知取餐（餐點已準備好）"} success disabled={busy || locked || Boolean(order.readyNotifiedAt) || Boolean(notifyingOrderId)} onPress={() => void notifyReady(order)} /> : null}
+                  {isRemoteScan && order.remoteOrderId ? <ActionButton label={order.readyNotifiedAt ? "已通知取餐" : notifyingOrderId === order.id ? "通知中…" : "通知取餐（餐點已準備好）"} success disabled={busy || locked || Boolean(order.readyNotifiedAt) || Boolean(notifyingOrderId)} onPress={() => void notifyReady(order)} /> : null}
                   <ActionButton label={splitActive ? "取消分單" : "分單"} disabled={busy || locked || Boolean(order.remoteOrderId)} onPress={() => { setNotice(""); setSplitOrderId((current) => current === order.id ? null : order.id); setSplitQuantities({}); }} />
                   <ActionButton label="刪除" danger disabled={busy || locked} onPress={() => onDelete(order.id)} />
                 </View>
@@ -174,6 +183,7 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
               </View>
             )}
           </View>
+          </Fragment>
         );
       })}
     </View>
@@ -195,6 +205,10 @@ const styles = StyleSheet.create({
   mergeButton: { minHeight: 42, paddingHorizontal: 14, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: "#F15A24" },
   mergeButtonText: { color: "white", fontSize: 12, fontWeight: "900" },
   notice: { padding: 10, borderRadius: 9, backgroundColor: "#FFF0E8", color: "#963B17", fontSize: 12, lineHeight: 18, fontWeight: "700" },
+  sectionHeading: { marginTop: 5, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 9, backgroundColor: "#F0EFED", borderLeftWidth: 5, borderLeftColor: "#AFA49C" },
+  sectionHeadingRemote: { backgroundColor: "#FFF0E8", borderLeftColor: "#F15A24" },
+  sectionHeadingText: { color: "#51463D", fontSize: 14, fontWeight: "900" },
+  sectionHeadingRemoteText: { color: "#963B17" },
   orderBlock: { gap: 8 },
   card: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, borderWidth: 1, borderColor: "#E2DED7", borderRadius: 12, backgroundColor: "#FFFEFC" },
   select: { width: 38, height: 38, marginTop: 2, borderRadius: 10, borderWidth: 1, borderColor: "#D7CFC5", backgroundColor: "white", alignItems: "center", justifyContent: "center" },
@@ -213,6 +227,9 @@ const styles = StyleSheet.create({
   actionDanger: { borderColor: "#F2C7C7", backgroundColor: "#FFF3F3" },
   actionSuccess: { borderColor: "#4CA579", backgroundColor: "#2F9B68" },
   actionSuccessText: { color: "white" },
+  remoteDetails: { padding: 9, borderRadius: 9, backgroundColor: "#FFF4EC", borderWidth: 1, borderColor: "#F2C7AA", gap: 4 },
+  remoteContact: { color: "#8B3011", fontSize: 13, lineHeight: 18, fontWeight: "900" },
+  carrierNotice: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: "#EAF2FF", color: "#174A8B", fontSize: 12, fontWeight: "900" },
   remoteBadge: { alignSelf: "flex-start", color: "#21875A", backgroundColor: "#EAF6EF", borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: "900" },
   actionText: { color: "#51463D", fontSize: 11, fontWeight: "800" },
   actionPrimaryText: { color: "white" },
