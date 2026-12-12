@@ -457,6 +457,8 @@ export type PosState = {
   /** Persistent local preference; defaults to enabled for existing installations. */
   autoPrintReceipt?: boolean;
   pickupTicketAutoPrint?: boolean;
+  /** Persistent local preference; new QR/incoming order alert sound defaults to enabled. */
+  scanOrderAlertSoundEnabled?: boolean;
   /** Local checkout-only preference; false preserves pickup tickets for dine-in by default. */
   skipDineInPickupTicket?: boolean;
   /** Local checkout-only preference; false preserves TSPL product labels for dine-in by default. */
@@ -858,6 +860,7 @@ export function normalizePosState(state: PosState): PosState {
     pendingPrinterJobs: [],
     autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
+    scanOrderAlertSoundEnabled: legacy.scanOrderAlertSoundEnabled !== false,
     skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
     skipDineInProductLabels: legacy.skipDineInProductLabels === true,
     autoOpenCashDrawer: legacy.autoOpenCashDrawer !== false,
@@ -893,6 +896,7 @@ export const emptyPosState: PosState = {
   pendingPrinterJobs: [],
   autoPrintReceipt: true,
   pickupTicketAutoPrint: true,
+  scanOrderAlertSoundEnabled: true,
   skipDineInPickupTicket: false,
   skipDineInProductLabels: false,
   autoOpenCashDrawer: true,

@@ -396,6 +396,7 @@ const stateSchema = z.object({
   pendingPrinterJobs: z.array(pendingPrinterJobSchema).max(1000).optional(),
   autoPrintReceipt: z.boolean().optional(),
   pickupTicketAutoPrint: z.boolean().optional(),
+  scanOrderAlertSoundEnabled: z.boolean().optional(),
   skipDineInPickupTicket: z.boolean().optional(),
   skipDineInProductLabels: z.boolean().optional(),
   autoOpenCashDrawer: z.boolean().optional(),

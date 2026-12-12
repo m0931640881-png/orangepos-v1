@@ -1,0 +1,13 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'com.orangepos.tone'
+version = '1.0.0'
+
+android {
+  namespace 'com.orangepos.tone'
+  defaultConfig {
+    minSdkVersion 24
+    targetSdkVersion 35
+  }
+}

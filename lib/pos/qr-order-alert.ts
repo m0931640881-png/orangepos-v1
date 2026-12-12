@@ -1,8 +1,9 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import { playNewOrderTone } from "@/modules/orangepos-tone/src";
 import type { HeldOrder, Order } from "./types";
 
-export const QR_ORDER_NOTIFICATION_CHANNEL = "qr-new-orders-v1";
+export const QR_ORDER_NOTIFICATION_CHANNEL = "qr-new-orders-v2";
 
 if (Platform.OS !== "web") {
   Notifications.setNotificationHandler({
@@ -20,49 +21,63 @@ export async function prepareQrOrderAlertChannel(): Promise<void> {
   await Notifications.setNotificationChannelAsync(QR_ORDER_NOTIFICATION_CHANNEL, {
     name: "掃碼新訂單提醒",
     importance: Notifications.AndroidImportance.HIGH,
-    sound: "default",
+    sound: null,
     vibrationPattern: [0, 220, 120, 220],
     enableVibrate: true,
   });
 }
 
-export async function notifyNewQrOrder(order: Order): Promise<void> {
-  if (Platform.OS === "web") return;
-  const detail = order.tableName ? `${order.tableName} · ` : "";
-  const trigger: Notifications.SchedulableNotificationTriggerInput = Platform.OS === "android"
+function orderAlertTrigger(): Notifications.SchedulableNotificationTriggerInput {
+  return Platform.OS === "android"
     ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, repeats: false, channelId: QR_ORDER_NOTIFICATION_CHANNEL }
     : { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, repeats: false };
+}
+
+function notificationSoundEnabled(soundEnabled: boolean): boolean | "default" {
+  // Android audio is played immediately through the native ToneGenerator to avoid a duplicate OS ding.
+  return Platform.OS === "android" ? false : soundEnabled ? "default" : false;
+}
+
+export async function notifyNewQrOrder(order: Order, soundEnabled = true): Promise<void> {
+  if (Platform.OS === "web") return;
+  await prepareQrOrderAlertChannel();
+  if (soundEnabled && Platform.OS === "android") playNewOrderTone();
+  const detail = order.tableName ? `${order.tableName} · ` : "";
   await Notifications.scheduleNotificationAsync({
     content: {
       title: "收到掃碼新訂單",
       body: `${detail}${order.number} 已進入待接單區，請至櫃檯查看。`,
-      sound: "default",
+      sound: notificationSoundEnabled(soundEnabled),
       data: { orderId: order.id },
     },
-    trigger,
+    trigger: orderAlertTrigger(),
   });
 }
 
-
-export async function notifyNewIncomingHeldOrder(order: Pick<HeldOrder, "id" | "remoteOrderId" | "mode" | "tableName" | "phoneNumber" | "pickupTime">): Promise<void> {
+export async function notifyNewIncomingHeldOrder(
+  order: Pick<HeldOrder, "id" | "remoteOrderId" | "mode" | "tableName" | "phoneNumber" | "pickupTime">,
+  soundEnabled = true,
+): Promise<void> {
   if (Platform.OS === "web") return;
   await prepareQrOrderAlertChannel();
+  if (soundEnabled && Platform.OS === "android") playNewOrderTone();
   const context = order.mode === "內用"
     ? `內用${order.tableName ? ` · ${order.tableName}` : ""}`
     : order.mode === "電話"
       ? `電話訂單${order.phoneNumber ? ` · ${order.phoneNumber}` : ""}`
       : "外帶";
   const pickup = order.pickupTime ? ` · 預計 ${order.pickupTime}` : "";
-  const trigger: Notifications.SchedulableNotificationTriggerInput = Platform.OS === "android"
-    ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, repeats: false, channelId: QR_ORDER_NOTIFICATION_CHANNEL }
-    : { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1, repeats: false };
   await Notifications.scheduleNotificationAsync({
     content: {
       title: "收到掃碼新訂單",
       body: `${context}${pickup} · ${order.remoteOrderId ?? order.id} 已進入掛單區。`,
-      sound: "default",
+      sound: notificationSoundEnabled(soundEnabled),
       data: { heldOrderId: order.id, orderId: order.remoteOrderId },
     },
-    trigger,
+    trigger: orderAlertTrigger(),
   });
+}
+
+export function playOrderAlertTestTone(): boolean {
+  return playNewOrderTone();
 }
