@@ -98,7 +98,7 @@ import { QrOrderingPanel, type QrOrderingStatus } from "@/components/pos/QrOrder
 import { AuditLogPanel } from "@/components/pos/AuditLogPanel";
 import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettingsModal";
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
-import { buildRemoteMenuSnapshot, isRemoteScanHeldOrder, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "@/lib/pos/remote-order-sync";
+import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "@/lib/pos/remote-order-sync";
 import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingRemoteOrderFiles, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
 import { composeOrderNote, toggleOrderNoteOption, type OrderNoteSelections } from "@/lib/pos/order-notes";
@@ -665,7 +665,22 @@ export default function HomeScreen() {
   }, [cart]);
   const openQrOrders = useMemo(() => getOpenQrOrders(data?.orders ?? []), [data?.orders]);
   const pendingQrOrderCount = useMemo(() => openQrOrders.filter((order) => getOrderStatus(order) === "待接單").length, [openQrOrders]);
-  const remoteHeldOrderCount = useMemo(() => (data?.heldOrders ?? []).filter(isRemoteScanHeldOrder).length, [data?.heldOrders]);
+  const incomingHeldOrders = useMemo(() => (data?.heldOrders ?? []).filter((order) => Boolean(order.sourceType) || isRemoteScanHeldOrder(order)), [data?.heldOrders]);
+  const incomingHeldOrderCount = useMemo(() => new Set(incomingHeldOrders.flatMap((order) => getRemoteOrderIds(order).length ? getRemoteOrderIds(order) : [order.id])).size, [incomingHeldOrders]);
+  const remoteHeldOrders = useMemo(() => incomingHeldOrders.filter(isRemoteScanHeldOrder), [incomingHeldOrders]);
+  const remoteHeldOrderCount = useMemo(() => new Set(remoteHeldOrders.flatMap(getRemoteOrderIds)).size, [remoteHeldOrders]);
+  const latestIncomingHeldOrder = useMemo(() => [...incomingHeldOrders].sort((a, b) => Date.parse(b.heldAt) - Date.parse(a.heldAt))[0], [incomingHeldOrders]);
+  const latestRemoteHeldOrder = useMemo(() => [...remoteHeldOrders].sort((a, b) => Date.parse(b.heldAt) - Date.parse(a.heldAt))[0], [remoteHeldOrders]);
+  const incomingOrderAlertTitle = !latestIncomingHeldOrder
+    ? "掃碼新單"
+    : isRemoteScanHeldOrder(latestIncomingHeldOrder)
+      ? "遠端掃碼單"
+      : latestIncomingHeldOrder.sourceType === "dine_in" || latestIncomingHeldOrder.mode === "內用"
+        ? `內用單 · 桌號${latestIncomingHeldOrder.tableName || "未指定"}`
+        : "現場外帶單";
+  const incomingOrderAlertDetail = remoteHeldOrderCount > 0
+    ? `電話：${latestRemoteHeldOrder?.phoneNumber || "未提供"}（遠端共 ${remoteHeldOrderCount} 筆）`
+    : `${incomingHeldOrderCount} 筆待處理`;
   const serialText = String(data?.pickupNumberNext?.[mode] ?? ((data?.orders.filter(order => order.mode === mode).length ?? 0) + 1)).padStart(3, "0");
   const orderNumber = `${mode === "內用" ? "D" : mode === "外帶" ? "T" : "P"}${serialText}`;
   const cloudMenuMissing = Boolean(firebaseSession?.cloudOnline && !firebaseSession.menu && (data?.products.length ?? 0) === 0);
@@ -1143,7 +1158,9 @@ export default function HomeScreen() {
     try {
       const current = dataRef.current;
       if (!current) throw new Error("本機資料庫尚未就緒。");
-      if (heldOrder.remoteOrderId && current.heldOrders?.some((item) => item.remoteOrderId === heldOrder.remoteOrderId && item.id !== heldOrder.id)) {
+      const heldRemoteIds = new Set(getRemoteOrderIds(heldOrder));
+      if ([...(current.heldOrders ?? []).filter((item) => item.id !== heldOrder.id), ...current.orders]
+        .some((item) => getRemoteOrderIds(item).some((orderId) => heldRemoteIds.has(orderId)))) {
         throw new Error("此遠端訂單已匯入，避免重複建立掛單。");
       }
       const updated = { ...current, heldOrders: [heldOrder, ...(current.heldOrders ?? []).filter((order) => order.id !== heldOrder.id)] };
@@ -1193,7 +1210,10 @@ export default function HomeScreen() {
       ...(mode === "電話" && phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : previousHeldOrder?.phoneNumber ? { phoneNumber: previousHeldOrder.phoneNumber } : {}),
       ...(previousHeldOrder?.customerName ? { customerName: previousHeldOrder.customerName } : {}),
       ...(previousHeldOrder?.pickupTime ? { pickupTime: previousHeldOrder.pickupTime } : {}),
+      ...(previousHeldOrder?.sourceType ? { sourceType: previousHeldOrder.sourceType } : {}),
+      ...(previousHeldOrder?.carrierId ? { carrierId: previousHeldOrder.carrierId } : {}),
       ...(previousHeldOrder?.remoteOrderId ? { remoteOrderId: previousHeldOrder.remoteOrderId } : {}),
+      ...(previousHeldOrder?.mergedOrderIds?.length ? { mergedOrderIds: [...previousHeldOrder.mergedOrderIds] } : {}),
       ...(previousHeldOrder?.readyNotifiedAt ? { readyNotifiedAt: previousHeldOrder.readyNotifiedAt } : {}),
       note,
       lines: cart.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) })),
@@ -1248,14 +1268,15 @@ export default function HomeScreen() {
           const parsed = parseIncomingRemoteOrder(JSON.parse(file.content));
           const current = dataRef.current;
           if (!current) throw new Error("POS 本機資料尚未就緒，訂單會在下一輪重試。");
-          const isDuplicate = (current.heldOrders ?? []).some((heldOrder) => heldOrder.remoteOrderId === parsed.orderId)
-            || current.orders.some((order) => order.remoteOrderId === parsed.orderId);
+          const isDuplicate = [...(current.heldOrders ?? []), ...current.orders]
+            .some((order) => getRemoteOrderIds(order).includes(parsed.orderId));
           if (isDuplicate) {
             await deleteIncomingRemoteOrderFile(file.uri);
             failedRemoteOrderFileContentsRef.current.delete(file.uri);
             continue;
           }
-          const heldOrder = remoteOrderToHeldOrder(parsed, current, uid());
+          const incomingHeldOrder = remoteOrderToHeldOrder(parsed, current, uid());
+          const heldOrder = mergeIncomingHeldOrder(current.heldOrders ?? [], incomingHeldOrder, incomingHeldOrder.heldAt, uid) ?? incomingHeldOrder;
           await persistHeldOrderRecord(heldOrder, false, true);
           await notifyNewIncomingHeldOrder(heldOrder).catch((error) => console.warn("共享資料夾新單聲音提醒未能播放：", error));
           await deleteIncomingRemoteOrderFile(file.uri);
@@ -1288,7 +1309,7 @@ export default function HomeScreen() {
       if (!current || !heldOrder?.remoteOrderId) throw new Error("找不到此遠端掛單或外部訂單編號。");
       if (heldOrder.readyNotifiedAt) return;
       const readyAt = new Date().toISOString();
-      await writeRemoteReadyOrder(heldOrder.remoteOrderId, readyAt);
+      await Promise.all(getRemoteOrderIds(heldOrder).map((orderId) => writeRemoteReadyOrder(orderId, readyAt)));
       const updatedHeldOrder = { ...heldOrder, readyNotifiedAt: readyAt };
       const updated = { ...current, heldOrders: (current.heldOrders ?? []).map((item) => item.id === heldOrderId ? updatedHeldOrder : item) };
       await saveLocalState(updated);
@@ -1304,7 +1325,7 @@ export default function HomeScreen() {
       if (!order?.remoteOrderId) throw new Error("找不到此遠端銷售單據或外部訂單編號。");
       if (order.readyNotifiedAt) return;
       const readyAt = new Date().toISOString();
-      await writeRemoteReadyOrder(order.remoteOrderId, readyAt);
+      await Promise.all(getRemoteOrderIds(order).map((remoteOrderId) => writeRemoteReadyOrder(remoteOrderId, readyAt)));
       const current = dataRef.current;
       if (!current) throw new Error("本機資料庫尚未就緒。");
       const updatedOrder = { ...order, readyNotifiedAt: readyAt };
@@ -1594,6 +1615,9 @@ export default function HomeScreen() {
         order = {
           ...order,
           remoteOrderId: resumedHeldOrder.remoteOrderId,
+          ...(resumedHeldOrder.mergedOrderIds?.length ? { mergedOrderIds: [...resumedHeldOrder.mergedOrderIds] } : {}),
+          ...(resumedHeldOrder.sourceType ? { sourceType: resumedHeldOrder.sourceType } : {}),
+          ...(resumedHeldOrder.carrierId ? { carrierId: resumedHeldOrder.carrierId } : {}),
           ...(resumedHeldOrder.readyNotifiedAt ? { readyNotifiedAt: resumedHeldOrder.readyNotifiedAt } : {}),
           ...(resumedHeldOrder.phoneNumber ? { phoneNumber: resumedHeldOrder.phoneNumber } : {}),
           ...(resumedHeldOrder.customerName ? { customerName: resumedHeldOrder.customerName } : {}),
@@ -2241,7 +2265,7 @@ export default function HomeScreen() {
 
   const cashDrawerCommandCount = countSuccessfulCashDrawerCommands(data?.auditEvents ?? [], data?.cashDrawerCommandCount ?? 0);
   const Header = () => (
-    <View style={[s.header, narrowPhone && { height: openQrOrders.length > 0 || remoteHeldOrderCount > 0 ? 94 : 66, paddingHorizontal: 4 }]}>
+    <View style={[s.header, narrowPhone && { height: openQrOrders.length > 0 || incomingHeldOrderCount > 0 ? 94 : 66, paddingHorizontal: 4 }]}>
       <View style={[s.brand, narrowPhone && { width: width < 380 ? 96 : 110, gap: 5 }]}>
         <Image source={require("@/assets/images/icon.png")} style={[s.logoImage, narrowPhone && { width: 32, height: 32 }]} />
         <View><Text style={[s.brandTitle, narrowPhone && { fontSize: 14 }]}>橘點 POS</Text>{!narrowPhone && <Text style={s.brandSub}>離線收銀台 · 本機資料 · v1.0.55</Text>}</View>
@@ -2256,9 +2280,9 @@ export default function HomeScreen() {
       <FeedbackPressable accessibilityRole="button" accessibilityLabel={adminOpen ? "收合工作台管理選單" : "開啟工作台管理選單"} style={[s.headerAction, s.headerActionProminent, adminOpen && s.headerActionActive, narrowPhone && { minWidth: width < 380 ? 78 : 90, height: 38, paddingHorizontal: 4, gap: 3, marginLeft: 2 }]} onPress={() => setAdminOpen(v => !v)}>
         <Text style={[s.headerActionIcon, narrowPhone && { fontSize: 14 }]}>☷</Text><Text style={[s.headerActionText, { color: C.orangeDark, fontSize: narrowPhone ? 12 : 16 }]}>工作台</Text><Text style={[s.headerActionChevron, narrowPhone && { fontSize: 11 }]}>{adminOpen ? "⌃" : "⌄"}</Text>
       </FeedbackPressable>
-      <FeedbackPressable accessibilityRole="button" accessibilityLabel={`掃碼新單 ${remoteHeldOrderCount} 筆，點擊開啟掛單區`} onPress={() => show("held-orders")} style={[s.incomingOrderAlert, remoteHeldOrderCount > 0 ? s.incomingOrderAlertActive : s.incomingOrderAlertIdle, largePosMode && { minWidth: 186, minHeight: 48, paddingHorizontal: 14 }, tabletLayout && { minWidth: 148, minHeight: 42, paddingHorizontal: 10 }, narrowPhone && { position: "absolute", left: 8, bottom: 3, minWidth: 112, minHeight: 28, paddingHorizontal: 8, flexDirection: "row", gap: 5 }]}>
-        <View style={[s.incomingOrderLamp, remoteHeldOrderCount > 0 && s.incomingOrderLampActive]} />
-        {narrowPhone ? <Text style={s.incomingOrderAlertText}>掃碼新單　{remoteHeldOrderCount}</Text> : <View><Text style={s.incomingOrderAlertTitle}>掃碼新單</Text><Text style={s.incomingOrderAlertText}>{remoteHeldOrderCount} 筆待處理</Text></View>}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${incomingOrderAlertTitle}；${incomingOrderAlertDetail}；點擊開啟掛單管理`} onPress={() => show("held-orders")} style={[s.incomingOrderAlert, incomingHeldOrderCount > 0 ? s.incomingOrderAlertActive : s.incomingOrderAlertIdle, largePosMode && { minWidth: 220, minHeight: 48, paddingHorizontal: 14 }, tabletLayout && { minWidth: 172, minHeight: 42, paddingHorizontal: 10 }, narrowPhone && { position: "absolute", left: 8, right: 8, bottom: 3, minHeight: 30, paddingHorizontal: 8, flexDirection: "row", gap: 5 }]}>
+        <View style={[s.incomingOrderLamp, incomingHeldOrderCount > 0 && s.incomingOrderLampActive]} />
+        {narrowPhone ? <Text numberOfLines={1} style={s.incomingOrderAlertText}>{incomingOrderAlertTitle}{remoteHeldOrderCount > 0 ? ` · 電話 ${latestRemoteHeldOrder?.phoneNumber || "未提供"}（${remoteHeldOrderCount}）` : ` · ${incomingHeldOrderCount} 筆`}</Text> : <View style={{ flexShrink: 1 }}><Text numberOfLines={1} style={s.incomingOrderAlertTitle}>{incomingHeldOrderCount > 0 ? incomingOrderAlertTitle : "掃碼新單"}</Text><Text numberOfLines={1} style={s.incomingOrderAlertText}>{incomingHeldOrderCount > 0 ? incomingOrderAlertDetail : "目前沒有待處理訂單"}</Text></View>}
       </FeedbackPressable>
       <View style={{ minWidth: narrowPhone ? 72 : 140, alignItems: "flex-end", justifyContent: "center", marginLeft: 6, paddingRight: 16 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, marginBottom: 1 }}><View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: remoteHelperOnline ? C.green : "#E44C4C" }} /><Text style={{ color: "white", fontSize: narrowPhone ? 8 : 10, fontWeight: "800" }}>{remoteHelperOnline ? "遠端線上中" : "遠端未連線"}</Text></View>

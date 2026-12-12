@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildRemoteMenuSnapshot, isRemoteScanHeldOrder, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "./remote-order-sync";
-import type { Category, ModifierGroup, Product } from "./types";
+import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "./remote-order-sync";
+import { cartTotal, type Category, type ModifierGroup, type Product } from "./types";
 
 const categories: Category[] = [
   { id: "cat-late", name: "飲品", color: "blue", sort: 2 },
@@ -106,5 +106,58 @@ describe("遠端菜單與訂單同步", () => {
   it("拒絕缺桌號的內用單及不合法外部訂單識別碼", () => {
     expect(() => parseIncomingRemoteOrder(rawOrder("DINE_IN", [item("fixed")]))).toThrow("缺少 tableNumber");
     expect(() => parseIncomingRemoteOrder(rawOrder("REMOTE", [item("fixed")], { orderId: "../unsafe" }))).toThrow("orderId");
+  });
+
+  it("同電話遠端追加單合併至第一筆未結帳掛單，補載具並保存不重複的原始 ID", () => {
+    const choices = [{ groupId: "required", optionId: "mild" }];
+    const first = remoteOrderToHeldOrder(parseIncomingRemoteOrder(rawOrder("REMOTE", [item("fixed", choices)], {
+      orderId: "web-remote-1", phoneNumber: "0912000000",
+    })), state, "held-first", "2026-12-01T00:00:00.000Z");
+    const additional = remoteOrderToHeldOrder(parseIncomingRemoteOrder(rawOrder("REMOTE", [item("fixed", choices)], {
+      orderId: "web-remote-2", phoneNumber: "0912000000", carrierId: "AB123CD", note: "加辣",
+    })), state, "held-second", "2026-12-01T00:01:00.000Z");
+
+    const collidingAdditional = { ...additional, lines: additional.lines.map((line) => ({ ...line, id: first.lines[0]!.id })) };
+    const merged = mergeIncomingHeldOrder([first], collidingAdditional, "2026-12-01T00:02:00.000Z", () => "replacement-line");
+    expect(merged).toMatchObject({
+      id: "held-first", heldAt: "2026-12-01T00:02:00.000Z", remoteOrderId: "web-remote-1",
+      mergedOrderIds: ["web-remote-2"], carrierId: "/AB123CD", phoneNumber: "0912000000",
+    });
+    expect(merged?.lines).toHaveLength(2);
+    expect(merged?.lines[1]).toMatchObject({ id: "replacement-line", name: "[追加] 固定價商品", quantity: 1 });
+    expect(new Set(merged?.lines.map((line) => line.id)).size).toBe(2);
+    expect(merged ? cartTotal(merged.lines) : 0).toBe(160);
+    expect(merged?.note).toContain("加辣");
+    expect(getRemoteOrderIds({ remoteOrderId: "web-remote-1", mergedOrderIds: ["web-remote-2", "web-remote-2"] }))
+      .toEqual(["web-remote-1", "web-remote-2"]);
+  });
+
+  it("同桌內用追加單合併，但不同桌號、不同電話、外帶或已通知掛單不合併", () => {
+    const choices = [{ groupId: "required", optionId: "mild" }];
+    const dineIn = (orderId: string, tableNumber: string) => remoteOrderToHeldOrder(
+      parseIncomingRemoteOrder(rawOrder("DINE_IN", [item("fixed", choices)], { orderId, tableNumber })),
+      state,
+      `held-${orderId}`,
+    );
+    const dineA1 = dineIn("dine-a1", "A1");
+    expect(mergeIncomingHeldOrder([dineA1], dineIn("dine-a1-add", "A1"), "2026-12-01T00:02:00.000Z", () => "line"))
+      .toMatchObject({ remoteOrderId: "dine-a1", mergedOrderIds: ["dine-a1-add"] });
+    expect(mergeIncomingHeldOrder([dineA1], dineIn("dine-a2", "A2"), "2026-12-01T00:02:00.000Z", () => "line"))
+      .toBeNull();
+
+    const remote = (orderId: string, phoneNumber: string, carrierId?: string) => remoteOrderToHeldOrder(
+      parseIncomingRemoteOrder(rawOrder("REMOTE", [item("fixed", choices)], { orderId, phoneNumber, ...(carrierId ? { carrierId } : {}) })),
+      state,
+      `held-${orderId}`,
+    );
+    const phoneOne = remote("phone-1", "0912000000", "AB123CD");
+    expect(mergeIncomingHeldOrder([phoneOne], remote("phone-2", "0912000001"), "2026-12-01T00:02:00.000Z", () => "line"))
+      .toBeNull();
+    expect(mergeIncomingHeldOrder([phoneOne], remote("phone-3", "0912000000", "CD456EF"), "2026-12-01T00:02:00.000Z", () => "line"))
+      .toBeNull();
+    expect(mergeIncomingHeldOrder([{ ...phoneOne, readyNotifiedAt: "2026-12-01T00:00:00.000Z" }], remote("phone-4", "0912000000"), "2026-12-01T00:02:00.000Z", () => "line"))
+      .toBeNull();
+    expect(mergeIncomingHeldOrder([phoneOne], dineIn("not-remote", "A1"), "2026-12-01T00:02:00.000Z", () => "line"))
+      .toBeNull();
   });
 });

@@ -194,3 +194,80 @@ export function remoteOrderToHeldOrder(
 export function isRemoteScanHeldOrder(order: Pick<HeldOrder, "sourceType" | "remoteOrderId">): boolean {
   return order.sourceType === "remote" || (!order.sourceType && Boolean(order.remoteOrderId));
 }
+
+export function getRemoteOrderIds(order: { remoteOrderId?: string; mergedOrderIds?: readonly string[] }): string[] {
+  return [...new Set([order.remoteOrderId, ...(order.mergedOrderIds ?? [])].filter((id): id is string => Boolean(id)))];
+}
+
+function normalizedCarrierId(value?: string): string {
+  return value?.trim().toUpperCase() ?? "";
+}
+
+/** Merge an incoming shared-folder order into the first eligible, unnotified held order. */
+export function mergeIncomingHeldOrder(
+  heldOrders: readonly HeldOrder[],
+  incoming: HeldOrder,
+  mergedAt: string,
+  createLineId: () => string,
+): HeldOrder | null {
+  if (!incoming.remoteOrderId || !incoming.sourceType) return null;
+  const incomingPhone = incoming.phoneNumber?.trim() ?? "";
+  const incomingTable = incoming.tableName?.trim() ?? "";
+
+  for (const existing of heldOrders) {
+    if (!existing.remoteOrderId || existing.readyNotifiedAt) continue;
+    const sameRemotePhone = incoming.sourceType === "remote"
+      && isRemoteScanHeldOrder(existing)
+      && Boolean(incomingPhone)
+      && incomingPhone === (existing.phoneNumber?.trim() ?? "");
+    const sameDineInTable = incoming.sourceType === "dine_in"
+      && existing.sourceType === "dine_in"
+      && incoming.mode === "內用"
+      && existing.mode === "內用"
+      && Boolean(incomingTable)
+      && incomingTable === (existing.tableName?.trim() ?? "");
+    if (!sameRemotePhone && !sameDineInTable) continue;
+
+    const existingCarrier = normalizedCarrierId(existing.carrierId);
+    const incomingCarrier = normalizedCarrierId(incoming.carrierId);
+    if (existingCarrier && incomingCarrier && existingCarrier !== incomingCarrier) continue;
+
+    const usedLineIds = new Set(existing.lines.map((line) => line.id));
+    const appendedLines = incoming.lines.map((line) => {
+      let id = line.id;
+      if (usedLineIds.has(id)) {
+        let attempts = 0;
+        do {
+          id = createLineId();
+          attempts += 1;
+          if (attempts > 100) throw new Error("追加訂單品項識別碼重複，無法安全合併。");
+        } while (!id || usedLineIds.has(id));
+      }
+      usedLineIds.add(id);
+      return {
+        ...line,
+        id,
+        name: line.name.startsWith("[追加]") ? line.name : `[追加] ${line.name}`,
+        choices: line.choices.map((choice) => ({ ...choice })),
+      };
+    });
+    const allIds = [...new Set([...getRemoteOrderIds(existing), ...getRemoteOrderIds(incoming)])];
+    const mergedOrderIds = allIds.filter((id) => id !== existing.remoteOrderId);
+    const appendedNote = incoming.note.trim()
+      ? `【追加訂單 ${incoming.remoteOrderId}】${incoming.note.trim()}`
+      : "";
+    const note = [existing.note.trim(), appendedNote].filter(Boolean).join("\n");
+
+    return {
+      ...existing,
+      heldAt: mergedAt,
+      ...(existing.carrierId || !incoming.carrierId ? {} : { carrierId: incoming.carrierId }),
+      ...(existing.customerName || !incoming.customerName ? {} : { customerName: incoming.customerName }),
+      ...(existing.pickupTime || !incoming.pickupTime ? {} : { pickupTime: incoming.pickupTime }),
+      mergedOrderIds,
+      note,
+      lines: [...existing.lines, ...appendedLines],
+    };
+  }
+  return null;
+}

@@ -312,6 +312,25 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.heldOrders).toEqual(state.heldOrders);
   });
 
+  it("round-trips merged shared-folder order IDs and carrier metadata on held and settled orders", () => {
+    const state = structuredClone(seedState);
+    const createdAt = "2026-12-05T00:00:00.000Z";
+    state.heldOrders = [{
+      id: "held-remote-1", heldAt: createdAt, mode: "外帶", phoneNumber: "0912345678",
+      sourceType: "remote", carrierId: "/AB123CD", remoteOrderId: "remote-1", mergedOrderIds: ["remote-2", "remote-3"],
+      note: "", lines: [{ id: "held-line", productId: "item-1", name: "拿鐵", unitPrice: 70, quantity: 2, choices: [] }],
+    }];
+    state.orders = [{
+      id: "sale-remote-1", number: "T001", createdAt, mode: "外帶", sourceType: "remote",
+      carrierId: "/AB123CD", remoteOrderId: "remote-1", mergedOrderIds: ["remote-2", "remote-3"],
+      lines: [], subtotal: 0, payments: [], received: 0, change: 0, note: "",
+    }];
+
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.heldOrders).toEqual(state.heldOrders);
+    expect(parsed.state.orders).toEqual(state.orders);
+  });
+
   it("round-trips order-note groups and the disabled checkout chooser preference", () => {
     const state = structuredClone(seedState);
     state.orderNoteGroups = [{ id: "utensils", name: "餐具份數", multi: true, maxSelect: 2, options: [{ id: "one", name: "餐具 1 份" }, { id: "two", name: "餐具 2 份" }] }];
