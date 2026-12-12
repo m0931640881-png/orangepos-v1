@@ -3,10 +3,12 @@ import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import { isDuplicateRemoteOrderDirectoryName, safDisplayName } from "./remote-order-directory-utils";
 import { isRemoteHelperStatusFresh } from "./remote-helper-status";
+import { parseHelperMenuSnapshot, type HelperMenuSnapshot } from "./remote-order-sync";
 
 export const REMOTE_ORDER_DIRECTORY_KEY = "orangepos_remote_order_directory_uri_v1";
 export const REMOTE_ORDER_ENABLED_KEY = "orangepos_remote_order_sync_enabled_v1";
 const MAX_INCOMING_JSON_BYTES = 1_000_000;
+const MAX_HELPER_MENU_JSON_BYTES = 1_000_000;
 const MIME_JSON = "application/json";
 
 export type IncomingJsonFile = { uri: string; name: string; content: string };
@@ -226,6 +228,47 @@ export async function writeRemoteSharedJson(directoryUri: string, fileName: stri
 export async function exportRemoteMenuSnapshot(value: unknown): Promise<void> {
   const root = await boundRoot();
   await writeRemoteSharedJson(root, "menu_sync.json", value);
+}
+
+/** Reads a bounded SAF document twice and accepts only the same URI/content on both reads. */
+export async function readRemoteMenuSyncFile(): Promise<string | null> {
+  const root = await getRemoteOrderDirectoryUri();
+  if (!root) return null;
+  assertAndroidSafUri(root);
+  const fileUri = await findFile(root, "menu_sync.json");
+  if (!fileUri) return null;
+  const readBounded = async (uri: string): Promise<string | null> => {
+    const info = await FileSystem.getInfoAsync(uri);
+    if (!info.exists || info.isDirectory) return null;
+    if (typeof info.size === "number" && info.size > MAX_HELPER_MENU_JSON_BYTES) {
+      throw new Error("helper 菜單快照超過 1 MB 安全上限，未讀取。");
+    }
+    const content = await FileSystem.StorageAccessFramework.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 });
+    if (content.length > MAX_HELPER_MENU_JSON_BYTES || new TextEncoder().encode(content).length > MAX_HELPER_MENU_JSON_BYTES) {
+      throw new Error("helper 菜單快照超過 1 MB 安全上限，未讀取。");
+    }
+    return content;
+  };
+  const first = await readBounded(fileUri);
+  if (first === null) return null;
+  const currentUri = await findFile(root, "menu_sync.json");
+  if (currentUri !== fileUri) throw new Error("helper 菜單快照正在更新，將於下一輪重新讀取。");
+  const second = await readBounded(currentUri);
+  if (second === null || first !== second) throw new Error("helper 菜單快照讀取期間內容有變動，將於下一輪重新讀取。");
+  return second;
+}
+
+/** Convenience reader that rejects malformed or non-helper documents rather than signaling deletion. */
+export async function readHelperMenuSnapshot(): Promise<HelperMenuSnapshot | null> {
+  const content = await readRemoteMenuSyncFile();
+  if (content === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return null;
+  }
+  return parseHelperMenuSnapshot(parsed);
 }
 
 export async function listIncomingRemoteOrderFiles(): Promise<IncomingJsonFile[]> {

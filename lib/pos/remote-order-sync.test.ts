@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseIncomingRemoteOrder, remoteOrderToHeldOrder } from "./remote-order-sync";
-import { cartTotal, type Category, type ModifierGroup, type Product } from "./types";
+import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "./remote-order-sync";
+import { cartTotal, emptyPosState, type Category, type ModifierGroup, type Product } from "./types";
 
 const categories: Category[] = [
   { id: "cat-late", name: "飲品", color: "blue", sort: 2 },
@@ -33,6 +33,70 @@ describe("遠端菜單與訂單同步", () => {
     expect(snapshot.products[1]).toMatchObject({ id: "variable", isVariablePrice: true, active: false });
     expect(snapshot.modifierGroups[1]).toMatchObject({ id: "extras", maxSelect: 2 });
     expect(snapshot.tables).toEqual(["A1", "A2", "B1"]);
+  });
+
+  it("只解析完整且由 helper 更新的實際 menu snapshot schema", () => {
+    const snapshot = { ...buildRemoteMenuSnapshot(state, "2026-12-01T00:00:00.000Z"), updatedBy: "helper" };
+    const parsed = parseHelperMenuSnapshot(snapshot);
+    expect(parsed).toMatchObject({ updatedBy: "helper", modifierGroups: groups });
+    expect(parsed?.categories.map(({ id }) => id)).toEqual(["cat-first", "cat-late"]);
+    expect(parseHelperMenuSnapshot({ ...snapshot, updatedBy: "pos" })).toBeNull();
+    expect(parseHelperMenuSnapshot({ ...snapshot, modifierGroups: undefined })).toBeNull();
+    expect(parseHelperMenuSnapshot({ ...snapshot, schemaVersion: 2 })).toBeNull();
+  });
+
+  it("拒絕重複或空 ID、無效關聯與不一致的商品內嵌群組", () => {
+    const snapshot = { ...buildRemoteMenuSnapshot(state, "2026-12-01T00:00:00.000Z"), updatedBy: "helper" };
+    expect(parseHelperMenuSnapshot({ ...snapshot, categories: [...snapshot.categories, snapshot.categories[0]] })).toBeNull();
+    expect(parseHelperMenuSnapshot({ ...snapshot, products: snapshot.products.map((product) => product.id === "fixed" ? { ...product, categoryId: "missing" } : product) })).toBeNull();
+    expect(parseHelperMenuSnapshot({ ...snapshot, products: snapshot.products.map((product) => product.id === "fixed" ? { ...product, modifierGroupIds: ["missing"] } : product) })).toBeNull();
+    expect(parseHelperMenuSnapshot({ ...snapshot, modifierGroups: snapshot.modifierGroups.map((group) => group.id === "required" ? { ...group, options: [{ id: "", name: "壞選項", price: 0 }] } : group) })).toBeNull();
+  });
+
+  it("全量替換遠端菜單但保留同 ID 商品本機欄位及其餘 POS 狀態", () => {
+    const localProducts: Product[] = [
+      { ...products[0]!, imageUri: "file://local.jpg", kitchenPrinterIds: ["kitchen-1"] },
+      products[1]!,
+    ];
+    const localState = { ...emptyPosState, ...state, products: localProducts };
+    const remoteMenu = buildRemoteMenuSnapshot({
+      categories: [{ id: "remote-category", name: "新分類", color: "green", sort: 1 }],
+      products: [{ ...products[0]!, name: "遠端商品名", categoryId: "remote-category", groupIds: ["remote-group"] }],
+      groups: [{ id: "remote-group", name: "新群組", required: false, multi: true, options: [{ id: "remote-option", name: "新選項", price: 5 }] }],
+      tables: ["REMOTE-TABLE"],
+    }, "2026-12-02T00:00:00.000Z");
+    const parsed = parseHelperMenuSnapshot({ ...remoteMenu, updatedBy: "helper" });
+    expect(parsed).not.toBeNull();
+    const reconciled = reconcileHelperMenuSnapshot(localState, parsed!);
+
+    expect(reconciled.categories.map(({ id }) => id)).toEqual(["remote-category"]);
+    expect(reconciled.products).toHaveLength(1);
+    expect(reconciled.products[0]).toMatchObject({
+      id: "fixed", name: "遠端商品名", categoryId: "remote-category", groupIds: ["remote-group"],
+      imageUri: "file://local.jpg", kitchenPrinterIds: ["kitchen-1"],
+    });
+    expect(reconciled.groups.map(({ id }) => id)).toEqual(["remote-group"]);
+    expect(reconciled.tables).toBe(localState.tables);
+    expect(reconciled.orders).toBe(localState.orders);
+  });
+
+  it("只在三個完整空集合明確存在時將菜單清空", () => {
+    const emptySnapshot = parseHelperMenuSnapshot({
+      format: "orangepos.remote-menu", schemaVersion: 1, updatedBy: "helper",
+      generatedAt: "2026-12-01T00:00:00.000Z", categories: [], products: [], modifierGroups: [],
+    });
+    expect(emptySnapshot).not.toBeNull();
+    const localState = { ...emptyPosState, ...state };
+    const reconciled = reconcileHelperMenuSnapshot(localState, emptySnapshot!);
+    expect(reconciled.categories).toEqual([]);
+    expect(reconciled.products).toEqual([]);
+    expect(reconciled.groups).toEqual([]);
+    expect(reconciled.tables).toBe(localState.tables);
+    expect(parseHelperMenuSnapshot({
+      format: "orangepos.remote-menu", schemaVersion: 1, updatedBy: "helper",
+      generatedAt: "2026-12-01T00:00:00.000Z", categories: [], products: [],
+    })).toBeNull();
+    expect(parseHelperMenuSnapshot("not JSON")).toBeNull();
   });
 
   it.each([

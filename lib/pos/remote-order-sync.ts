@@ -19,7 +19,188 @@ export type IncomingRemoteOrder = {
   items: IncomingOrderItem[];
 };
 
+export type RemoteMenuOption = { id: string; name: string; price: number };
+export type RemoteMenuModifierGroup = {
+  id: string;
+  name: string;
+  required: boolean;
+  multi: boolean;
+  maxSelect: number | null;
+  options: RemoteMenuOption[];
+};
+export type HelperMenuSnapshot = {
+  format: "orangepos.remote-menu";
+  schemaVersion: 1;
+  updatedBy: "helper";
+  generatedAt: string;
+  categories: Category[];
+  products: Array<{
+    id: string;
+    name: string;
+    subtitle: string;
+    categoryId: string;
+    price: number;
+    isVariablePrice: boolean;
+    active: boolean;
+    modifierGroupIds: string[];
+    modifierGroups: RemoteMenuModifierGroup[];
+  }>;
+  modifierGroups: RemoteMenuModifierGroup[];
+  tables?: string[];
+};
+export type RemoteMenuSnapshot = HelperMenuSnapshot;
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isNonEmptyId = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= 200;
+const isNonEmptyText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const isNonNegativeSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+function parseRemoteMenuModifierGroup(value: unknown): RemoteMenuModifierGroup | null {
+  if (!isRecord(value) || !isNonEmptyId(value.id) || !isNonEmptyText(value.name)
+    || typeof value.required !== "boolean" || typeof value.multi !== "boolean"
+    || !(value.maxSelect === null || (Number.isSafeInteger(value.maxSelect) && (value.maxSelect as number) > 0))
+    || !Array.isArray(value.options)) return null;
+  const optionIds = new Set<string>();
+  const options: RemoteMenuOption[] = [];
+  for (const option of value.options) {
+    if (!isRecord(option) || !isNonEmptyId(option.id) || optionIds.has(option.id)
+      || !isNonEmptyText(option.name) || !isNonNegativeSafeInteger(option.price)) return null;
+    optionIds.add(option.id);
+    options.push({ id: option.id, name: option.name, price: option.price });
+  }
+  return {
+    id: value.id,
+    name: value.name,
+    required: value.required,
+    multi: value.multi,
+    maxSelect: value.maxSelect as number | null,
+    options,
+  };
+}
+
+function sameRemoteMenuGroup(left: RemoteMenuModifierGroup, right: RemoteMenuModifierGroup): boolean {
+  return left.id === right.id && left.name === right.name && left.required === right.required
+    && left.multi === right.multi && left.maxSelect === right.maxSelect
+    && left.options.length === right.options.length
+    && left.options.every((option, index) => {
+      const other = right.options[index];
+      return option.id === other?.id && option.name === other.name && option.price === other.price;
+    });
+}
+
+/** Returns null for any incomplete, unsupported, inconsistent, or non-helper snapshot. */
+export function parseHelperMenuSnapshot(input: unknown): RemoteMenuSnapshot | null {
+  if (!isRecord(input) || input.updatedBy !== "helper" || input.format !== "orangepos.remote-menu"
+    || input.schemaVersion !== 1 || typeof input.generatedAt !== "string"
+    || !input.generatedAt.trim() || Number.isNaN(Date.parse(input.generatedAt))
+    || !Array.isArray(input.categories) || !Array.isArray(input.products) || !Array.isArray(input.modifierGroups)) return null;
+
+  const categories: Category[] = [];
+  const categoryIds = new Set<string>();
+  for (const value of input.categories) {
+    if (!isRecord(value) || !isNonEmptyId(value.id) || categoryIds.has(value.id)
+      || !isNonEmptyText(value.name) || !isNonEmptyText(value.color) || !Number.isSafeInteger(value.sort)) return null;
+    categoryIds.add(value.id);
+    categories.push({ id: value.id, name: value.name, color: value.color, sort: value.sort as number });
+  }
+
+  const modifierGroups: RemoteMenuModifierGroup[] = [];
+  const groupById = new Map<string, RemoteMenuModifierGroup>();
+  for (const value of input.modifierGroups) {
+    const group = parseRemoteMenuModifierGroup(value);
+    if (!group || groupById.has(group.id)) return null;
+    groupById.set(group.id, group);
+    modifierGroups.push(group);
+  }
+
+  const products: HelperMenuSnapshot["products"] = [];
+  const productIds = new Set<string>();
+  for (const value of input.products) {
+    if (!isRecord(value) || !isNonEmptyId(value.id) || productIds.has(value.id)
+      || !isNonEmptyText(value.name) || typeof value.subtitle !== "string"
+      || !isNonEmptyId(value.categoryId) || !categoryIds.has(value.categoryId)
+      || !isNonNegativeSafeInteger(value.price) || typeof value.isVariablePrice !== "boolean"
+      || typeof value.active !== "boolean" || !Array.isArray(value.modifierGroupIds)
+      || !Array.isArray(value.modifierGroups)) return null;
+
+    const remoteGroupIds = value.modifierGroupIds as unknown[];
+    const groupIds = new Set<string>();
+    for (const id of remoteGroupIds) {
+      if (!isNonEmptyId(id) || groupIds.has(id) || !groupById.has(id)) return null;
+      groupIds.add(id);
+    }
+    const embeddedGroups: RemoteMenuModifierGroup[] = [];
+    for (const embeddedValue of value.modifierGroups) {
+      const embedded = parseRemoteMenuModifierGroup(embeddedValue);
+      const canonical = embedded ? groupById.get(embedded.id) : undefined;
+      if (!embedded || !canonical || !sameRemoteMenuGroup(embedded, canonical)) return null;
+      embeddedGroups.push(embedded);
+    }
+    if (embeddedGroups.length !== remoteGroupIds.length
+      || embeddedGroups.some((group, index) => group.id !== remoteGroupIds[index])) return null;
+
+    productIds.add(value.id);
+    products.push({
+      id: value.id,
+      name: value.name,
+      subtitle: value.subtitle,
+      categoryId: value.categoryId,
+      price: value.price,
+      isVariablePrice: value.isVariablePrice,
+      active: value.active,
+      modifierGroupIds: [...remoteGroupIds] as string[],
+      modifierGroups: embeddedGroups,
+    });
+  }
+
+  let tables: string[] | undefined;
+  if (input.tables !== undefined) {
+    if (!Array.isArray(input.tables) || input.tables.some((table) => !isNonEmptyText(table))) return null;
+    tables = [...input.tables] as string[];
+  }
+  return {
+    format: "orangepos.remote-menu",
+    schemaVersion: 1,
+    updatedBy: "helper",
+    generatedAt: input.generatedAt,
+    categories,
+    products,
+    modifierGroups,
+    ...(tables === undefined ? {} : { tables }),
+  };
+}
+
+/** Replaces the remotely-owned menu collections while retaining local-only product fields and all other POS state. */
+export function reconcileHelperMenuSnapshot(state: PosState, snapshot: RemoteMenuSnapshot): PosState {
+  const localProducts = new Map(state.products.map((product) => [product.id, product]));
+  return {
+    ...state,
+    categories: snapshot.categories.map((category) => ({ ...category })),
+    products: snapshot.products.map((remoteProduct) => {
+      const local = localProducts.get(remoteProduct.id);
+      return {
+        ...(local ?? {}),
+        id: remoteProduct.id,
+        name: remoteProduct.name,
+        subtitle: remoteProduct.subtitle,
+        price: remoteProduct.price,
+        categoryId: remoteProduct.categoryId,
+        groupIds: [...remoteProduct.modifierGroupIds],
+        active: remoteProduct.active,
+        isVariablePrice: remoteProduct.isVariablePrice,
+      };
+    }),
+    groups: snapshot.modifierGroups.map((group) => ({
+      id: group.id,
+      name: group.name,
+      required: group.required,
+      multi: group.multi,
+      ...(group.maxSelect === null ? {} : { maxSelect: group.maxSelect }),
+      options: group.options.map((option) => ({ ...option })),
+    })),
+  };
+}
+
 const safeText = (value: unknown, label: string, maximum: number, optional = false): string | undefined => {
   if (value === undefined || value === null || value === "") {
     if (optional) return undefined;

@@ -4,6 +4,7 @@ export type ModifierGroup = { id: string; name: string; required: boolean; multi
 export type OrderNoteOption = { id: string; name: string };
 export type OrderNoteGroup = { id: string; name: string; multi: boolean; maxSelect?: number; options: OrderNoteOption[] };
 export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean };
+export type ScanOrderAlertSoundMode = "voice1" | "voice2" | "doorbell" | "kitchen";
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[]; gifted?: boolean; baseUnitPrice?: number };
 export type HeldOrder = { id: string; heldAt: string; mode: DiningMode; tableName?: string; phoneNumber?: string; customerName?: string; pickupTime?: string; sourceType?: "dine_in" | "takeout" | "remote"; carrierId?: string; remoteOrderId?: string; mergedOrderIds?: string[]; readyNotifiedAt?: string; note: string; lines: CartLine[] };
@@ -459,6 +460,8 @@ export type PosState = {
   pickupTicketAutoPrint?: boolean;
   /** Persistent local preference; new QR/incoming order alert sound defaults to enabled. */
   scanOrderAlertSoundEnabled?: boolean;
+  /** Persisted voice/tone selection for incoming scan orders. */
+  scanOrderAlertSoundMode?: ScanOrderAlertSoundMode;
   /** Local checkout-only preference; false preserves pickup tickets for dine-in by default. */
   skipDineInPickupTicket?: boolean;
   /** Local checkout-only preference; false preserves TSPL product labels for dine-in by default. */
@@ -861,6 +864,7 @@ export function normalizePosState(state: PosState): PosState {
     autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
     scanOrderAlertSoundEnabled: legacy.scanOrderAlertSoundEnabled !== false,
+    scanOrderAlertSoundMode: typeof legacy.scanOrderAlertSoundMode === "string" && ["voice1", "voice2", "doorbell", "kitchen"].includes(legacy.scanOrderAlertSoundMode) ? legacy.scanOrderAlertSoundMode as ScanOrderAlertSoundMode : "voice1",
     skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
     skipDineInProductLabels: legacy.skipDineInProductLabels === true,
     autoOpenCashDrawer: legacy.autoOpenCashDrawer !== false,
@@ -897,6 +901,7 @@ export const emptyPosState: PosState = {
   autoPrintReceipt: true,
   pickupTicketAutoPrint: true,
   scanOrderAlertSoundEnabled: true,
+  scanOrderAlertSoundMode: "voice1",
   skipDineInPickupTicket: false,
   skipDineInProductLabels: false,
   autoOpenCashDrawer: true,

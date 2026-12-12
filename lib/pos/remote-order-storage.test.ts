@@ -157,6 +157,61 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     await expect(isRemoteHelperOnline(Date.parse("2026-12-11T08:00:16.000Z"))).resolves.toBe(false);
   });
 
+  it("以 SAF 雙讀一致性回傳完整 menu_sync.json 字串，且不初始化或建立目錄", async () => {
+    const menuUri = childUri("menu_sync.json");
+    const completeJson = JSON.stringify({
+      format: "orangepos.remote-menu", schemaVersion: 1, updatedBy: "helper",
+      generatedAt: "2026-12-11T08:00:00.000Z", categories: [], products: [], modifierGroups: [],
+    });
+    mocks.directories.set(mocks.rootUri, [menuUri]);
+    mocks.files.set(menuUri, completeJson);
+    const { readRemoteMenuSyncFile } = await import("./remote-order-storage");
+
+    await expect(readRemoteMenuSyncFile()).resolves.toBe(completeJson);
+    expect(mocks.readAsStringAsync).toHaveBeenCalledTimes(2);
+    expect(mocks.readAsStringAsync).toHaveBeenCalledWith(menuUri, { encoding: "utf8" });
+    expect(mocks.makeDirectoryAsync).not.toHaveBeenCalled();
+  });
+
+  it("helper 正在改寫快照時拒絕套用讀取期間變動的內容", async () => {
+    const menuUri = childUri("menu_sync.json");
+    mocks.directories.set(mocks.rootUri, [menuUri]);
+    mocks.files.set(menuUri, "first read");
+    mocks.readAsStringAsync.mockResolvedValueOnce("first read").mockResolvedValueOnce("partial second read");
+    const { readRemoteMenuSyncFile } = await import("./remote-order-storage");
+
+    await expect(readRemoteMenuSyncFile()).rejects.toThrow("內容有變動");
+  });
+
+  it("menu_sync.json 缺檔時回傳 null，不作清空且不建立目錄", async () => {
+    const { readRemoteMenuSyncFile } = await import("./remote-order-storage");
+
+    await expect(readRemoteMenuSyncFile()).resolves.toBeNull();
+    expect(mocks.readAsStringAsync).not.toHaveBeenCalled();
+    expect(mocks.makeDirectoryAsync).not.toHaveBeenCalled();
+  });
+
+  it("依 SAF metadata 超過 1 MB 上限時拒絕讀取", async () => {
+    const menuUri = childUri("menu_sync.json");
+    mocks.directories.set(mocks.rootUri, [menuUri]);
+    mocks.files.set(menuUri, "{}");
+    mocks.getInfoAsync.mockResolvedValueOnce({ exists: true, isDirectory: false, size: 1_000_001 });
+    const { readRemoteMenuSyncFile } = await import("./remote-order-storage");
+
+    await expect(readRemoteMenuSyncFile()).rejects.toThrow("1 MB 安全上限");
+    expect(mocks.readAsStringAsync).not.toHaveBeenCalled();
+  });
+
+  it("SAF 讀回尚未寫完的 JSON 仍只回傳原始內容，由 parser 拒絕而不當成刪除", async () => {
+    const menuUri = childUri("menu_sync.json");
+    mocks.directories.set(mocks.rootUri, [menuUri]);
+    mocks.files.set(menuUri, '{"updatedBy":"helper","categories":');
+    const { readRemoteMenuSyncFile, readHelperMenuSnapshot } = await import("./remote-order-storage");
+
+    await expect(readRemoteMenuSyncFile()).resolves.toBe('{"updatedBy":"helper","categories":');
+    await expect(readHelperMenuSnapshot()).resolves.toBeNull();
+  });
+
   it("共享目錄輸出時刪除舊日期備份／CSV，再寫入今日雙檔，保留其他內容", async () => {
     const oldJson = childUri("OrangePOS_全機備份_20261210.json");
     const oldCsv = childUri("OrangePOS_營業報表明細_20261210.csv");

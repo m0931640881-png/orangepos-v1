@@ -1,7 +1,7 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import { playNewOrderTone } from "@/modules/orangepos-tone/src";
-import type { HeldOrder, Order } from "./types";
+import { playNewOrderAlert } from "@/modules/orangepos-tone/src";
+import type { HeldOrder, Order, ScanOrderAlertSoundMode } from "./types";
 
 export const QR_ORDER_NOTIFICATION_CHANNEL = "qr-new-orders-v2";
 
@@ -34,14 +34,18 @@ function orderAlertTrigger(): Notifications.SchedulableNotificationTriggerInput 
 }
 
 function notificationSoundEnabled(soundEnabled: boolean): boolean | "default" {
-  // Android audio is played immediately through the native ToneGenerator to avoid a duplicate OS ding.
+  // Android audio is played immediately through the native module to avoid a duplicate OS ding.
   return Platform.OS === "android" ? false : soundEnabled ? "default" : false;
 }
 
-export async function notifyNewQrOrder(order: Order, soundEnabled = true): Promise<void> {
+export async function notifyNewQrOrder(
+  order: Order,
+  soundEnabled = true,
+  soundMode: ScanOrderAlertSoundMode = "voice1",
+): Promise<void> {
   if (Platform.OS === "web") return;
   await prepareQrOrderAlertChannel();
-  if (soundEnabled && Platform.OS === "android") playNewOrderTone();
+  if (soundEnabled && Platform.OS === "android") playNewOrderAlert(soundMode);
   const detail = order.tableName ? `${order.tableName} · ` : "";
   await Notifications.scheduleNotificationAsync({
     content: {
@@ -57,10 +61,11 @@ export async function notifyNewQrOrder(order: Order, soundEnabled = true): Promi
 export async function notifyNewIncomingHeldOrder(
   order: Pick<HeldOrder, "id" | "remoteOrderId" | "mode" | "tableName" | "phoneNumber" | "pickupTime">,
   soundEnabled = true,
+  soundMode: ScanOrderAlertSoundMode = "voice1",
 ): Promise<void> {
   if (Platform.OS === "web") return;
   await prepareQrOrderAlertChannel();
-  if (soundEnabled && Platform.OS === "android") playNewOrderTone();
+  if (soundEnabled && Platform.OS === "android") playNewOrderAlert(soundMode);
   const context = order.mode === "內用"
     ? `內用${order.tableName ? ` · ${order.tableName}` : ""}`
     : order.mode === "電話"
@@ -78,6 +83,6 @@ export async function notifyNewIncomingHeldOrder(
   });
 }
 
-export function playOrderAlertTestTone(): boolean {
-  return playNewOrderTone();
+export function playOrderAlertTestTone(mode: ScanOrderAlertSoundMode = "voice1"): boolean {
+  return playNewOrderAlert(mode);
 }

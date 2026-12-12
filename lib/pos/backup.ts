@@ -397,6 +397,7 @@ const stateSchema = z.object({
   autoPrintReceipt: z.boolean().optional(),
   pickupTicketAutoPrint: z.boolean().optional(),
   scanOrderAlertSoundEnabled: z.boolean().optional(),
+  scanOrderAlertSoundMode: z.enum(["voice1", "voice2", "doorbell", "kitchen"]).optional(),
   skipDineInPickupTicket: z.boolean().optional(),
   skipDineInProductLabels: z.boolean().optional(),
   autoOpenCashDrawer: z.boolean().optional(),

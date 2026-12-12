@@ -87,6 +87,22 @@ describe("POS local JSON backup", () => {
     expect(parsePosBackup(JSON.stringify(legacy)).state.autoPrintReceipt).toBe(true);
   });
 
+  it("保存四種掃碼新單提示模式，並讓缺少模式的舊備份預設為 voice1", () => {
+    for (const scanOrderAlertSoundMode of ["voice1", "voice2", "doorbell", "kitchen"] as const) {
+      const state = structuredClone(seedState);
+      state.scanOrderAlertSoundMode = scanOrderAlertSoundMode;
+      expect(parsePosBackup(serializePosBackup(state, {})).state.scanOrderAlertSoundMode).toBe(scanOrderAlertSoundMode);
+    }
+
+    const legacy = createBackup();
+    legacy.version = 38;
+    delete legacy.state.scanOrderAlertSoundMode;
+    expect(parsePosBackup(JSON.stringify(legacy)).state.scanOrderAlertSoundMode).toBe("voice1");
+
+    legacy.state.scanOrderAlertSoundMode = "unsupported";
+    expect(() => parsePosBackup(JSON.stringify(legacy))).toThrow("備份欄位或圖片資料不完整");
+  });
+
   it("reads v20 printer state for compatibility, migrates e-invoice settings, and discards device/drawer data", () => {
     const backup = createBackup();
     backup.version = 20;
