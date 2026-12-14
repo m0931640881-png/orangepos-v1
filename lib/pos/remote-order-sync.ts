@@ -4,7 +4,8 @@ import { sanitizeMobileCarrierInput, validateMobileCarrierCode } from "./einvoic
 
 export type RemoteOrderType = "DINE_IN" | "TAKEOUT" | "REMOTE";
 export type IncomingSourceType = "dine_in" | "takeout" | "remote";
-export type IncomingOrderChoice = { groupId: string; optionId: string; quantity: number };
+export const EXTERNAL_TEXT_MODIFIER_GROUP_ID = "__external_text_modifier__";
+export type IncomingOrderChoice = { groupId: string; optionId: string; quantity: number; externalText?: string };
 export type IncomingOrderItem = { productId: string; quantity: number; unitPrice?: number; choices: IncomingOrderChoice[] };
 export type IncomingRemoteOrder = {
   orderId: string;
@@ -410,15 +411,24 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
     if (!productId || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000) throw new Error(`第 ${index + 1} 項商品數量或 ID 無效。`);
     const unitPrice = value.unitPrice === undefined ? undefined : Number(value.unitPrice);
     if (unitPrice !== undefined && (!Number.isSafeInteger(unitPrice) || unitPrice < 0 || unitPrice > 100_000_000)) throw new Error(`第 ${index + 1} 項商品時價無效。`);
-    const rawChoices = Array.isArray(value.choices) ? value.choices : Array.isArray(value.customizations) ? value.customizations : [];
+    const rawChoices = Array.isArray(value.choices) && value.choices.length > 0 ? value.choices
+      : Array.isArray(value.customizations) && value.customizations.length > 0 ? value.customizations
+        : Array.isArray(value.modifiers) ? value.modifiers : [];
     if (rawChoices.length > 100) throw new Error(`第 ${index + 1} 項商品客製化數量過多。`);
     const choices = rawChoices.map((choice, choiceIndex): IncomingOrderChoice => {
+      if (typeof choice === "string") {
+        const externalText = safeText(choice, `第 ${index + 1} 項商品第 ${choiceIndex + 1} 個客製化`, 200);
+        if (!externalText) throw new Error(`第 ${index + 1} 項商品第 ${choiceIndex + 1} 個客製化不可為空。`);
+        return { groupId: EXTERNAL_TEXT_MODIFIER_GROUP_ID, optionId: `external-text-${choiceIndex + 1}`, quantity: 1, externalText };
+      }
       if (!isRecord(choice)) throw new Error(`第 ${index + 1} 項商品第 ${choiceIndex + 1} 個客製化格式錯誤。`);
       const groupId = safeText(choice.groupId, "客製化 groupId", 120);
       const optionId = safeText(choice.optionId, "客製化 optionId", 120);
       const choiceQuantity = choice.quantity === undefined ? 1 : Number(choice.quantity);
       if (!groupId || !optionId || !Number.isSafeInteger(choiceQuantity) || choiceQuantity < 1 || choiceQuantity > 99) throw new Error(`第 ${index + 1} 項商品客製化數量或 ID 無效。`);
-      return { groupId, optionId, quantity: choiceQuantity };
+      const externalText = choice.externalText === undefined ? undefined : safeText(choice.externalText, "外部客製文字", 200);
+      if (choice.externalText !== undefined && !externalText) throw new Error("外部客製文字不可為空。");
+      return { groupId, optionId, quantity: choiceQuantity, ...(externalText ? { externalText } : {}) };
     });
     return { productId, quantity, ...(unitPrice === undefined ? {} : { unitPrice }), choices };
   });
@@ -472,6 +482,7 @@ export function remoteOrderToHeldOrder(
     const applicableGroups = new Set(product.groupIds);
     const selectedByGroup = new Map<string, IncomingOrderChoice[]>();
     for (const choice of item.choices) {
+      if (choice.externalText !== undefined) continue;
       if (!applicableGroups.has(choice.groupId)) throw new Error(`商品「${product.name}」沒有客製化群組 ${choice.groupId}。`);
       const group = groups.get(choice.groupId);
       if (!group) throw new Error(`找不到客製化群組 ${choice.groupId}。`);
@@ -483,15 +494,26 @@ export function remoteOrderToHeldOrder(
       if (!group) continue;
       const selected = selectedByGroup.get(groupId) ?? [];
       const selectedQuantity = selected.reduce((sum, choice) => sum + choice.quantity, 0);
-      if (group.required && selectedQuantity === 0) throw new Error(`商品「${product.name}」缺少必選客製項目「${group.name}」。`);
       if (!group.multi && selectedQuantity > 1) throw new Error(`客製化「${group.name}」不允許多選。`);
       const maximum = normalizeModifierMaxSelect(group.maxSelect);
       if (group.multi && maximum !== undefined && selectedQuantity > maximum) throw new Error(`客製化「${group.name}」超過限選 ${maximum} 項。`);
     }
     const choices: Choice[] = item.choices.map((choice) => {
+      if (choice.externalText !== undefined) {
+        return {
+          groupId: EXTERNAL_TEXT_MODIFIER_GROUP_ID,
+          groupName: "",
+          optionId: choice.optionId,
+          optionName: choice.externalText,
+          unitPrice: 0,
+          quantity: choice.quantity,
+          displayText: choice.externalText,
+        };
+      }
       const group = groups.get(choice.groupId)!;
       const option = group.options.find((candidate) => candidate.id === choice.optionId)!;
-      return { groupId: group.id, groupName: group.name, optionId: option.id, optionName: option.name, unitPrice: option.price, quantity: choice.quantity };
+      return { groupId: group.id, groupName: group.name, optionId: option.id, optionName: option.name, unitPrice: option.price, quantity: choice.quantity,
+        ...(choice.externalText ? { displayText: choice.externalText } : {}) };
     });
     const baseUnitPrice = product.isVariablePrice ? item.unitPrice : product.price;
     if (baseUnitPrice === undefined) throw new Error(`商品「${product.name}」為時價商品，但外部訂單未提供 unitPrice。`);

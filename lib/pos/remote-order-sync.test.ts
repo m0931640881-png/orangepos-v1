@@ -175,6 +175,15 @@ describe("遠端菜單與訂單同步", () => {
     expect(held.lines[0]?.choices[1]).toMatchObject({ optionId: "egg", quantity: 2, unitPrice: 10 });
   });
 
+  it("接受 incoming_orders 的純字串 modifiers，即使未映射到本機必選群組也保存原文", () => {
+    const remote = parseIncomingRemoteOrder(rawOrder("TAKEOUT", [item("fixed", [], { modifiers: ["甜度：無糖", "冰塊：去冰"] })]));
+    const held = remoteOrderToHeldOrder(remote, state, "held-text-modifiers");
+    expect(held.lines[0]?.choices).toMatchObject([
+      { groupId: "__external_text_modifier__", groupName: "", optionName: "甜度：無糖", displayText: "甜度：無糖", unitPrice: 0 },
+      { groupId: "__external_text_modifier__", groupName: "", optionName: "冰塊：去冰", displayText: "冰塊：去冰", unitPrice: 0 },
+    ]);
+  });
+
   it("只允許時價商品從外部指定合法 unitPrice", () => {
     const withoutPrice = parseIncomingRemoteOrder(rawOrder("REMOTE", [item("variable")]));
     expect(() => remoteOrderToHeldOrder(withoutPrice, state, "held-v")).toThrow("時價商品");
@@ -182,12 +191,12 @@ describe("遠端菜單與訂單同步", () => {
     expect(remoteOrderToHeldOrder(withPrice, state, "held-v").lines[0]?.unitPrice).toBe(135);
   });
 
-  it("拒絕不存在商品/客製化 ID、非適用群組、缺必選與超過限選", () => {
+  it("拒絕不存在商品/客製化 ID、非適用群組與超過限選，但外部匯入免卡必選", () => {
     const parse = (entry: unknown) => parseIncomingRemoteOrder(rawOrder("TAKEOUT", [entry]));
     expect(() => remoteOrderToHeldOrder(parse(item("missing")), state, "held-x")).toThrow("不存在於本機菜單");
     expect(() => remoteOrderToHeldOrder(parse(item("fixed", [{ groupId: "required", optionId: "deleted" }])), state, "held-x")).toThrow("客製化選項");
     expect(() => remoteOrderToHeldOrder(parse(item("fixed", [{ groupId: "other", optionId: "mild" }])), state, "held-x")).toThrow("沒有客製化群組");
-    expect(() => remoteOrderToHeldOrder(parse(item("fixed")), state, "held-x")).toThrow("缺少必選客製項目");
+    expect(remoteOrderToHeldOrder(parse(item("fixed")), state, "held-no-required").lines[0]?.choices).toEqual([]);
     expect(() => remoteOrderToHeldOrder(parse(item("fixed", [
       { groupId: "required", optionId: "mild" },
       { groupId: "extras", optionId: "egg", quantity: 2 },

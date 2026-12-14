@@ -411,7 +411,7 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
           {sortOrderLinesByCategory(selectedOrder.lines, products, categories).map((line, index) => <View key={`${line.id}-${index}`} style={styles.receiptLine}>
             <View style={styles.receiptLineInfo}>
               <Text style={styles.receiptProduct}>{line.name} × {line.quantity}{returnedQuantity(selectedOrder, line.id) > 0 ? ` · 已退 ${returnedQuantity(selectedOrder, line.id)}` : ""}</Text>
-              {line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.receiptChoice}>{choice.groupName}：{choice.optionName}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}
+              {line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.receiptChoice}>{choice.displayText ?? (choice.groupName ? `${choice.groupName}：${choice.optionName}` : choice.optionName)}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}
             </View>
             <Text style={styles.receiptAmount}>{money(lineTotal(line))}</Text>
           </View>)}
@@ -439,7 +439,7 @@ export function SalesDocuments({ categories, emailGroups, einvoiceAuthorized, pr
           const remaining = remainingReturnQuantity(selectedOrder, line.id);
           return <View key={`${line.id}-${index}`} style={styles.itemDetailBlock}>
             <View style={styles.detailLine}>
-              <View style={styles.lineInfo}><Text style={styles.productName}>{line.name} × {line.quantity}</Text>{line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.choiceText}>{choice.groupName}：{choice.optionName}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}</View>
+              <View style={styles.lineInfo}><Text style={styles.productName}>{line.name} × {line.quantity}</Text>{line.choices.map((choice, choiceIndex) => <Text key={`${choice.optionId}-${choiceIndex}`} style={styles.choiceText}>{choice.displayText ?? (choice.groupName ? `${choice.groupName}：${choice.optionName}` : choice.optionName)}{choice.quantity > 1 ? ` × ${choice.quantity}` : ""}</Text>)}</View>
               <Text style={styles.lineAmount}>{money(lineTotal(line))}</Text>
             </View>
             {returned > 0 ? <Text style={styles.returnedText}>已退回 {returned}／{line.quantity}</Text> : null}

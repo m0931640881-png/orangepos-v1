@@ -18,6 +18,7 @@ const choiceSchema = z.object({
   optionName: z.string(),
   unitPrice: amount,
   quantity: z.number().int().positive(),
+  displayText: z.string().max(200).optional(),
 }).strict();
 const lineSchema = z.object({
   id,

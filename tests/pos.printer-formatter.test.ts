@@ -90,6 +90,24 @@ describe("共用印表機 formatter", () => {
     expect(noNoteReceipt).not.toContain("整單備註：");
   });
 
+  it("收據與廚房單皆完整列印外部 modifiers displayText", () => {
+    const job = {
+      ...baseJob,
+      lines: [{
+        ...baseJob.lines[0]!,
+        choices: [{
+          ...baseJob.lines[0]!.choices[0]!,
+          optionName: "無糖",
+          displayText: "甜度：無糖",
+        }],
+      }],
+    };
+    const receipt = formatPrinterJob(job);
+    const kitchen = formatPrinterJob({ ...job, printFullOrder: false });
+    expect(receipt).toContain("甜度：無糖");
+    expect(kitchen).toContain("甜度：無糖");
+  });
+
   it("僅反結帳工作在收據與廚房單最上方顯示標記，收據金額以負數呈現", () => {
     const reversalJob = { ...baseJob, isReversal: true };
     const reversalReceipt = formatPrinterJob(reversalJob);

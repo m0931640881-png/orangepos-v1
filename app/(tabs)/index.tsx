@@ -100,7 +100,7 @@ import { QrOrderingPanel, type QrOrderingStatus } from "@/components/pos/QrOrder
 import { AuditLogPanel } from "@/components/pos/AuditLogPanel";
 import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettingsModal";
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
-import { buildRemoteMenuSnapshot, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
+import { buildRemoteMenuSnapshot, EXTERNAL_TEXT_MODIFIER_GROUP_ID, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
 import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingMenuFiles, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
 import { buildLanMenuSyncSnapshot, parseLanIncomingOrder, parseLanMenuSyncSnapshot, reconcileLanMenu, type ParsedLanMenu } from "@/lib/pos/lan-sync-schema";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
@@ -1188,7 +1188,7 @@ export default function HomeScreen() {
   const openProduct = (p: Product, line?: CartLine) => {
     const allowedGroupIds = new Set(productModifierGroups(p).map((group) => group.id));
     const baseUnitPrice = line ? line.baseUnitPrice ?? line.unitPrice : p.price;
-    setProductTarget(p); setEditingLineId(line?.id ?? null); setDraftChoices(line ? line.choices.filter((choice) => allowedGroupIds.has(choice.groupId)) : []); setDraftUnitPrice(p.isVariablePrice ? (line ? String(baseUnitPrice) : "") : String(baseUnitPrice)); setDraftGifted(line?.gifted === true); setDraftPriceError(""); show("modifier");
+    setProductTarget(p); setEditingLineId(line?.id ?? null); setDraftChoices(line ? line.choices.filter((choice) => allowedGroupIds.has(choice.groupId) || choice.groupId === EXTERNAL_TEXT_MODIFIER_GROUP_ID) : []); setDraftUnitPrice(p.isVariablePrice ? (line ? String(baseUnitPrice) : "") : String(baseUnitPrice)); setDraftGifted(line?.gifted === true); setDraftPriceError(""); show("modifier");
   };
   const toggleChoice = (group: ModifierGroup, optionId: string) => {
     const option = group.options.find(o => o.id === optionId); if (!option) return;

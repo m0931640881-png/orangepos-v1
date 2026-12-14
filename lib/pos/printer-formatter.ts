@@ -312,6 +312,7 @@ function formatChoice(
   choice: PrinterBatchJob["lines"][number]["choices"][number],
   includeAmount: boolean,
 ): string {
+  if (choice.displayText) return cleanText(choice.displayText);
   const rawName = cleanText(choice.optionName);
   const embeddedAmount = rawName.match(/\s*\(\s*\+?\s*(?:NT\$|\$|＄)?\s*[\d,]+(?:\.\d+)?\s*\)/i)?.[0] ?? "";
   const name = stripChoiceAmount(rawName);

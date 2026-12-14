@@ -180,17 +180,19 @@ export function parseLanIncomingOrder(input: unknown, state: Pick<PosState, "pro
     const product = products.get(entry.itemId);
     if (!product) throw new Error(`商品 ${entry.itemId} 不存在於本機菜單，訂單未匯入。`);
     const choices = (entry.modifiers as string[]).map((modifier) => {
-      const separator = modifier.indexOf(":");
-      const maybeGroupId = separator >= 0 ? modifier.slice(0, separator) : undefined;
-      const maybeOptionId = separator >= 0 ? modifier.slice(separator + 1) : modifier;
+      const separator = /[:：]/.exec(modifier)?.index ?? -1;
+      const maybeGroupId = separator >= 0 ? modifier.slice(0, separator).trim() : undefined;
+      const maybeOptionId = separator >= 0 ? modifier.slice(separator + 1).trim() : modifier.trim();
       const matches = product.groupIds.flatMap((groupId) => {
         const group = state.groups.find((candidate) => candidate.id === groupId);
         if (!group) return [];
         const option = group.options.find((candidate) => candidate.id === maybeOptionId || candidate.name === maybeOptionId);
-        return option && (!maybeGroupId || maybeGroupId === groupId) ? [{ groupId, optionId: option.id, quantity: 1 }] : [];
+        return option && (!maybeGroupId || maybeGroupId === groupId || maybeGroupId === group.name)
+          ? [{ groupId, optionId: option.id, quantity: 1, externalText: modifier }]
+          : [];
       });
-      if (matches.length !== 1) throw new Error(`商品「${product.name}」的客製化「${modifier}」無法唯一對應本機群組。`);
-      return matches[0]!;
+      // Keep unrecognized external modifiers as display-only text instead of rejecting the order.
+      return matches.length === 1 ? matches[0]! : modifier;
     });
     return { productId: entry.itemId, quantity: entry.quantity, unitPrice: entry.unitPrice, choices };
   });

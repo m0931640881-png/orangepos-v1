@@ -167,7 +167,7 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
                     <View key={line.id} style={styles.splitLine}>
                       <View style={styles.splitLineDetails}>
                         <Text numberOfLines={1} style={styles.splitLineName}>{line.name}　原數量 {line.quantity}</Text>
-                        {!!line.choices.length && <Text numberOfLines={2} style={styles.note}>{line.choices.map((choice) => `${choice.optionName}${choice.quantity > 1 ? ` ×${choice.quantity}` : ""}`).join("、")}</Text>}
+                        {!!line.choices.length && <Text numberOfLines={2} style={styles.note}>{line.choices.map((choice) => `${choice.displayText ?? choice.optionName}${choice.quantity > 1 ? ` ×${choice.quantity}` : ""}`).join("、")}</Text>}
                         <Text style={styles.splitCount}>移出 {moved}　·　留在原單 {line.quantity - moved}</Text>
                       </View>
                       <View style={styles.quantityControl}>

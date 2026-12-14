@@ -50,10 +50,15 @@ describe("POS LAN unified schema", () => {
     } as typeof emptyPosState;
     const order = parseLanIncomingOrder({
       id: "lan-1", orderType: "dine_in", tableNumber: "A1", createdAt: 1_800_000_000_000, totalAmount: 90, note: "少飯",
-      items: [{ itemId: "p1", name: "飯", quantity: 1, unitPrice: 90, subtotal: 90, modifiers: ["微辣"] }],
+      items: [{ itemId: "p1", name: "飯", quantity: 1, unitPrice: 90, subtotal: 90, modifiers: ["辣度：微辣"] }],
       ignored: "not used",
     }, state);
-    expect(order).toMatchObject({ orderId: "lan-1", orderType: "DINE_IN", sourceType: "dine_in", tableNumber: "A1", items: [{ productId: "p1", choices: [{ groupId: "g1", optionId: "o1" }] }] });
+    expect(order).toMatchObject({ orderId: "lan-1", orderType: "DINE_IN", sourceType: "dine_in", tableNumber: "A1", items: [{ productId: "p1", choices: [{ groupId: "g1", optionId: "o1", externalText: "辣度：微辣" }] }] });
+    const unmatched = parseLanIncomingOrder({
+      id: "lan-free-text", orderType: "takeout", createdAt: 1_800_000_000_000, totalAmount: 90, note: "",
+      items: [{ itemId: "p1", name: "飯", quantity: 1, unitPrice: 90, subtotal: 90, modifiers: ["甜度:無糖"] }],
+    }, state);
+    expect(unmatched.items[0]?.choices).toMatchObject([{ groupId: "__external_text_modifier__", externalText: "甜度:無糖" }]);
     expect(() => parseLanIncomingOrder({ id: "bad", orderType: "other", createdAt: 1, totalAmount: 0, note: "", items: [] }, state)).toThrow("指定 JSON");
   });
 });
