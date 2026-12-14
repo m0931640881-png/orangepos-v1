@@ -10,7 +10,7 @@ export async function startRemoteOrderBackgroundPolling(_run: () => Promise<void
 
 export async function startLanOrderBackgroundService(
   _handlers: LanOrderServerHandlers,
-  _port = 8765,
+  _port = 8899,
 ): Promise<LanOrderServerHandle> {
   throw new Error("背景掃碼點餐前景服務只支援 Android 收銀平板；iOS 不會啟動區網伺服器。");
 }

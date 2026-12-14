@@ -1,6 +1,6 @@
 import BackgroundService from "react-native-background-actions";
 import { startLanOrderServer } from "./lan-order-server";
-import type { LanOrderServerHandle, LanOrderServerHandlers } from "./lan-order-server.types";
+import { LAN_ORDER_PORT, type LanOrderServerHandle, type LanOrderServerHandlers } from "./lan-order-server.types";
 
 const BACKGROUND_INTERVAL_MS = 2000;
 const delay = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
@@ -61,7 +61,7 @@ export function startRemoteOrderBackgroundPolling(run: () => Promise<void>): Pro
 
 export async function startLanOrderBackgroundService(
   handlers: LanOrderServerHandlers,
-  port = 8765,
+  port = LAN_ORDER_PORT,
 ): Promise<LanOrderServerHandle> {
   const server = await startLanOrderServer(handlers, port);
   let releaseRunner: (() => Promise<void>) | null = null;

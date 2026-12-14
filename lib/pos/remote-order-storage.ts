@@ -110,6 +110,7 @@ async function initializeRemoteOrderRoot(rootUri: string): Promise<void> {
   const initialize = (async () => {
     await removeEmptyDuplicateDirectories(rootUri);
     await ensureDirectory(rootUri, "incoming_orders");
+    await ensureDirectory(rootUri, "incoming_menus");
     await ensureDirectory(rootUri, "ready_orders");
     initializedRoots.add(rootUri);
   })();
@@ -155,7 +156,7 @@ async function boundRoot(): Promise<string> {
   return uri;
 }
 
-export async function ensureRemoteOrderChildDirectory(name: "incoming_orders" | "ready_orders"): Promise<string> {
+export async function ensureRemoteOrderChildDirectory(name: "incoming_orders" | "incoming_menus" | "ready_orders"): Promise<string> {
   const root = await boundRoot();
   await initializeRemoteOrderRoot(root);
   return ensureDirectory(root, name);
@@ -283,6 +284,23 @@ export async function listIncomingRemoteOrderFiles(): Promise<IncomingJsonFile[]
     if (typeof info.size === "number" && info.size > MAX_INCOMING_JSON_BYTES) throw new Error(`外部訂單 ${name} 超過 1 MB 安全上限，未讀取。`);
     const content = await FileSystem.StorageAccessFramework.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 });
     if (new TextEncoder().encode(content).length > MAX_INCOMING_JSON_BYTES) throw new Error(`外部訂單 ${name} 超過 1 MB 安全上限，未讀取。`);
+    files.push({ uri, name, content });
+  }
+  return files.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function listIncomingMenuFiles(): Promise<IncomingJsonFile[]> {
+  const directoryUri = await ensureRemoteOrderChildDirectory("incoming_menus");
+  const children = await FileSystem.StorageAccessFramework.readDirectoryAsync(directoryUri);
+  const files: IncomingJsonFile[] = [];
+  for (const uri of children) {
+    const name = safDisplayName(uri);
+    if (!/^menu_.*\.json$/i.test(name)) continue;
+    const info = await FileSystem.getInfoAsync(uri);
+    if (!info.exists || info.isDirectory) continue;
+    if (typeof info.size === "number" && info.size > MAX_HELPER_MENU_JSON_BYTES) throw new Error(`總部菜單 ${name} 超過 1 MB 安全上限，未讀取。`);
+    const content = await FileSystem.StorageAccessFramework.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 });
+    if (new TextEncoder().encode(content).length > MAX_HELPER_MENU_JSON_BYTES) throw new Error(`總部菜單 ${name} 超過 1 MB 安全上限，未讀取。`);
     files.push({ uri, name, content });
   }
   return files.sort((a, b) => a.name.localeCompare(b.name));

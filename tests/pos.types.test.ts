@@ -219,7 +219,7 @@ describe("舊版打印狀態移除與電子發票遷移", () => {
     expect(normalized).not.toHaveProperty("printerSettings");
     expect(normalized.cashDrawerCommandCount).toBe(4);
     expect(normalized).not.toHaveProperty("cashDrawerOperations");
-    expect(normalized.products[0]).not.toHaveProperty("printLabel");
+    expect(normalized.products[0]?.printLabel).toBe(true);
   });
 
   it("非法舊開箱計數正規化為零", () => {

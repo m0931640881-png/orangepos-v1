@@ -18,8 +18,10 @@ describe("POS local JSON backup", () => {
   it("round-trips complete local POS state", () => {
     const state = structuredClone(seedState);
     state.groups[0] = { ...state.groups[0]!, maxSelect: 3 };
+    state.addons = [{ id: "addon-1", name: "加蛋", price: 15 }];
     const parsed = parsePosBackup(serializePosBackup(state, {}));
     expect(parsed.state).toEqual(state);
+    expect(parsed.state.addons).toEqual(state.addons);
     expect(parsed.state.groups[0]?.maxSelect).toBe(3);
     expect(parsed.format).toBe("orangepos-local-backup");
     expect(parsed.version).toBe(POS_BACKUP_VERSION);
@@ -124,14 +126,14 @@ describe("POS local JSON backup", () => {
     expect(restored.state).not.toHaveProperty("printerSettings");
     expect(restored.state.cashDrawerCommandCount).toBe(2);
     expect(restored.state).not.toHaveProperty("cashDrawerOperations");
-    expect(restored.state.products[0]).not.toHaveProperty("printLabel");
+    expect(restored.state.products[0]?.printLabel).toBe(true);
 
     const exported = JSON.parse(serializePosBackup(restored.state as unknown as PosState, {}));
     expect(exported.version).toBe(POS_BACKUP_VERSION);
     expect(exported.state).not.toHaveProperty("printerSettings");
     expect(exported.state.cashDrawerCommandCount).toBe(2);
     expect(exported.state).not.toHaveProperty("cashDrawerOperations");
-    expect(exported.state.products[0]).not.toHaveProperty("printLabel");
+    expect(exported.state.products[0].printLabel).toBe(true);
   });
 
   it("round-trips deleted employee state while retaining historical attendance records", () => {

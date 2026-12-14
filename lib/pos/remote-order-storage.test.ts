@@ -96,6 +96,7 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     const downloadUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload";
     mocks.directories.set(downloadUri, [mocks.rootUri]);
     addDirectory(mocks.rootUri, "incoming_orders");
+    addDirectory(mocks.rootUri, "incoming_menus");
     addDirectory(mocks.rootUri, "ready_orders");
     mocks.requestDirectoryPermissionsAsync.mockResolvedValue({ granted: true, directoryUri: downloadUri });
     const { bindRemoteOrderDirectory } = await import("./remote-order-storage");
@@ -108,6 +109,7 @@ describe("SAF 遠端訂單資料夾初始化", () => {
 
   it("先讀取既有精確名稱資料夾並快取，不呼叫 makeDirectoryAsync", async () => {
     const incomingUri = addDirectory(mocks.rootUri, "incoming_orders");
+    addDirectory(mocks.rootUri, "incoming_menus");
     addDirectory(mocks.rootUri, "ready_orders");
     const { ensureRemoteOrderChildDirectory } = await import("./remote-order-storage");
 
@@ -125,8 +127,9 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     ]);
     expect(incomingUri).toBe(childUri("incoming_orders"));
     expect(readyUri).toBe(childUri("ready_orders"));
-    expect(mocks.makeDirectoryAsync).toHaveBeenCalledTimes(2);
+    expect(mocks.makeDirectoryAsync).toHaveBeenCalledTimes(3);
     expect(mocks.makeDirectoryAsync).toHaveBeenCalledWith(mocks.rootUri, "incoming_orders");
+    expect(mocks.makeDirectoryAsync).toHaveBeenCalledWith(mocks.rootUri, "incoming_menus");
     expect(mocks.makeDirectoryAsync).toHaveBeenCalledWith(mocks.rootUri, "ready_orders");
   });
 

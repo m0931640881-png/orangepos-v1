@@ -3,6 +3,9 @@ import type { Order, PosState } from "./types";
 export type LanOrderServerHandlers = {
   getState: () => PosState | null;
   submitOrder: (payload: unknown) => Promise<Order>;
+  getMenuSync: () => unknown;
+  submitLanOrder: (payload: unknown) => Promise<{ orderId: string; heldOrderId: string }>;
+  submitIncomingMenu: (payload: unknown) => Promise<{ updateId?: string; pendingCount: number }>;
 };
 
 export type LanOrderServerHandle = {
@@ -10,7 +13,7 @@ export type LanOrderServerHandle = {
   close: () => Promise<void>;
 };
 
-export const LAN_ORDER_PORT = 8765;
+export const LAN_ORDER_PORT = 8899;
 
 export function isPrivateLanIPv4(value: string): boolean {
   if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)) return false;

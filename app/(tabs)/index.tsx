@@ -101,7 +101,8 @@ import { AuditLogPanel } from "@/components/pos/AuditLogPanel";
 import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettingsModal";
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
 import { buildRemoteMenuSnapshot, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
-import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
+import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingMenuFiles, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
+import { buildLanMenuSyncSnapshot, parseLanIncomingOrder, parseLanMenuSyncSnapshot, reconcileLanMenu, type ParsedLanMenu } from "@/lib/pos/lan-sync-schema";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
 import { composeOrderNote, toggleOrderNoteOption, type OrderNoteSelections } from "@/lib/pos/order-notes";
 import { appendAuditEvent, createAuditEvent } from "@/lib/pos/audit";
@@ -112,6 +113,7 @@ import { encodePrinterPayload, printPrinterBatch, sendPrinterBytes, type Printer
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", gray: "#F0EFED", dark: "#292929" };
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+const stableContentKey = (value: string) => { let hash = 2166136261; for (let index = 0; index < value.length; index += 1) hash = Math.imul(hash ^ value.charCodeAt(index), 16777619); return (hash >>> 0).toString(36); };
 const E_INVOICE_PRODUCTION_PERMISSION_KEY = "orangepos_einvoice_production_issue_enabled";
 const E_INVOICE_REMINDER_PREFERENCES_KEY = "orangepos_einvoice_reminder_preferences_v1";
 const REMOTE_ORDER_RETRY_BASE_MS = 2_000;
@@ -123,7 +125,7 @@ const menuContentSignature = (menu: { categories: unknown[]; products: unknown[]
 
 type ManagementKind = "products" | "categories" | "modifiers" | "tables";
 type PendingOwnerApproval = { label: string; action: () => Promise<void>; resolve: () => void; reject: (error: Error) => void };
-type PendingMenuUpdate = { uri: string; name: string; content: string; updateId?: string; snapshot: RemoteMenuSnapshot };
+type PendingMenuUpdate = { uri: string; name: string; content: string; source: "saf" | "lan"; updateId?: string; snapshot: RemoteMenuSnapshot; parsedLan?: ParsedLanMenu };
 type Panel = "modifier" | "held-orders" | "checkout" | "order-note-checkout" | "order-notes" | "display" | "catalog" | ManagementKind | "orders" | "qr-orders" | "audit" | "account" | "staff" | "handover" | "einvoice" | "printers" | "product-settings" | "qr" | "product-form" | "category-form" | "group-form" | "table-form" | null;
 export default function HomeScreen() {
   const { width, height } = useWindowDimensions();
@@ -255,6 +257,9 @@ export default function HomeScreen() {
   const lanServerRef = useRef<LanOrderServerHandle | null>(null);
   const lanStartingRef = useRef(false);
   const qrSubmitQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lanIncomingOrderQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lanIncomingOrderHandlerRef = useRef<(payload: unknown) => Promise<{ orderId: string; heldOrderId: string }>>(async () => { throw new Error("POS 接單流程尚未就緒。"); });
+  const lanIncomingMenuHandlerRef = useRef<(payload: unknown) => Promise<{ updateId?: string; pendingCount: number }>>(async () => { throw new Error("POS 菜單流程尚未就緒。"); });
   const heldOrderOperationLockRef = useRef(false);
   const remoteOrderPollLockRef = useRef(false);
   const remoteOrderFilesInFlightRef = useRef(new Set<string>());
@@ -652,14 +657,14 @@ export default function HomeScreen() {
       if (!latest) return;
       const helperStatus = await syncHelperMenuSnapshot(remoteOrderDirectoryUri);
       if (helperStatus !== "none") return;
-      const snapshot = buildRemoteMenuSnapshot(latest);
-      const serialized = `${remoteOrderDirectoryUri}:${JSON.stringify([snapshot.categories, snapshot.products, snapshot.modifierGroups, snapshot.tables])}`;
+      const snapshot = buildLanMenuSyncSnapshot(latest);
+      const serialized = `${remoteOrderDirectoryUri}:${JSON.stringify([snapshot.updatedBy, snapshot.tables, snapshot.kitchenPrinters, snapshot.categories, snapshot.items, snapshot.modifierGroups, snapshot.addons])}`;
       if (remoteMenuLastSignatureRef.current === serialized) return;
       await exportRemoteMenuSnapshot(snapshot);
       remoteMenuLastSignatureRef.current = serialized;
       setRemoteOrderSyncNotice("");
     }).catch((error) => setRemoteOrderSyncNotice(`菜單背景匯出失敗：${error instanceof Error ? error.message : String(error)}`));
-  }, [data?.categories, data?.products, data?.groups, data?.tables, remoteOrderDirectoryUri, syncHelperMenuSnapshot]);
+  }, [data?.categories, data?.products, data?.groups, data?.tables, data?.printerProfiles, data?.addons, remoteOrderDirectoryUri, syncHelperMenuSnapshot]);
   useEffect(() => {
     if (!remoteOrderDirectoryUri || Platform.OS !== "android") return;
     let active = true;
@@ -1112,7 +1117,17 @@ export default function HomeScreen() {
       const notificationPermission = permission.granted ? permission : await Notifications.requestPermissionsAsync();
       if (!notificationPermission.granted) throw new Error("背景接單需要持續顯示通知；請在 Android 系統設定允許橘點 POS 通知後再啟動。");
       if (AppState.currentState !== "active") throw new Error("請回到 POS 前景後重新啟動背景接單服務。");
-      const server = await startLanOrderBackgroundService({ getState: () => dataRef.current, submitOrder: submitQrOrder }, LAN_ORDER_PORT);
+      const server = await startLanOrderBackgroundService({
+        getState: () => dataRef.current,
+        submitOrder: submitQrOrder,
+        getMenuSync: () => {
+          const latest = dataRef.current;
+          if (!latest) throw new Error("POS 本機菜單尚未就緒。");
+          return buildLanMenuSyncSnapshot(latest);
+        },
+        submitLanOrder: (payload) => lanIncomingOrderHandlerRef.current(payload),
+        submitIncomingMenu: (payload) => lanIncomingMenuHandlerRef.current(payload),
+      }, LAN_ORDER_PORT);
       if (!firebaseScanAllowed) {
         await server.close().catch(() => undefined);
         throw new Error("啟動期間總部關閉了本分店掃碼權限，已取消接單服務。");
@@ -1145,6 +1160,10 @@ export default function HomeScreen() {
     if (lanServerRef.current) void stopLanService("stopped");
     if (panel === "qr") setPanel(null);
   }, [firebaseScanAllowed, panel, stopLanService]);
+  useEffect(() => {
+    if (!data || !loggedInEmployeeId || !firebaseScanAllowed || !isLanOrderServerSupported || lanServerRef.current || lanStartingRef.current) return;
+    void startLanService();
+  }, [Boolean(data), loggedInEmployeeId, firebaseScanAllowed, startLanService]);
   const groupById = (id: string) => data?.groups.find(g => g.id === id);
   const productModifierGroups = (product: Product) =>
     getProductModifierGroups(product, data?.categories ?? [], data?.groups ?? []);
@@ -1336,6 +1355,34 @@ export default function HomeScreen() {
     dataRef.current = updated;
     commitData(updated);
   };
+  const createPendingMenuUpdate = (uri: string, name: string, content: string, source: "saf" | "lan", packet: unknown): PendingMenuUpdate => {
+    const authoritative = parseLanMenuSyncSnapshot(packet, true);
+    if (authoritative) {
+      const envelope = packet && typeof packet === "object" ? packet as Record<string, unknown> : {};
+      const updateId = typeof envelope.updateId === "string" ? envelope.updateId : typeof envelope.id === "string" ? envelope.id : undefined;
+      return { uri, name, content, source, snapshot: authoritative.snapshot, parsedLan: authoritative, ...(updateId ? { updateId } : {}) };
+    }
+    const legacy = parseIncomingMenuUpdate(packet);
+    if (!legacy) throw new Error("總部菜單缺少完整有效的統一欄位或相容 MENU_UPDATE 結構；來源檔保留供檢查。");
+    return { uri, name, content, source, snapshot: legacy.snapshot, ...(legacy.updateId ? { updateId: legacy.updateId } : {}) };
+  };
+  const stagePendingMenuUpdate = (pending: PendingMenuUpdate) => {
+    const existing = pendingMenuUpdatesByUriRef.current.get(pending.uri);
+    if (existing?.content === pending.content) return false;
+    pendingMenuUpdatesByUriRef.current.set(pending.uri, pending);
+    setPendingMenuUpdates([...pendingMenuUpdatesByUriRef.current.values()]);
+    const current = dataRef.current;
+    if (current?.scanOrderAlertSoundEnabled !== false && Platform.OS === "android") {
+      playOrderAlertTestTone(current?.scanOrderAlertSoundMode ?? "voice1");
+    }
+    return true;
+  };
+  lanIncomingMenuHandlerRef.current = async (payload) => {
+    const content = JSON.stringify(payload);
+    const pending = createPendingMenuUpdate(`lan:${stableContentKey(content)}`, "LAN 總部菜單", content, "lan", payload);
+    stagePendingMenuUpdate(pending);
+    return { ...(pending.updateId ? { updateId: pending.updateId } : {}), pendingCount: pendingMenuUpdatesByUriRef.current.size };
+  };
   const applyNextMenuUpdate = async () => {
     if (menuUpdateApplyBusy) return;
     const pending = pendingMenuUpdates[0];
@@ -1346,10 +1393,16 @@ export default function HomeScreen() {
     }
     setMenuUpdateApplyBusy(true);
     try {
-      const updated = reconcileHelperMenuSnapshot(current, pending.snapshot);
-      const updatedSnapshot = buildRemoteMenuSnapshot(updated);
-      const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${JSON.stringify([updatedSnapshot.categories, updatedSnapshot.products, updatedSnapshot.modifierGroups, updatedSnapshot.tables])}`;
+      const updated = pending.parsedLan
+        ? reconcileLanMenu(current, pending.parsedLan)
+        : reconcileHelperMenuSnapshot(current, pending.snapshot);
+      const updatedSnapshot = buildLanMenuSyncSnapshot(updated);
+      const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${JSON.stringify([updatedSnapshot.updatedBy, updatedSnapshot.tables, updatedSnapshot.kitchenPrinters, updatedSnapshot.categories, updatedSnapshot.items, updatedSnapshot.modifierGroups, updatedSnapshot.addons])}`;
       await saveLocalState(updated);
+      if (remoteOrderDirectoryUri && Platform.OS === "android") {
+        try { await exportRemoteMenuSnapshot(updatedSnapshot); }
+        catch (error) { setRemoteOrderSyncNotice(`總部菜單已保存；主機最新快照回寫稍後重試：${error instanceof Error ? error.message : String(error)}`); }
+      }
       // Mark before commitData so the menu export effect cannot echo this headquarters update back.
       remoteMenuLastSignatureRef.current = exportSignature;
       processedMenuUpdateFilesRef.current.set(pending.uri, pending.content);
@@ -1357,12 +1410,14 @@ export default function HomeScreen() {
       dataRef.current = updated;
       commitData(updated);
       setPendingMenuUpdates((previous) => previous.filter((item) => item.uri !== pending.uri));
-      try {
-        await deleteIncomingRemoteOrderFile(pending.uri);
-        failedRemoteOrderFileContentsRef.current.delete(pending.uri);
-        processedMenuUpdateFilesRef.current.delete(pending.uri);
-      } catch (error) {
-        setRemoteOrderSyncNotice(`新菜單已套用；暫存檔清理失敗，系統會重試刪除：${error instanceof Error ? error.message : String(error)}`);
+      if (pending.source === "saf") {
+        try {
+          await deleteIncomingRemoteOrderFile(pending.uri);
+          failedRemoteOrderFileContentsRef.current.delete(pending.uri);
+          processedMenuUpdateFilesRef.current.delete(pending.uri);
+        } catch (error) {
+          setRemoteOrderSyncNotice(`新菜單已套用；暫存檔清理失敗，系統會重試刪除：${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       if (pendingMenuUpdates.length > 1) {
         Alert.alert("新菜單已套用", `已更新 ${pending.snapshot.categories.length} 個分類、${pending.snapshot.products.length} 個商品與 ${pending.snapshot.modifierGroups.length} 個客製化群組。尚有 ${pendingMenuUpdates.length - 1} 份菜單等待確認。`);
@@ -1399,6 +1454,30 @@ export default function HomeScreen() {
         const helperStatus = await syncHelperMenuSnapshot(remoteOrderDirectoryUri);
         if (helperStatus === "invalid") setRemoteOrderSyncNotice("helper 菜單快照格式不完整或無效；本機菜單未變更，來源檔保留。");
       }
+      const menuFiles = await listIncomingMenuFiles();
+      for (const file of menuFiles) {
+        if (remoteOrderFilesInFlightRef.current.has(file.uri)) continue;
+        const previousFailure = failedRemoteOrderFileContentsRef.current.get(file.uri);
+        if (previousFailure?.content === file.content && Date.now() < previousFailure.retryAt) continue;
+        remoteOrderFilesInFlightRef.current.add(file.uri);
+        try {
+          if (processedMenuUpdateFilesRef.current.get(file.uri) === file.content) {
+            await deleteIncomingRemoteOrderFile(file.uri);
+            processedMenuUpdateFilesRef.current.delete(file.uri);
+            failedRemoteOrderFileContentsRef.current.delete(file.uri);
+            continue;
+          }
+          if (pendingMenuUpdatesByUriRef.current.get(file.uri)?.content === file.content) continue;
+          const packet: unknown = JSON.parse(file.content);
+          stagePendingMenuUpdate(createPendingMenuUpdate(file.uri, file.name, file.content, "saf", packet));
+          failedRemoteOrderFileContentsRef.current.delete(file.uri);
+        } catch (error) {
+          const prior = failedRemoteOrderFileContentsRef.current.get(file.uri);
+          const delayMs = Math.min(prior?.content === file.content ? prior.delayMs * 2 : REMOTE_ORDER_RETRY_BASE_MS, REMOTE_ORDER_RETRY_MAX_MS);
+          failedRemoteOrderFileContentsRef.current.set(file.uri, { content: file.content, delayMs, retryAt: Date.now() + delayMs });
+          setRemoteOrderSyncNotice(`總部菜單 ${file.name} 尚未加入確認佇列（來源檔保留）：${error instanceof Error ? error.message : String(error)}`);
+        } finally { remoteOrderFilesInFlightRef.current.delete(file.uri); }
+      }
       const files = await listIncomingRemoteOrderFiles();
       remoteOrderScanFailureRef.current = { retryAt: 0, delayMs: REMOTE_ORDER_RETRY_BASE_MS };
       for (const file of files) {
@@ -1409,7 +1488,7 @@ export default function HomeScreen() {
         remoteOrderFilesInFlightRef.current.add(file.uri);
         try {
           const packet: unknown = JSON.parse(file.content);
-          if (isIncomingMenuUpdateEnvelope(packet)) {
+          if (isIncomingMenuUpdateEnvelope(packet) || parseLanMenuSyncSnapshot(packet, true)) {
             const processedContent = processedMenuUpdateFilesRef.current.get(file.uri);
             if (processedContent === file.content) {
               try {
@@ -1422,22 +1501,9 @@ export default function HomeScreen() {
               continue;
             }
             if (pendingMenuUpdatesByUriRef.current.get(file.uri)?.content === file.content) continue;
-            const menuUpdate = parseIncomingMenuUpdate(packet);
-            if (!menuUpdate) throw new Error("MENU_UPDATE 包裹缺少完整有效的分類、商品或客製化群組；來源檔保留供檢查。");
-            const pending: PendingMenuUpdate = {
-              uri: file.uri,
-              name: file.name,
-              content: file.content,
-              snapshot: menuUpdate.snapshot,
-              ...(menuUpdate.updateId ? { updateId: menuUpdate.updateId } : {}),
-            };
-            pendingMenuUpdatesByUriRef.current.set(file.uri, pending);
-            setPendingMenuUpdates([...pendingMenuUpdatesByUriRef.current.values()]);
+            const pending = createPendingMenuUpdate(file.uri, file.name, file.content, "saf", packet);
+            stagePendingMenuUpdate(pending);
             failedRemoteOrderFileContentsRef.current.delete(file.uri);
-            const current = dataRef.current;
-            if (current?.scanOrderAlertSoundEnabled !== false && Platform.OS === "android") {
-              playOrderAlertTestTone(current?.scanOrderAlertSoundMode ?? "voice1");
-            }
             continue;
           }
           const parsed = parseIncomingRemoteOrder(packet);
@@ -1483,6 +1549,28 @@ export default function HomeScreen() {
     } finally { remoteOrderPollLockRef.current = false; }
   };
   remoteOrderScannerRef.current = scanIncomingRemoteOrders;
+  lanIncomingOrderHandlerRef.current = (payload) => {
+    const receive = async () => {
+      const current = dataRef.current;
+      if (!current) throw new Error("POS 本機菜單尚未就緒。");
+      const parsed = parseLanIncomingOrder(payload, current);
+      const existing = [...(current.heldOrders ?? []), ...current.orders].find((order) => getRemoteOrderIds(order).includes(parsed.orderId));
+      if (existing) return { orderId: parsed.orderId, heldOrderId: existing.id };
+      const incomingHeldOrder = remoteOrderToHeldOrder(parsed, current, uid());
+      const heldOrder = mergeIncomingHeldOrder(current.heldOrders ?? [], incomingHeldOrder, incomingHeldOrder.heldAt, uid) ?? incomingHeldOrder;
+      await persistHeldOrderRecord(heldOrder, false, true);
+      const enabledLabelPrinters = (current.printerProfiles ?? []).filter((profile) => profile.enabled !== false && getPrinterRole(profile) === "label");
+      if (enabledLabelPrinters.length > 0 && !(incomingHeldOrder.mode === "內用" && current.skipDineInProductLabels === true)) {
+        try { await reprintSalesOrder(heldOrderToPrintOrder(heldOrder), "label", true, (profile) => profile.enabled !== false && getPrinterRole(profile) === "label"); }
+        catch (error) { setPrinterSnackbar(`區網訂單已匯入；TSC 標籤列印未啟動：${error instanceof Error ? error.message : "請檢查標籤機品項分類設定"}`); }
+      }
+      await notifyNewIncomingHeldOrder(heldOrder, current.scanOrderAlertSoundEnabled !== false, current.scanOrderAlertSoundMode ?? "voice1").catch((error) => console.warn("區網新單聲音提醒未能播放：", error));
+      return { orderId: parsed.orderId, heldOrderId: heldOrder.id };
+    };
+    const queued = lanIncomingOrderQueueRef.current.then(receive, receive);
+    lanIncomingOrderQueueRef.current = queued.then(() => undefined, () => undefined);
+    return queued;
+  };
   const notifyHeldRemoteOrderReady = async (heldOrderId: string) => {
     const lockKey = `held:${heldOrderId}`;
     if (remoteReadyLocksRef.current.has(lockKey)) return;

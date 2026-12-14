@@ -323,8 +323,8 @@ export function reconcileHelperMenuSnapshot(state: PosState, snapshot: RemoteMen
         price: remoteProduct.price,
         categoryId: remoteProduct.categoryId,
         groupIds: [...remoteProduct.modifierGroupIds],
-        active: remoteProduct.active,
-        isVariablePrice: remoteProduct.isVariablePrice,
+        active: local ? local.active : remoteProduct.active,
+        isVariablePrice: local ? local.isVariablePrice : remoteProduct.isVariablePrice,
       };
     }),
     groups: snapshot.modifierGroups.map((group) => ({

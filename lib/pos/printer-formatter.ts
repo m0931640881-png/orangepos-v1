@@ -99,12 +99,6 @@ function wrapColumns(value: string, columns: number): string[] {
   return rows.length ? rows : [""];
 }
 
-function rightAlign(left: string, right: string, width: number): string {
-  const r = fitColumns(cleanText(right), width);
-  const l = fitColumns(cleanText(left), Math.max(0, width - displayWidth(r) - 1));
-  return `${l}${" ".repeat(Math.max(1, width - displayWidth(l) - displayWidth(r)))}${r}`;
-}
-
 function horizontalScale(size: EscPosFontSize): number {
   if (size === "doubleHeight") return 1;
   if (size === "doubleWidthHeight") return 2;
@@ -507,10 +501,20 @@ function formatEscPos(job: PrinterBatchJob): string {
       Math.floor(columns / horizontalScale(size)) - 1,
       Math.round((columnPositions.itemName + 2) * horizontalScale(columnPreset) / horizontalScale(size)),
     ));
-    const summaryLine = (left: string, right: string) => {
-      const summaryColumns = profile.paperWidth === 58 ? 32 : 48;
-      const text = rightAlign(left, right, summaryColumns);
-      lines.push(lineSpacingCommand("standard"), `${ESC}a\x00`, scaledLine(text, "standard"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+    const customizationSize = fontSizes.receipt.choices;
+    const summaryLeftPhysical = customizationStart(customizationSize) * horizontalScale(customizationSize);
+    const summaryRightPhysical = columnPositions.quantity * horizontalScale(columnPreset);
+    const summaryLine = (left: string, right: string, key: "amountSummary" | "paymentSummary") => {
+      const size = fontSizes.receipt[key];
+      const scale = horizontalScale(size);
+      const summaryColumns = Math.max(1, Math.floor(columns / scale));
+      const leftStart = Math.min(summaryColumns - 1, Math.floor(summaryLeftPhysical / scale));
+      const rightStart = Math.min(summaryColumns - 1, Math.floor(summaryRightPhysical / scale));
+      const rightColumn = Math.max(rightStart, leftStart + 1);
+      const fittedLeft = fitColumns(cleanText(left), Math.max(0, rightColumn - leftStart - 1));
+      const fittedRight = fitColumns(cleanText(right), Math.max(0, summaryColumns - rightColumn));
+      const text = `${" ".repeat(leftStart)}${fittedLeft}${" ".repeat(Math.max(1, rightColumn - leftStart - displayWidth(fittedLeft)))}${fittedRight}`;
+      lines.push(lineSpacingCommand(size), `${ESC}a\x00`, scaledLine(text, size, fontWeights.receipt[key] === "bold"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
     };
     if (visibility.receipt.header) {
       const size = fontSizes.receipt.header;
@@ -540,12 +544,12 @@ function formatEscPos(job: PrinterBatchJob): string {
         const discountLine = `原價 ${Math.round(job.order.subtotal ?? (job.order.totalAmount + (job.order.discountAmount ?? 0)))} 折讓 -${Math.round(job.order.discountAmount ?? 0)}`;
         rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : width), "standard");
       }
-      summaryLine(`應收：${Math.round(job.order.totalAmount) * (job.isReversal ? -1 : 1)}`, `總數：${totalCount}`);
+      summaryLine(`應收：${Math.round(job.order.totalAmount) * (job.isReversal ? -1 : 1)}`, `總數：${totalCount}`, "amountSummary");
     }
     if (visibility.receipt.paymentSummary) {
       if (job.order.p2pOrder) line("線上訂單", "left", "standard");
       else if (job.order.precheckout) line("付款：尚未結帳", "left", "standard");
-      else summaryLine(`實收：${Math.round(job.order.received) * (job.isReversal ? -1 : 1)}`, `找零：${Math.round(job.order.change) * (job.isReversal ? -1 : 1)}`);
+      else summaryLine(`實收：${Math.round(job.order.received) * (job.isReversal ? -1 : 1)}`, `找零：${Math.round(job.order.change) * (job.isReversal ? -1 : 1)}`, "paymentSummary");
     }
     if (visibility.receipt.note && note) {
       const size = fontSizes.receipt.note;

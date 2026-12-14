@@ -1,9 +1,10 @@
 export type Category = { id: string; name: string; color: string; sort: number };
 export type Option = { id: string; name: string; price: number };
+export type Addon = { id: string; name: string; price: number };
 export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; maxSelect?: number; options: Option[] };
 export type OrderNoteOption = { id: string; name: string };
 export type OrderNoteGroup = { id: string; name: string; multi: boolean; maxSelect?: number; options: OrderNoteOption[] };
-export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean };
+export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean; printLabel?: boolean };
 export type ScanOrderAlertSoundMode = "voice1" | "voice2" | "doorbell" | "kitchen";
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[]; gifted?: boolean; baseUnitPrice?: number };
@@ -421,6 +422,8 @@ export type PosState = {
   categories: Category[];
   products: Product[];
   groups: ModifierGroup[];
+  /** Optional HQ/helper add-on dictionary retained for cross-device menu interchange. */
+  addons?: Addon[];
   /** Plain-text order-level note choices; array order is the display and print order. */
   orderNoteGroups?: OrderNoteGroup[];
   /** Opens the order-note chooser before checkout; missing legacy value defaults to enabled. */
@@ -795,9 +798,15 @@ export function normalizePosState(state: PosState): PosState {
   delete cleanState.cashDrawerOperations;
   const products = state.products.map((product) => {
     const cleanProduct = { ...product } as Product & Record<string, unknown>;
-    delete cleanProduct.printLabel;
     return cleanProduct;
   });
+  const addons = Array.isArray(legacy.addons) ? legacy.addons.slice(0, 1000).flatMap((entry): Addon[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const addon = entry as Record<string, unknown>;
+    return typeof addon.id === "string" && addon.id.trim() && typeof addon.name === "string" && addon.name.trim()
+      && Number.isSafeInteger(addon.price) && Number(addon.price) >= 0
+      ? [{ id: addon.id.trim().slice(0, 200), name: addon.name.trim().slice(0, 200), price: Number(addon.price) }] : [];
+  }) : [];
   const groups = state.emailGroups;
   const profile = state.merchantProfile;
   const display = state.productDisplay;
@@ -828,6 +837,7 @@ export function normalizePosState(state: PosState): PosState {
   return {
     ...cleanState,
     products,
+    addons,
     emailGroups: Array.isArray(groups) && groups.length === 2
       ? [String(groups[0] ?? ""), String(groups[1] ?? "")]
       : createDefaultEmailGroups(),
@@ -880,6 +890,7 @@ export const emptyPosState: PosState = {
   categories: [],
   products: [],
   groups: [],
+  addons: [],
   orderNoteGroups: [],
   checkoutOrderNotesEnabled: true,
   tables: [],

@@ -106,8 +106,8 @@ describe("共用印表機 formatter", () => {
     expect(ordinaryReceipt).toContain("應收：310");
   });
 
-  it("總數與找零摘要分別貼齊 58mm 32 格及 80mm 48 格最右邊線", () => {
-    for (const [paperWidth, expectedWidth] of [[58, 32], [80, 48]] as const) {
+  it("應收/實收起點對齊客製欄，總數/找零起點對齊數量欄且不超出紙寬", () => {
+    for (const [paperWidth, rightColumn, maxWidth, leftColumn] of [[58, 18, 32, 2], [80, 12, 21, 1]] as const) {
       const receipt = formatPrinterJob({
         ...baseJob,
         profile: { ...baseJob.profile, paperWidth },
@@ -119,11 +119,28 @@ describe("共用印表機 formatter", () => {
           .replace(/\x1b3./g, "")
           .replace(/\x1b[aEd]./g, "")
           .replace(/\x1d!.|\x1bE.|\x1b2/g, "");
-        expect(getPrinterDisplayWidth(visible)).toBe(expectedWidth);
+        const labelAt = visible.indexOf(row.includes("總數：") ? "總數：" : "找零：");
+        expect(getPrinterDisplayWidth(visible.slice(0, labelAt))).toBe(rightColumn);
+        expect(getPrinterDisplayWidth(visible)).toBeLessThanOrEqual(maxWidth);
       }
-      expect(summaryRows[0]).toContain("\x1d!\x00");
-      expect(summaryRows[1]).toContain("\x1d!\x00");
+      for (const row of summaryRows) {
+        const visible = row.replace(/\x1b3./g, "").replace(/\x1b[aEd]./g, "").replace(/\x1d!.|\x1bE.|\x1b2/g, "");
+        const label = row.includes("總數：") ? "應收：" : "實收：";
+        expect(getPrinterDisplayWidth(visible.slice(0, visible.indexOf(label)))).toBe(leftColumn);
+      }
     }
+  });
+
+  it("摘要字級改變時仍將起點換算至相同實體欄位座標", () => {
+    const sizes = createDefaultPrinterLineFontSizes(80);
+    sizes.receipt.amountSummary = "doubleHeight";
+    sizes.receipt.paymentSummary = "doubleHeight";
+    const receipt = formatPrinterJob({ ...baseJob, profile: { ...baseJob.profile, paperWidth: 80, lineFontSizes: sizes } });
+    const row = receipt.split("\n").find((value) => value.includes("總數："))!;
+    const visible = row.replace(/\x1b3./g, "").replace(/\x1b[aEd]./g, "").replace(/\x1d!.|\x1bE.|\x1b2/g, "");
+    expect(getPrinterDisplayWidth(visible.slice(0, visible.indexOf("總數：")))).toBe(24);
+    expect(getPrinterDisplayWidth(visible.slice(0, visible.indexOf("應收：")))).toBe(2);
+    expect(getPrinterDisplayWidth(visible)).toBeLessThanOrEqual(42);
   });
 
   it("已開立發票的客戶收據將發票資訊以標準小字放在收據最下方", () => {

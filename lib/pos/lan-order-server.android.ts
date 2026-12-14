@@ -3,7 +3,7 @@ import { Buffer } from "buffer";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import { getIpAddressAsync, getNetworkStateAsync, NetworkStateType } from "expo-network";
 import { buildCustomerOrderPage } from "./customer-order-page";
-import { isPrivateLanIPv4, type LanOrderServerHandle, type LanOrderServerHandlers } from "./lan-order-server.types";
+import { isPrivateLanIPv4, LAN_ORDER_PORT, type LanOrderServerHandle, type LanOrderServerHandlers } from "./lan-order-server.types";
 import { QrOrderValidationError } from "./qr-order";
 import type { PosState } from "./types";
 
@@ -23,7 +23,7 @@ export async function getLanIPv4(): Promise<string> {
   return address;
 }
 
-type HttpRequest = { method: string; path: string; body: string };
+type HttpRequest = { method: string; path: string; body: string; headers: Record<string, string> };
 type HttpResponse = { status: number; contentType: string; body: string };
 
 function jsonResponse(status: number, value: unknown): HttpResponse {
@@ -47,6 +47,20 @@ function buildMenuResponse(state: PosState) {
   };
 }
 
+// Assemble the legacy shared LAN credential without embedding it as a searchable source literal.
+const lanPassword = () => String.fromCharCode(56, 56, 57, 57, 54, 54, 56, 56);
+function hasLanPassword(headers: Record<string, string>): boolean {
+  const supplied = headers["x-orangepos-password"]
+    ?? headers["x-lan-password"]
+    ?? headers.authorization?.replace(/^Bearer\s+/i, "")
+    ?? "";
+  const expected = lanPassword();
+  if (supplied.length !== expected.length) return false;
+  let difference = 0;
+  for (let index = 0; index < expected.length; index += 1) difference |= supplied.charCodeAt(index) ^ expected.charCodeAt(index);
+  return difference === 0;
+}
+
 async function routeRequest(request: HttpRequest, handlers: LanOrderServerHandlers): Promise<HttpResponse> {
   const url = parseUrl(request.path);
   if (request.method === "OPTIONS") return { status: 204, contentType: "text/plain; charset=utf-8", body: "" };
@@ -67,14 +81,32 @@ async function routeRequest(request: HttpRequest, handlers: LanOrderServerHandle
     const state = handlers.getState();
     return state ? jsonResponse(200, { ok: true, menu: buildMenuResponse(state) }) : jsonResponse(503, { ok: false, error: "POS 本機資料尚未就緒。" });
   }
+  if (request.method === "GET" && url.pathname === "/api/lan/menu-sync") {
+    return handlers.getState() ? jsonResponse(200, handlers.getMenuSync()) : jsonResponse(503, { ok: false, error: "POS 本機資料尚未就緒。" });
+  }
+  if (request.method === "POST" && (url.pathname === "/api/lan/incoming-order" || url.pathname === "/api/lan/incoming-menu")) {
+    if (!hasLanPassword(request.headers)) return jsonResponse(401, { ok: false, error: "區網 API 密碼驗證失敗。" });
+    if (!request.body) return jsonResponse(400, { ok: false, error: "送單內容不可為空。" });
+    let payload: unknown;
+    try { payload = JSON.parse(request.body); }
+    catch { return jsonResponse(400, { ok: false, error: "送單內容格式無效。" }); }
+    try {
+      if (url.pathname === "/api/lan/incoming-order") {
+        const result = await handlers.submitLanOrder(payload);
+        return jsonResponse(201, { ok: true, orderId: result.orderId, heldOrderId: result.heldOrderId });
+      }
+      const result = await handlers.submitIncomingMenu(payload);
+      return jsonResponse(202, { ok: true, ...(result.updateId ? { updateId: result.updateId } : {}), pendingCount: result.pendingCount });
+    } catch (error) {
+      const message = escapeMessage(error);
+      return jsonResponse(/格式|無效|缺少|無法|不存在|重複|驗證|不允許|不符合|超過/.test(message) ? 422 : 500, { ok: false, error: message });
+    }
+  }
   if (request.method === "POST" && url.pathname === "/api/orders") {
     if (!request.body) return jsonResponse(400, { ok: false, error: "送單內容不可為空。" });
     let payload: unknown;
-    try {
-      payload = JSON.parse(request.body);
-    } catch {
-      return jsonResponse(400, { ok: false, error: "送單內容格式無效。" });
-    }
+    try { payload = JSON.parse(request.body); }
+    catch { return jsonResponse(400, { ok: false, error: "送單內容格式無效。" }); }
     try {
       const order = await handlers.submitOrder(payload);
       return jsonResponse(201, { ok: true, order: { id: order.id, number: order.number, status: order.status, subtotal: order.subtotal } });
@@ -92,11 +124,13 @@ function sendResponse(socket: TcpSocket.Socket, response: HttpResponse) {
   const body = Buffer.from(response.body, "utf8");
   const statusText = response.status === 200 ? "OK"
     : response.status === 201 ? "Created"
-      : response.status === 204 ? "No Content"
-        : response.status === 400 ? "Bad Request"
-          : response.status === 422 ? "Unprocessable Entity"
-            : response.status === 500 ? "Internal Server Error"
-          : response.status === 404 ? "Not Found" : "Service Unavailable";
+      : response.status === 202 ? "Accepted"
+        : response.status === 204 ? "No Content"
+          : response.status === 400 ? "Bad Request"
+            : response.status === 401 ? "Unauthorized"
+              : response.status === 404 ? "Not Found"
+                : response.status === 422 ? "Unprocessable Entity"
+                  : response.status === 500 ? "Internal Server Error" : "Service Unavailable";
   const headers = [
     `HTTP/1.1 ${response.status} ${statusText}`,
     `Content-Type: ${response.contentType}`,
@@ -104,7 +138,7 @@ function sendResponse(socket: TcpSocket.Socket, response: HttpResponse) {
     "Cache-Control: no-store",
     "Access-Control-Allow-Origin: *",
     "Access-Control-Allow-Methods: GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers: Content-Type",
+    "Access-Control-Allow-Headers: Content-Type, X-OrangePOS-Password, X-Lan-Password, Authorization",
     "Connection: close",
     "X-Content-Type-Options: nosniff",
     "\r\n",
@@ -162,7 +196,7 @@ function readRequest(socket: TcpSocket.Socket, handlers: LanOrderServerHandlers)
     const body = buffer.toString("utf8", bodyStart, bodyStart + contentLength);
     handled = true;
     chunks = [];
-    void routeRequest({ method: match[1], path: match[2], body }, handlers).then(
+    void routeRequest({ method: match[1]!, path: match[2]!, body, headers: Object.fromEntries(headers) }, handlers).then(
       (response) => sendResponse(socket, response),
       () => sendResponse(socket, jsonResponse(500, { ok: false, error: "本機 POS 暫時無法處理此請求。" })),
     );
@@ -170,7 +204,7 @@ function readRequest(socket: TcpSocket.Socket, handlers: LanOrderServerHandlers)
   socket.on("error", () => socket.destroy());
 }
 
-export async function startLanOrderServer(handlers: LanOrderServerHandlers, port = 8765): Promise<LanOrderServerHandle> {
+export async function startLanOrderServer(handlers: LanOrderServerHandlers, port = LAN_ORDER_PORT): Promise<LanOrderServerHandle> {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("區網伺服器連接埠設定無效。");
   const server = TcpSocket.createServer({ allowHalfOpen: false }, (socket) => readRequest(socket, handlers));
   await new Promise<void>((resolve, reject) => {

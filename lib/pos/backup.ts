@@ -272,6 +272,7 @@ const stateSchema = z.object({
     maxSelect: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     options: z.array(z.object({ id, name: z.string(), price: amount }).strict()).max(500),
   }).strict()).max(1000),
+  addons: z.array(z.object({ id, name: z.string(), price: amount }).strict()).max(1000).optional(),
   orderNoteGroups: z.array(z.object({
     id,
     name: z.string().min(1).max(80),
