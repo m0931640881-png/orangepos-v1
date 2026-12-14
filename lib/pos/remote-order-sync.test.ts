@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "./remote-order-sync";
+import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "./remote-order-sync";
 import { cartTotal, emptyPosState, type Category, type ModifierGroup, type Product } from "./types";
 
 const categories: Category[] = [
@@ -51,6 +51,24 @@ describe("遠端菜單與訂單同步", () => {
     expect(parseHelperMenuSnapshot({ ...snapshot, products: snapshot.products.map((product) => product.id === "fixed" ? { ...product, categoryId: "missing" } : product) })).toBeNull();
     expect(parseHelperMenuSnapshot({ ...snapshot, products: snapshot.products.map((product) => product.id === "fixed" ? { ...product, modifierGroupIds: ["missing"] } : product) })).toBeNull();
     expect(parseHelperMenuSnapshot({ ...snapshot, modifierGroups: snapshot.modifierGroups.map((group) => group.id === "required" ? { ...group, options: [{ id: "", name: "壞選項", price: 0 }] } : group) })).toBeNull();
+  });
+
+  it("解析小助手 MENU_UPDATE/menuData 的跨 App 欄位別名", () => {
+    const packet = {
+      type: "MENU_UPDATE",
+      updateId: "hq-menu-7",
+      menuData: {
+        categories: [{ categoryId: "c1", categoryName: "主餐", sortOrder: 1 }],
+        products: [{ productId: "p1", productName: "雞腿飯", categoryId: "c1", price: 120, isActive: true, groupIds: ["g1"] }],
+        customizationGroups: [{ groupId: "g1", groupName: "飯量", isRequired: false, multiple: false, maxSelection: 1, options: [{ optionId: "o1", optionName: "加飯", additionalPrice: 10 }] }],
+      },
+    };
+    const parsed = parseIncomingMenuUpdate(packet);
+    expect(parsed?.updateId).toBe("hq-menu-7");
+    expect(parsed?.snapshot.categories).toMatchObject([{ id: "c1", name: "主餐", sort: 1 }]);
+    expect(parsed?.snapshot.products).toMatchObject([{ id: "p1", name: "雞腿飯", categoryId: "c1", modifierGroupIds: ["g1"] }]);
+    expect(parsed?.snapshot.modifierGroups).toMatchObject([{ id: "g1", name: "飯量", options: [{ id: "o1", name: "加飯", price: 10 }] }]);
+    expect(parseIncomingMenuUpdate({ type: "MENU_UPDATE", menuData: { categories: [], products: [] } })).toBeNull();
   });
 
   it("全量替換遠端菜單但保留同 ID 商品本機欄位及其餘 POS 狀態", () => {
@@ -113,6 +131,16 @@ describe("遠端菜單與訂單同步", () => {
     expect(held.lines[0]).toMatchObject({ productId: "fixed", unitPrice: 80, baseUnitPrice: 80, choices: [{ groupId: "required", optionId: "mild", unitPrice: 0 }] });
   });
 
+
+  it("讀取小助手 type ORDER 外層 envelope 的巢狀訂單", () => {
+    const parsed = parseIncomingRemoteOrder({
+      type: "ORDER",
+      orderId: "assistant-001",
+      payload: { orderType: "REMOTE", phoneNumber: "0912000000", items: [item("fixed")] },
+    });
+    expect(parsed).toMatchObject({ orderId: "assistant-001", orderType: "REMOTE", sourceType: "remote", phoneNumber: "0912000000" });
+    expect(parsed.items[0]).toMatchObject({ productId: "fixed", quantity: 1 });
+  });
 
   it("以 sourceType 對映新格式，保留舊 orderType，並保存有效載具", () => {
     const fromSourceType = parseIncomingRemoteOrder({

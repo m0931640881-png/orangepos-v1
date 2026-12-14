@@ -100,7 +100,7 @@ import { QrOrderingPanel, type QrOrderingStatus } from "@/components/pos/QrOrder
 import { AuditLogPanel } from "@/components/pos/AuditLogPanel";
 import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettingsModal";
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
-import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "@/lib/pos/remote-order-sync";
+import { buildRemoteMenuSnapshot, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
 import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
 import { composeOrderNote, toggleOrderNoteOption, type OrderNoteSelections } from "@/lib/pos/order-notes";
@@ -123,6 +123,7 @@ const menuContentSignature = (menu: { categories: unknown[]; products: unknown[]
 
 type ManagementKind = "products" | "categories" | "modifiers" | "tables";
 type PendingOwnerApproval = { label: string; action: () => Promise<void>; resolve: () => void; reject: (error: Error) => void };
+type PendingMenuUpdate = { uri: string; name: string; content: string; updateId?: string; snapshot: RemoteMenuSnapshot };
 type Panel = "modifier" | "held-orders" | "checkout" | "order-note-checkout" | "order-notes" | "display" | "catalog" | ManagementKind | "orders" | "qr-orders" | "audit" | "account" | "staff" | "handover" | "einvoice" | "printers" | "product-settings" | "qr" | "product-form" | "category-form" | "group-form" | "table-form" | null;
 export default function HomeScreen() {
   const { width, height } = useWindowDimensions();
@@ -217,6 +218,8 @@ export default function HomeScreen() {
   const [remoteOrderSyncEnabled, setRemoteOrderSyncEnabled] = useState(false);
   const [remoteOrderSyncBusy, setRemoteOrderSyncBusy] = useState(false);
   const [remoteOrderSyncNotice, setRemoteOrderSyncNotice] = useState("");
+  const [pendingMenuUpdates, setPendingMenuUpdates] = useState<PendingMenuUpdate[]>([]);
+  const [menuUpdateApplyBusy, setMenuUpdateApplyBusy] = useState(false);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [catalogNotice, setCatalogNotice] = useState("");
   const [managementNotice, setManagementNotice] = useState("");
@@ -255,6 +258,8 @@ export default function HomeScreen() {
   const heldOrderOperationLockRef = useRef(false);
   const remoteOrderPollLockRef = useRef(false);
   const remoteOrderFilesInFlightRef = useRef(new Set<string>());
+  const pendingMenuUpdatesByUriRef = useRef(new Map<string, PendingMenuUpdate>());
+  const processedMenuUpdateFilesRef = useRef(new Map<string, string>());
   const remoteReadyLocksRef = useRef(new Set<string>());
   const failedRemoteOrderFileContentsRef = useRef(new Map<string, { content: string; retryAt: number; delayMs: number }>());
   const remoteOrderScanFailureRef = useRef({ retryAt: 0, delayMs: REMOTE_ORDER_RETRY_BASE_MS });
@@ -296,7 +301,7 @@ export default function HomeScreen() {
       let input: unknown;
       try { input = JSON.parse(content); }
       catch { return "invalid"; }
-      if (!input || typeof input !== "object" || Array.isArray(input) || (input as Record<string, unknown>).updatedBy !== "helper") return "none";
+      if (!isHelperMenuSnapshotCandidate(input)) return "none";
       const snapshot = parseHelperMenuSnapshot(input);
       if (!snapshot) return "invalid";
       const fingerprint = `${directoryUri}:${content}`;
@@ -730,14 +735,18 @@ export default function HomeScreen() {
   const remoteHeldOrderCount = useMemo(() => new Set(remoteHeldOrders.flatMap(getRemoteOrderIds)).size, [remoteHeldOrders]);
   const latestIncomingHeldOrder = useMemo(() => [...incomingHeldOrders].sort((a, b) => Date.parse(b.heldAt) - Date.parse(a.heldAt))[0], [incomingHeldOrders]);
   const latestRemoteHeldOrder = useMemo(() => [...remoteHeldOrders].sort((a, b) => Date.parse(b.heldAt) - Date.parse(a.heldAt))[0], [remoteHeldOrders]);
-  const incomingOrderAlertTitle = !latestIncomingHeldOrder
+  const incomingOrderAlertTitle = pendingMenuUpdates.length > 0
+    ? "收到總部新菜單"
+    : !latestIncomingHeldOrder
     ? "掃碼新單"
     : isRemoteScanHeldOrder(latestIncomingHeldOrder)
       ? "遠端掃碼單"
       : latestIncomingHeldOrder.sourceType === "dine_in" || latestIncomingHeldOrder.mode === "內用"
         ? `內用單 · 桌號${latestIncomingHeldOrder.tableName || "未指定"}`
         : "現場外帶單";
-  const incomingOrderAlertDetail = remoteHeldOrderCount > 0
+  const incomingOrderAlertDetail = pendingMenuUpdates.length > 0
+    ? `點擊確認套用 · ${pendingMenuUpdates.length} 份待處理${incomingHeldOrderCount ? ` · 另有 ${incomingHeldOrderCount} 筆新單` : ""}`
+    : remoteHeldOrderCount > 0
     ? `電話：${latestRemoteHeldOrder?.phoneNumber || "未提供"}（遠端共 ${remoteHeldOrderCount} 筆）`
     : `${incomingHeldOrderCount} 筆待處理`;
   const serialText = String(data?.pickupNumberNext?.[mode] ?? ((data?.orders.filter(order => order.mode === mode).length ?? 0) + 1)).padStart(3, "0");
@@ -1327,6 +1336,61 @@ export default function HomeScreen() {
     dataRef.current = updated;
     commitData(updated);
   };
+  const applyNextMenuUpdate = async () => {
+    if (menuUpdateApplyBusy) return;
+    const pending = pendingMenuUpdates[0];
+    const current = dataRef.current;
+    if (!pending || !current) {
+      Alert.alert("目前沒有待套用菜單", "新菜單尚未完成掃描，或本機資料尚未就緒。");
+      return;
+    }
+    setMenuUpdateApplyBusy(true);
+    try {
+      const updated = reconcileHelperMenuSnapshot(current, pending.snapshot);
+      const updatedSnapshot = buildRemoteMenuSnapshot(updated);
+      const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${JSON.stringify([updatedSnapshot.categories, updatedSnapshot.products, updatedSnapshot.modifierGroups, updatedSnapshot.tables])}`;
+      await saveLocalState(updated);
+      // Mark before commitData so the menu export effect cannot echo this headquarters update back.
+      remoteMenuLastSignatureRef.current = exportSignature;
+      processedMenuUpdateFilesRef.current.set(pending.uri, pending.content);
+      pendingMenuUpdatesByUriRef.current.delete(pending.uri);
+      dataRef.current = updated;
+      commitData(updated);
+      setPendingMenuUpdates((previous) => previous.filter((item) => item.uri !== pending.uri));
+      try {
+        await deleteIncomingRemoteOrderFile(pending.uri);
+        failedRemoteOrderFileContentsRef.current.delete(pending.uri);
+        processedMenuUpdateFilesRef.current.delete(pending.uri);
+      } catch (error) {
+        setRemoteOrderSyncNotice(`新菜單已套用；暫存檔清理失敗，系統會重試刪除：${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (pendingMenuUpdates.length > 1) {
+        Alert.alert("新菜單已套用", `已更新 ${pending.snapshot.categories.length} 個分類、${pending.snapshot.products.length} 個商品與 ${pending.snapshot.modifierGroups.length} 個客製化群組。尚有 ${pendingMenuUpdates.length - 1} 份菜單等待確認。`);
+      } else {
+        Alert.alert("新菜單已套用", `已更新 ${pending.snapshot.categories.length} 個分類、${pending.snapshot.products.length} 個商品與 ${pending.snapshot.modifierGroups.length} 個客製化群組。現場購物車與訂單資料未被清除。`);
+      }
+    } catch (error) {
+      setRemoteOrderSyncNotice(`新菜單套用失敗，原始檔保留供重試：${error instanceof Error ? error.message : String(error)}`);
+      Alert.alert("新菜單未套用", error instanceof Error ? error.message : "本機保存失敗，原始檔仍保留。");
+    } finally {
+      setMenuUpdateApplyBusy(false);
+    }
+  };
+  const openPendingMenuUpdate = () => {
+    const pending = pendingMenuUpdates[0];
+    if (!pending) {
+      show("held-orders");
+      return;
+    }
+    Alert.alert(
+      "收到總部新菜單",
+      `${pending.name}${pending.updateId ? `（${pending.updateId}）` : ""}\n分類 ${pending.snapshot.categories.length} 個 · 商品 ${pending.snapshot.products.length} 個 · 客製化群組 ${pending.snapshot.modifierGroups.length} 個\n確認後會完整替換本機菜單；目前購物車及營業訂單會保留。`,
+      [
+        { text: "稍後處理", style: "cancel" },
+        { text: "確認套用新菜單", onPress: () => { void applyNextMenuUpdate(); } },
+      ],
+    );
+  };
   const scanIncomingRemoteOrders = async () => {
     if (remoteOrderPollLockRef.current || Date.now() < remoteOrderScanFailureRef.current.retryAt) return;
     remoteOrderPollLockRef.current = true;
@@ -1344,7 +1408,39 @@ export default function HomeScreen() {
         if (previousFailure && previousFailure.content !== file.content) failedRemoteOrderFileContentsRef.current.delete(file.uri);
         remoteOrderFilesInFlightRef.current.add(file.uri);
         try {
-          const parsed = parseIncomingRemoteOrder(JSON.parse(file.content));
+          const packet: unknown = JSON.parse(file.content);
+          if (isIncomingMenuUpdateEnvelope(packet)) {
+            const processedContent = processedMenuUpdateFilesRef.current.get(file.uri);
+            if (processedContent === file.content) {
+              try {
+                await deleteIncomingRemoteOrderFile(file.uri);
+                failedRemoteOrderFileContentsRef.current.delete(file.uri);
+                processedMenuUpdateFilesRef.current.delete(file.uri);
+              } catch (error) {
+                console.warn("已套用的總部菜單暫存檔仍待清理：", error);
+              }
+              continue;
+            }
+            if (pendingMenuUpdatesByUriRef.current.get(file.uri)?.content === file.content) continue;
+            const menuUpdate = parseIncomingMenuUpdate(packet);
+            if (!menuUpdate) throw new Error("MENU_UPDATE 包裹缺少完整有效的分類、商品或客製化群組；來源檔保留供檢查。");
+            const pending: PendingMenuUpdate = {
+              uri: file.uri,
+              name: file.name,
+              content: file.content,
+              snapshot: menuUpdate.snapshot,
+              ...(menuUpdate.updateId ? { updateId: menuUpdate.updateId } : {}),
+            };
+            pendingMenuUpdatesByUriRef.current.set(file.uri, pending);
+            setPendingMenuUpdates([...pendingMenuUpdatesByUriRef.current.values()]);
+            failedRemoteOrderFileContentsRef.current.delete(file.uri);
+            const current = dataRef.current;
+            if (current?.scanOrderAlertSoundEnabled !== false && Platform.OS === "android") {
+              playOrderAlertTestTone(current?.scanOrderAlertSoundMode ?? "voice1");
+            }
+            continue;
+          }
+          const parsed = parseIncomingRemoteOrder(packet);
           const current = dataRef.current;
           if (!current) throw new Error("POS 本機資料尚未就緒，訂單會在下一輪重試。");
           const isDuplicate = [...(current.heldOrders ?? []), ...current.orders]
@@ -1357,6 +1453,15 @@ export default function HomeScreen() {
           const incomingHeldOrder = remoteOrderToHeldOrder(parsed, current, uid());
           const heldOrder = mergeIncomingHeldOrder(current.heldOrders ?? [], incomingHeldOrder, incomingHeldOrder.heldAt, uid) ?? incomingHeldOrder;
           await persistHeldOrderRecord(heldOrder, false, true);
+          const enabledLabelPrinters = (current.printerProfiles ?? []).filter((profile) => profile.enabled !== false && getPrinterRole(profile) === "label");
+          const skipConfiguredDineInLabels = incomingHeldOrder.mode === "內用" && current.skipDineInProductLabels === true;
+          if (enabledLabelPrinters.length > 0 && !skipConfiguredDineInLabels) {
+            try {
+              await reprintSalesOrder(heldOrderToPrintOrder(incomingHeldOrder), "label", true, (profile) => profile.enabled !== false && getPrinterRole(profile) === "label");
+            } catch (error) {
+              setPrinterSnackbar(`掃碼單已匯入；TSC 標籤列印未啟動：${error instanceof Error ? error.message : "請檢查標籤機品項分類設定"}`);
+            }
+          }
           await notifyNewIncomingHeldOrder(heldOrder, current.scanOrderAlertSoundEnabled !== false, current.scanOrderAlertSoundMode ?? "voice1").catch((error) => console.warn("共享資料夾新單聲音提醒未能播放：", error));
           await deleteIncomingRemoteOrderFile(file.uri);
           failedRemoteOrderFileContentsRef.current.delete(file.uri);
@@ -2373,9 +2478,14 @@ export default function HomeScreen() {
       <FeedbackPressable accessibilityRole="button" accessibilityLabel={adminOpen ? "收合工作台管理選單" : "開啟工作台管理選單"} style={[s.headerAction, s.headerActionProminent, adminOpen && s.headerActionActive, narrowPhone && { minWidth: width < 380 ? 78 : 90, height: 38, paddingHorizontal: 4, gap: 3, marginLeft: 2 }]} onPress={() => setAdminOpen(v => !v)}>
         <Text style={[s.headerActionIcon, narrowPhone && { fontSize: 14 }]}>☷</Text><Text style={[s.headerActionText, { color: C.orangeDark, fontSize: narrowPhone ? 12 : 16 }]}>工作台</Text><Text style={[s.headerActionChevron, narrowPhone && { fontSize: 11 }]}>{adminOpen ? "⌃" : "⌄"}</Text>
       </FeedbackPressable>
-      <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${incomingOrderAlertTitle}；${incomingOrderAlertDetail}；點擊開啟掛單管理`} onPress={() => show("held-orders")} style={[s.incomingOrderAlert, incomingHeldOrderCount > 0 ? s.incomingOrderAlertActive : s.incomingOrderAlertIdle, largePosMode && { minWidth: 220, minHeight: 48, paddingHorizontal: 14 }, tabletLayout && { minWidth: 172, minHeight: 42, paddingHorizontal: 10 }, narrowPhone && { position: "absolute", left: 8, right: 8, bottom: 3, minHeight: 30, paddingHorizontal: 8, flexDirection: "row", gap: 5 }]}>
-        <View style={[s.incomingOrderLamp, incomingHeldOrderCount > 0 && s.incomingOrderLampActive]} />
-        {narrowPhone ? <Text numberOfLines={1} style={s.incomingOrderAlertText}>{incomingOrderAlertTitle}{remoteHeldOrderCount > 0 ? ` · 電話 ${latestRemoteHeldOrder?.phoneNumber || "未提供"}（${remoteHeldOrderCount}）` : ` · ${incomingHeldOrderCount} 筆`}</Text> : <View style={{ flexShrink: 1 }}><Text numberOfLines={1} style={s.incomingOrderAlertTitle}>{incomingHeldOrderCount > 0 ? incomingOrderAlertTitle : "掃碼新單"}</Text><Text numberOfLines={1} style={s.incomingOrderAlertText}>{incomingHeldOrderCount > 0 ? incomingOrderAlertDetail : "目前沒有待處理訂單"}</Text></View>}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={pendingMenuUpdates.length > 0 ? `${incomingOrderAlertTitle}；${incomingOrderAlertDetail}；點擊檢視並確認套用` : `${incomingOrderAlertTitle}；${incomingOrderAlertDetail}；點擊開啟掛單管理`} onPress={() => pendingMenuUpdates.length > 0 ? openPendingMenuUpdate() : show("held-orders")} style={[s.incomingOrderAlert, pendingMenuUpdates.length > 0 ? { backgroundColor: "#278354", borderColor: "#BCE8CD" } : incomingHeldOrderCount > 0 ? s.incomingOrderAlertActive : s.incomingOrderAlertIdle, largePosMode && { minWidth: 220, minHeight: 48, paddingHorizontal: 14 }, tabletLayout && { minWidth: 172, minHeight: 42, paddingHorizontal: 10 }, narrowPhone && { position: "absolute", left: 8, right: 8, bottom: 3, minHeight: 30, paddingHorizontal: 8, flexDirection: "row", gap: 5 }]}>
+        <View style={[s.incomingOrderLamp, (incomingHeldOrderCount > 0 || pendingMenuUpdates.length > 0) && s.incomingOrderLampActive]} />
+        {narrowPhone
+          ? <Text numberOfLines={1} style={s.incomingOrderAlertText}>{incomingOrderAlertTitle}{pendingMenuUpdates.length > 0 ? ` · 點擊確認套用（${pendingMenuUpdates.length}）` : remoteHeldOrderCount > 0 ? ` · 電話 ${latestRemoteHeldOrder?.phoneNumber || "未提供"}（${remoteHeldOrderCount}）` : ` · ${incomingHeldOrderCount} 筆`}</Text>
+          : <View style={{ flexShrink: 1 }}>
+            <Text numberOfLines={1} style={s.incomingOrderAlertTitle}>{pendingMenuUpdates.length > 0 || incomingHeldOrderCount > 0 ? incomingOrderAlertTitle : "掃碼新單"}</Text>
+            <Text numberOfLines={1} style={s.incomingOrderAlertText}>{pendingMenuUpdates.length > 0 || incomingHeldOrderCount > 0 ? incomingOrderAlertDetail : "目前沒有待處理訂單"}</Text>
+          </View>}
       </FeedbackPressable>
       <View style={{ minWidth: narrowPhone ? 72 : 140, alignItems: "flex-end", justifyContent: "center", marginLeft: 6, paddingRight: 16 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, marginBottom: 1 }}><View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: remoteHelperOnline ? C.green : "#E44C4C" }} /><Text style={{ color: "white", fontSize: narrowPhone ? 8 : 10, fontWeight: "800" }}>{remoteHelperOnline ? "遠端線上中" : "遠端未連線"}</Text></View>

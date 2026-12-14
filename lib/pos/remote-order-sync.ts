@@ -85,11 +85,144 @@ function sameRemoteMenuGroup(left: RemoteMenuModifierGroup, right: RemoteMenuMod
     && left.options.every((option, index) => {
       const other = right.options[index];
       return option.id === other?.id && option.name === other.name && option.price === other.price;
+  });
+}
+
+function firstPresent(record: Record<string, unknown>, keys: readonly string[]): unknown {
+  for (const key of keys) if (record[key] !== undefined && record[key] !== null) return record[key];
+  return undefined;
+}
+
+/** Normalize the shared menu schema used by the independent helper app into the POS snapshot contract. */
+function normalizeHelperMenuInput(input: unknown): unknown | null {
+  if (!isRecord(input)) return null;
+  const isMenuUpdate = input.type === "MENU_UPDATE";
+  if (input.updatedBy !== "helper" && input.source !== "helper" && !isMenuUpdate) return null;
+  const wrappedMenu = firstPresent(input, ["menuData", "menu", "payload"]);
+  const menu = wrappedMenu === undefined ? input : wrappedMenu;
+  if (!isRecord(menu)) return null;
+  const rawCategories = firstPresent(menu, ["categories", "menuCategories", "categoryList"]);
+  const rawProducts = firstPresent(menu, ["products", "menuItems", "items", "dishes"]);
+  const rawGroups = firstPresent(menu, ["modifierGroups", "customizationGroups", "customGroups", "optionGroups", "groups"]);
+  if (!Array.isArray(rawCategories) || !Array.isArray(rawProducts) || !Array.isArray(rawGroups)) return null;
+
+  const categories: Array<{ id: string; name: string; sort: number; color: string }> = [];
+  const categoryIds = new Set<string>();
+  const categoryNames = new Map<string, string>();
+  for (let index = 0; index < rawCategories.length; index += 1) {
+    const value = rawCategories[index];
+    if (!isRecord(value)) return null;
+    const id = firstPresent(value, ["id", "categoryId", "categoryID"]);
+    const name = firstPresent(value, ["name", "categoryName", "title"]);
+    const sortValue = firstPresent(value, ["sort", "sortOrder", "order", "index"]);
+    const color = firstPresent(value, ["color", "colour"]);
+    const sort = sortValue === undefined ? index : Number(sortValue);
+    if (!isNonEmptyId(id) || categoryIds.has(id) || !isNonEmptyText(name) || !Number.isSafeInteger(sort)) return null;
+    categories.push({ id, name: name.trim(), sort, color: typeof color === "string" && color.trim() ? color : "#F15A24" });
+    categoryIds.add(id);
+    categoryNames.set(name.trim(), id);
+  }
+
+  const groupValues = rawGroups;
+  const groups: RemoteMenuModifierGroup[] = [];
+  const groupsById = new Map<string, RemoteMenuModifierGroup>();
+  for (const value of groupValues) {
+    if (!isRecord(value)) return null;
+    const id = firstPresent(value, ["id", "groupId", "modifierGroupId", "customizationGroupId"]);
+    const name = firstPresent(value, ["name", "groupName", "title", "label"]);
+    const rawOptions = firstPresent(value, ["options", "items", "choices", "values"]);
+    if (!isNonEmptyId(id) || !isNonEmptyText(name) || !Array.isArray(rawOptions)) return null;
+    const options: RemoteMenuOption[] = [];
+    const optionIds = new Set<string>();
+    for (const optionValue of rawOptions) {
+      if (!isRecord(optionValue)) return null;
+      const optionId = firstPresent(optionValue, ["id", "optionId", "valueId"]);
+      const optionName = firstPresent(optionValue, ["name", "optionName", "label", "title"]);
+      const priceValue = firstPresent(optionValue, ["price", "additionalPrice", "extraPrice"]);
+      const price = priceValue === undefined ? 0 : Number(priceValue);
+      if (!isNonEmptyId(optionId) || optionIds.has(optionId) || !isNonEmptyText(optionName)
+        || !Number.isSafeInteger(price) || price < 0) return null;
+      optionIds.add(optionId);
+      options.push({ id: optionId, name: optionName.trim(), price });
+    }
+    const maxValue = firstPresent(value, ["maxSelect", "maxSelection", "selectionLimit", "maxChoices"]);
+    const maxSelect = maxValue === undefined || maxValue === null || maxValue === "" ? null : Number(maxValue);
+    if (maxSelect !== null && (!Number.isSafeInteger(maxSelect) || maxSelect < 1)) return null;
+    const required = firstPresent(value, ["required", "isRequired", "mandatory"]);
+    const multi = firstPresent(value, ["multi", "multiple", "isMulti", "allowMultiple"]);
+    const group: RemoteMenuModifierGroup = {
+      id,
+      name: name.trim(),
+      required: typeof required === "boolean" ? required : false,
+      multi: typeof multi === "boolean" ? multi : maxSelect === null || maxSelect > 1,
+      maxSelect,
+      options,
+    };
+    const old = groupsById.get(group.id);
+    if (old) {
+      if (!sameRemoteMenuGroup(old, group)) return null;
+      continue;
+    }
+    groupsById.set(group.id, group);
+    groups.push(group);
+  }
+
+  const products: Array<Record<string, unknown>> = [];
+  const productIds = new Set<string>();
+  for (const value of rawProducts) {
+    if (!isRecord(value)) return null;
+    const id = firstPresent(value, ["id", "productId", "itemId", "dishId"]);
+    const name = firstPresent(value, ["name", "productName", "itemName", "dishName", "title"]);
+    const subtitle = firstPresent(value, ["subtitle", "description", "detail"]);
+    const rawCategory = firstPresent(value, ["categoryId", "categoryID", "category", "categoryName"]);
+    const categoryId = typeof rawCategory === "string"
+      ? (categoryIds.has(rawCategory) ? rawCategory : categoryNames.get(rawCategory)) : undefined;
+    const price = Number(firstPresent(value, ["price", "unitPrice", "basePrice"]));
+    const variable = firstPresent(value, ["isVariablePrice", "variablePrice", "isMarketPrice", "priceIsVariable"]);
+    const active = firstPresent(value, ["active", "isActive", "available", "isAvailable", "sellable"]);
+    const rawRefs = firstPresent(value, ["modifierGroupIds", "groupIds", "customGroupIds", "customizationGroupIds"]);
+    const embedded = firstPresent(value, ["modifierGroups", "customizationGroups", "customGroups"]);
+    const embeddedIds = Array.isArray(embedded) ? embedded.flatMap((group) => isRecord(group)
+      ? [firstPresent(group, ["id", "groupId", "modifierGroupId", "customizationGroupId"])].filter((entry): entry is string => typeof entry === "string")
+      : []) : [];
+    const groupIds: unknown[] = Array.isArray(rawRefs)
+      ? rawRefs.map((group) => isRecord(group) ? firstPresent(group, ["id", "groupId", "modifierGroupId"]) : group)
+      : embeddedIds;
+    if (!isNonEmptyId(id) || productIds.has(id) || !isNonEmptyText(name) || !categoryId
+      || !Number.isSafeInteger(price) || price < 0 || (subtitle !== undefined && typeof subtitle !== "string")
+      || (variable !== undefined && typeof variable !== "boolean") || (active !== undefined && typeof active !== "boolean")
+      || groupIds.some((groupId) => !isNonEmptyId(groupId) || !groupsById.has(groupId))) return null;
+    const normalizedRefs = [...new Set(groupIds as string[])];
+    products.push({
+      id,
+      name: name.trim(),
+      subtitle: typeof subtitle === "string" ? subtitle : "",
+      categoryId,
+      price,
+      isVariablePrice: variable === true,
+      active: active !== false,
+      modifierGroupIds: normalizedRefs,
+      modifierGroups: normalizedRefs.map((groupId) => groupsById.get(groupId)),
     });
+    productIds.add(id);
+  }
+
+  const generatedAtValue = firstPresent(menu, ["generatedAt", "updatedAt", "timestamp"])
+    ?? firstPresent(input, ["generatedAt", "updatedAt", "timestamp"]);
+  const generatedAt = typeof generatedAtValue === "string" && !Number.isNaN(Date.parse(generatedAtValue))
+    ? generatedAtValue : "1970-01-01T00:00:00.000Z";
+  const tables = firstPresent(menu, ["tables", "tableNames"]);
+  if (tables !== undefined && (!Array.isArray(tables) || tables.some((table) => !isNonEmptyText(table)))) return null;
+  const version = firstPresent(input, ["schemaVersion", "version"]);
+  if (version !== undefined && ![1, "1"].includes(version as number | string)) return null;
+  const format = firstPresent(input, ["format", "schema"]);
+  if (format !== undefined && format !== "orangepos.remote-menu") return null;
+  return { format: "orangepos.remote-menu", schemaVersion: 1, updatedBy: "helper", generatedAt, categories, products, modifierGroups: groups, ...(tables === undefined ? {} : { tables }) };
 }
 
 /** Returns null for any incomplete, unsupported, inconsistent, or non-helper snapshot. */
 export function parseHelperMenuSnapshot(input: unknown): RemoteMenuSnapshot | null {
+  input = normalizeHelperMenuInput(input);
   if (!isRecord(input) || input.updatedBy !== "helper" || input.format !== "orangepos.remote-menu"
     || input.schemaVersion !== 1 || typeof input.generatedAt !== "string"
     || !input.generatedAt.trim() || Number.isNaN(Date.parse(input.generatedAt))
@@ -168,6 +301,10 @@ export function parseHelperMenuSnapshot(input: unknown): RemoteMenuSnapshot | nu
     modifierGroups,
     ...(tables === undefined ? {} : { tables }),
   };
+}
+
+export function isHelperMenuSnapshotCandidate(input: unknown): boolean {
+  return isRecord(input) && (input.updatedBy === "helper" || input.source === "helper" || input.type === "MENU_UPDATE");
 }
 
 /** Replaces the remotely-owned menu collections while retaining local-only product fields and all other POS state. */
@@ -252,17 +389,19 @@ export function buildRemoteMenuSnapshot(state: Pick<PosState, "categories" | "pr
 
 export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
   if (!isRecord(input)) throw new Error("訂單內容必須是 JSON 物件。");
-  const orderId = safeText(input.orderId, "orderId", 120);
+  const nestedOrder = input.type === "ORDER" ? firstPresent(input, ["order", "orderData", "payload", "data"]) : undefined;
+  const order = isRecord(nestedOrder) ? { ...input, ...nestedOrder } : input;
+  const orderId = safeText(order.orderId ?? order.orderID ?? order.id, "orderId", 120);
   if (!orderId || !/^[A-Za-z0-9._:-]{1,120}$/.test(orderId)) throw new Error("orderId 僅可包含英數字、點、底線、冒號或連字號。 ");
-  const sourceTypeText = safeText(input.sourceType, "sourceType", 20, true)?.toLowerCase();
+  const sourceTypeText = safeText(order.sourceType, "sourceType", 20, true)?.toLowerCase();
   const sourceTypeMap: Record<IncomingSourceType, RemoteOrderType> = { dine_in: "DINE_IN", takeout: "TAKEOUT", remote: "REMOTE" };
   const sourceType = sourceTypeText ? (sourceTypeMap[sourceTypeText as IncomingSourceType] ? sourceTypeText as IncomingSourceType : undefined) : undefined;
   if (sourceTypeText && !sourceType) throw new Error("sourceType 僅接受 dine_in、takeout 或 remote。");
-  const legacyOrderType = input.orderType === "DINE_IN" || input.orderType === "TAKEOUT" || input.orderType === "REMOTE" ? input.orderType : undefined;
+  const legacyOrderType = order.orderType === "DINE_IN" || order.orderType === "TAKEOUT" || order.orderType === "REMOTE" ? order.orderType : undefined;
   if (!sourceType && !legacyOrderType) throw new Error("訂單需提供有效的 sourceType，或舊版 orderType（DINE_IN、TAKEOUT、REMOTE）。");
   const orderType: RemoteOrderType = sourceType ? sourceTypeMap[sourceType] : legacyOrderType!;
   const normalizedSourceType: IncomingSourceType = sourceType ?? (orderType === "DINE_IN" ? "dine_in" : orderType === "TAKEOUT" ? "takeout" : "remote");
-  const sourceItems = Array.isArray(input.items) ? input.items : Array.isArray(input.lines) ? input.lines : null;
+  const sourceItems = Array.isArray(order.items) ? order.items : Array.isArray(order.lines) ? order.lines : null;
   if (!sourceItems?.length || sourceItems.length > 200) throw new Error("訂單至少需要一筆商品，且商品行數不得超過 200。 ");
   const items = sourceItems.map((value, index): IncomingOrderItem => {
     if (!isRecord(value)) throw new Error(`第 ${index + 1} 項商品格式錯誤。`);
@@ -283,15 +422,15 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
     });
     return { productId, quantity, ...(unitPrice === undefined ? {} : { unitPrice }), choices };
   });
-  const phoneNumber = safeText(input.phoneNumber ?? input.customerPhone ?? input.phone, "顧客電話", 100, true);
-  const pickupTime = safeText(input.estimatedPickupTime ?? input.pickupTime, "預計取餐時間", 100, true);
-  const rawCarrierId = safeText(input.carrierId, "發票載具", 8, true);
+  const phoneNumber = safeText(order.phoneNumber ?? order.customerPhone ?? order.phone, "顧客電話", 100, true);
+  const pickupTime = safeText(order.estimatedPickupTime ?? order.pickupTime, "預計取餐時間", 100, true);
+  const rawCarrierId = safeText(order.carrierId, "發票載具", 8, true);
   let carrierId = rawCarrierId ? sanitizeMobileCarrierInput(rawCarrierId) : undefined;
   if (carrierId && !carrierId.startsWith("/") && carrierId.length === 7) carrierId = `/${carrierId}`;
   if (carrierId && validateMobileCarrierCode(carrierId)) throw new Error("外部訂單 carrierId 必須是斜線開頭共 8 碼的有效手機條碼。");
-  const customerName = safeText(input.customerName, "顧客姓名", 100, true);
-  const tableNumber = safeText(input.tableNumber, "內用桌號", 100, true);
-  const note = safeText(input.note ?? input.orderNote, "整單備註", 2000) ?? "";
+  const customerName = safeText(order.customerName, "顧客姓名", 100, true);
+  const tableNumber = safeText(order.tableNumber, "內用桌號", 100, true);
+  const note = safeText(order.note ?? order.orderNote, "整單備註", 2000) ?? "";
   if (orderType === "DINE_IN" && !tableNumber) throw new Error("內用訂單缺少 tableNumber。 ");
   return {
     orderId,
@@ -305,6 +444,18 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
     note,
     items,
   };
+}
+
+export function isIncomingMenuUpdateEnvelope(input: unknown): input is Record<string, unknown> {
+  return isRecord(input) && input.type === "MENU_UPDATE";
+}
+
+export function parseIncomingMenuUpdate(input: unknown): { snapshot: RemoteMenuSnapshot; updateId?: string } | null {
+  if (!isIncomingMenuUpdateEnvelope(input)) return null;
+  const snapshot = parseHelperMenuSnapshot(input);
+  if (!snapshot) return null;
+  const updateIdValue = firstPresent(input, ["updateId", "menuUpdateId", "id"]);
+  return { snapshot, ...(typeof updateIdValue === "string" && updateIdValue.trim() ? { updateId: updateIdValue.trim() } : {}) };
 }
 
 export function remoteOrderToHeldOrder(
