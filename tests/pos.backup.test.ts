@@ -78,6 +78,14 @@ describe("POS local JSON backup", () => {
     expect(normalizePrinterProfiles([{ id: "invoice-legacy", name: "發票機", purpose: "einvoice", connection: "usb" }])[0]).toMatchObject({ purpose: "einvoice", mode: "escpos", paperWidth: 58 });
   });
 
+  it("持久保存收據分類前綴開關，且舊 profile 預設關閉", () => {
+    const state = structuredClone(seedState);
+    state.printerProfiles = [{ id: "receipt", name: "收據機", mode: "escpos", connection: "usb", printFullOrder: true, showCategoryPrefix: true }];
+    const restored = parsePosBackup(serializePosBackup(state, {}));
+    expect(normalizePrinterProfiles(restored.state.printerProfiles)[0]?.showCategoryPrefix).toBe(true);
+    expect(normalizePrinterProfiles([{ id: "legacy", name: "舊收據機", mode: "escpos", connection: "usb", printFullOrder: true }])[0]?.showCategoryPrefix).toBe(false);
+  });
+
   it("保存收據自動列印開關並將 v28 舊備份的缺省偏好設為開啟", () => {
     const state = structuredClone(seedState);
     state.autoPrintReceipt = false;

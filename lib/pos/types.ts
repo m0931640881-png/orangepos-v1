@@ -292,8 +292,8 @@ export const createDefaultReceiptColumnOffsets = (paperWidth: 58 | 80 = 80): Rec
 export const createDefaultPrinterLineFontSizes = (paperWidth: 58 | 80 = 80): PrinterLineFontSizes => ({
   receipt: {
     storeName: "doubleWidthHeight", orderContext: "doubleHeight", source: "standard", time: "standard", phone: "standard",
-    divider: "standard", header: "standard", items: "doubleHeight", choices: "standard", amountSummary: paperWidth === 58 ? "doubleHeight" : "doubleWidthHeight",
-    paymentSummary: paperWidth === 58 ? "doubleHeight" : "doubleWidthHeight", note: "standard",
+    divider: "standard", header: "standard", items: "doubleHeight", choices: "doubleHeight", amountSummary: "doubleHeight",
+    paymentSummary: "doubleHeight", note: "doubleHeight",
   },
   kitchen: {
     printerName: "doubleWidthHeight", source: "doubleHeight", orderContext: "doubleHeight", time: "standard", phone: "standard",
@@ -324,6 +324,8 @@ export type PrinterProfile = {
   printHandoverReport?: boolean;
   printOnHold?: boolean;
   printOnReversal?: boolean;
+  /** Prefix receipt item names with their category when enabled. */
+  showCategoryPrefix?: boolean;
   categoryIds?: string[];
   mode: PrinterMode;
   connection: PrinterConnection;
@@ -367,7 +369,7 @@ export type PrinterProfile = {
   temporaryDelegateToId?: string;
 };
 
-export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "unitPrice" | "quantity" | "choices" | "gifted" | "baseUnitPrice">;
+export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "unitPrice" | "quantity" | "choices" | "gifted" | "baseUnitPrice"> & { categoryName?: string };
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
@@ -746,6 +748,7 @@ export function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
       printHandoverReport: source.printHandoverReport === true,
       printOnHold: source.printOnHold === true,
       printOnReversal: source.printOnReversal === true,
+      showCategoryPrefix: source.showCategoryPrefix === true,
       categoryIds: Array.isArray(source.categoryIds) ? [...new Set(source.categoryIds.filter((categoryId): categoryId is string => typeof categoryId === "string" && categoryId.length > 0))].slice(0, 500) : [],
       mode,
       connection,
@@ -771,7 +774,7 @@ export function normalizePrinterProfiles(value: unknown): PrinterProfile[] {
         receiptItemSize: source.receiptItemSize === "standard" || source.receiptItemSize === "doubleHeight" || source.receiptItemSize === "doubleWidthHeight" ? source.receiptItemSize : "doubleHeight",
         receiptTitleWeight: legacyTitleWeight,
         receiptItemWeight: legacyItemWeight,
-        receiptLeftMarginSpaces: typeof source.receiptLeftMarginSpaces === "number" && Number.isInteger(source.receiptLeftMarginSpaces) ? Math.max(0, Math.min(6, source.receiptLeftMarginSpaces)) : 0,
+        receiptLeftMarginSpaces: typeof source.receiptLeftMarginSpaces === "number" && Number.isInteger(source.receiptLeftMarginSpaces) ? Math.max(0, Math.min(6, source.receiptLeftMarginSpaces)) : 1,
         receiptTopFeedLines: typeof source.receiptTopFeedLines === "number" && Number.isInteger(source.receiptTopFeedLines) ? Math.max(0, Math.min(5, source.receiptTopFeedLines)) : 0,
         lineSpacingDots: typeof source.lineSpacingDots === "number" && Number.isInteger(source.lineSpacingDots) && source.lineSpacingDots >= 24 && source.lineSpacingDots <= 60 ? source.lineSpacingDots : 34,
       } : {

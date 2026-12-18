@@ -80,6 +80,7 @@ export function sortOrderLinesByCategory<T extends { productId: string }>(
 
 export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string, categories: readonly Category[] = [], isReversal = false): PrinterBatchJob[] {
   const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
+  const categoryNameById = new Map(categories.map((category) => [category.id, category.name]));
   const reversalPrint = isReversal || getOrderStatus(order) === "已反結帳" || getOrderStatus(order) === "已退貨";
   return profiles.flatMap((profile): PrinterBatchJob[] => {
     if (profile.enabled === false || getPrinterRole(profile) === "einvoice") return [];
@@ -90,7 +91,14 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
       ? sortOrderLinesByCategory(selectedLines, products, categories)
       : selectedLines;
     if (lines.length === 0) return [];
-    const copiedLines = lines.map((line) => ({ ...line, choices: line.choices.map((choice) => ({ ...choice })) }));
+    const copiedLines = lines.map((line) => {
+      const categoryName = categoryNameById.get(categoryByProductId.get(line.productId) ?? "");
+      return {
+        ...line,
+        ...(categoryName ? { categoryName } : {}),
+        choices: line.choices.map((choice) => ({ ...choice })),
+      };
+    });
     const totalAmount = printFullOrder ? orderPayableTotal(order) : copiedLines.reduce((sum, line) => sum + lineTotal(line), 0);
     const delegate = resolveTemporaryDelegateTarget(profile, profiles);
     const isDelegated = Boolean(delegate);

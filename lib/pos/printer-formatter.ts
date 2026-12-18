@@ -3,7 +3,6 @@ import {
   createDefaultPrinterLineFontSizes,
   createDefaultPrinterLineFontWeights,
   createDefaultReceiptColumnOffsets,
-  lineTotal,
   lineUnitTotal,
   type EscPosFontSize,
   type PrinterLineVisibility,
@@ -275,13 +274,30 @@ function positionedReceiptRows(
   columns: number,
   positions: ReturnType<typeof createDefaultReceiptColumnOffsets>[EscPosFontSize],
   preset: EscPosFontSize = size,
+  edgeInsetCells = 0,
+  leftInsetCells = 0,
 ): string[] {
   const capacity = Math.max(1, Math.floor(columns / horizontalScale(size)));
   const toRenderedCell = (value: number) => Math.round(value * horizontalScale(preset) / horizontalScale(size));
   const boundedIndex = (value: number) => Math.max(0, Math.min(capacity - 1, toRenderedCell(value)));
-  const nameStart = boundedIndex(positions.itemName);
-  const quantityStart = boundedIndex(positions.quantity);
-  const subtotalEdge = boundedIndex(positions.subtotal);
+  const nameStart = Math.min(capacity - 1, boundedIndex(positions.itemName) + leftInsetCells);
+  const originalQuantityStart = Math.min(capacity - 1, boundedIndex(positions.quantity) + leftInsetCells);
+  const originalSubtotalEdge = boundedIndex(positions.subtotal);
+  let quantityStart = originalQuantityStart;
+  let subtotalEdge = originalSubtotalEdge;
+  if (edgeInsetCells > 0) {
+    const inset = Math.max(1, Math.round(edgeInsetCells / horizontalScale(size)));
+    quantityStart = Math.min(capacity - 1, quantityStart + inset);
+    subtotalEdge = Math.max(0, subtotalEdge - inset);
+    const quantityWidth = displayWidth(quantity);
+    const amountWidth = displayWidth(fitColumns(subtotal, capacity));
+    while (quantityStart + quantityWidth + amountWidth > subtotalEdge
+      && quantityStart > originalQuantityStart
+      && subtotalEdge < originalSubtotalEdge) {
+      quantityStart -= 1;
+      subtotalEdge += 1;
+    }
+  }
   const nameCapacity = Math.max(0, quantityStart - nameStart - 1);
   const nameText = cleanText(name);
   const nameFits = fitColumns(nameText, nameCapacity);
@@ -322,6 +338,23 @@ function formatChoice(
     ? amount > 0 ? ` (+${amount})` : amount < 0 ? ` (${amount})` : embeddedAmount
     : "";
   return `${name}${quantity}${price}`;
+}
+
+function receiptLineTotal(item: PrinterBatchJob["lines"][number]): number {
+  const basePrice = item.gifted === true ? 0 : item.unitPrice;
+  const modifierTotal = item.choices.reduce((sum, choice) => sum + choice.unitPrice * choice.quantity, 0);
+  return (basePrice + modifierTotal) * item.quantity;
+}
+
+function groupReceiptLinesByCategory(lines: PrinterBatchJob["lines"]): PrinterBatchJob["lines"] {
+  const groups = new Map<string, PrinterBatchJob["lines"]>();
+  for (const item of lines) {
+    const key = cleanText(item.categoryName) || "";
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+  return [...groups.values()].flat();
 }
 
 function photoStyleChoiceRows(choices: string[], maxColumns: number): string[] {
@@ -408,12 +441,12 @@ function formatEscPos(job: PrinterBatchJob): string {
   if (job.ticketType === "pickup-ticket") return formatPickupTicketPayload(job);
   const profile = job.profile;
   const columns = profile.paperWidth === 58 ? 32 : 42;
-  const margin = Math.max(0, Math.min(6, Math.trunc(profile.receiptLeftMarginSpaces ?? 0)));
+  const margin = Math.max(0, Math.min(6, Math.trunc(profile.receiptLeftMarginSpaces ?? 1)));
   const width = Math.max(8, columns - margin);
   const configuredLineSpacing = profile.lineSpacingDots;
   const lineSpacingDots = Number.isInteger(configuredLineSpacing) && configuredLineSpacing! >= 24 && configuredLineSpacing! <= 60
     ? configuredLineSpacing!
-    : 36;
+    : 34;
   const titleSize = profile.receiptTitleSize ?? "doubleWidthHeight";
   const itemSize = profile.receiptItemSize ?? "doubleHeight";
   const fontWeights = profile.lineFontWeights ?? createDefaultPrinterLineFontWeights(
@@ -430,9 +463,14 @@ function formatEscPos(job: PrinterBatchJob): string {
   const columnOffsets = profile.receiptColumnOffsets ?? createDefaultReceiptColumnOffsets(profile.paperWidth === 58 ? 58 : 80);
   const feedLines = Math.max(0, Math.min(5, Math.trunc(profile.receiptTopFeedLines ?? 0)));
   const lines: string[] = [`${ESC}@`, ...(profile.fontMode === "utf8" ? [] : ["\x1c&"]), LF.repeat(feedLines)];
-  const lineSpacingCommand = (size: EscPosFontSize) => {
-    const minimumDots = size === "standard" ? 36 : size === "doubleHeight" ? 54 : 72;
-    return `${ESC}3${String.fromCharCode(Math.max(lineSpacingDots, minimumDots))}`;
+  const lineSpacingCommand = (size: EscPosFontSize, compactFollowingGap = false) => {
+    const glyphHeight = size === "standard" ? 24 : 48;
+    const minimumDots = size === "standard" ? 32 : size === "doubleHeight" ? 52 : 60;
+    const effectiveDots = Math.max(lineSpacingDots, minimumDots);
+    const dots = compactFollowingGap
+      ? glyphHeight + Math.round((effectiveDots - glyphHeight) * 0.5)
+      : effectiveDots;
+    return `${ESC}3${String.fromCharCode(dots)}`;
   };
   const line = (
     text: string,
@@ -441,6 +479,7 @@ function formatEscPos(job: PrinterBatchJob): string {
     bold = false,
     indent = 0,
     absolutePosition = false,
+    compactFollowingGap = false,
   ) => {
     const scale = horizontalScale(size);
     const leftSpaces = absolutePosition ? 0 : alignment === "left" ? margin + Math.max(0, Math.trunc(indent)) : 0;
@@ -448,7 +487,7 @@ function formatEscPos(job: PrinterBatchJob): string {
       ? Math.max(1, Math.floor(columns / scale))
       : Math.max(1, Math.floor((width - leftSpaces * scale) / scale));
     const fitted = fitColumns(text, available);
-    lines.push(lineSpacingCommand(size), `${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}`, alignment === "left" ? " ".repeat(leftSpaces) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+    lines.push(lineSpacingCommand(size, compactFollowingGap), `${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}`, alignment === "left" ? " ".repeat(leftSpaces) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
   };
   const rowLine = (
     section: "receipt" | "kitchen",
@@ -459,11 +498,12 @@ function formatEscPos(job: PrinterBatchJob): string {
     bold?: boolean,
     indent = 0,
     absolutePosition = false,
+    compactFollowingGap = false,
   ) => {
     const configured = fontSizes[section][key as keyof typeof fontSizes[typeof section]];
     const configuredWeight = fontWeights[section][key as keyof typeof fontWeights[typeof section]];
     const size = configured ?? defaultSize;
-    line(text, alignment, size, bold ?? configuredWeight === "bold", indent, absolutePosition);
+    line(text, alignment, size, bold ?? configuredWeight === "bold", indent, absolutePosition, compactFollowingGap);
   };
   const dividerLine = () => {
     lines.push(lineSpacingCommand("standard"), `${ESC}a\x00`, scaledLine("-".repeat(columns), "standard"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
@@ -496,26 +536,42 @@ function formatEscPos(job: PrinterBatchJob): string {
 
     const columnPreset = fontSizes.receipt.header;
     const columnPositions = columnOffsets[columnPreset];
+    const receiptInsetCells = Math.max(1, Math.round(columns * 5 / (profile.paperWidth === 58 ? 58 : 80)));
     const positionedRow = (name: string, quantity: string, subtotal: string, size: EscPosFontSize) =>
-      positionedReceiptRows(name, quantity, subtotal, size, columns, columnPositions, columnPreset);
+      positionedReceiptRows(name, quantity, subtotal, size, columns, columnPositions, columnPreset, receiptInsetCells, margin);
     const customizationStart = (size: EscPosFontSize) => Math.max(0, Math.min(
       Math.floor(columns / horizontalScale(size)) - 1,
-      Math.round((columnPositions.itemName + 2) * horizontalScale(columnPreset) / horizontalScale(size)),
+      Math.round((columnPositions.itemName + margin + 2) * horizontalScale(columnPreset) / horizontalScale(size)),
     ));
     const customizationSize = fontSizes.receipt.choices;
     const summaryLeftPhysical = customizationStart(customizationSize) * horizontalScale(customizationSize);
-    const summaryRightPhysical = columnPositions.quantity * horizontalScale(columnPreset);
     const summaryLine = (left: string, right: string, key: "amountSummary" | "paymentSummary") => {
-      const size = fontSizes.receipt[key];
-      const scale = horizontalScale(size);
-      const summaryColumns = Math.max(1, Math.floor(columns / scale));
-      const leftStart = Math.min(summaryColumns - 1, Math.floor(summaryLeftPhysical / scale));
-      const rightStart = Math.min(summaryColumns - 1, Math.floor(summaryRightPhysical / scale));
-      const rightColumn = Math.max(rightStart, leftStart + 1);
-      const fittedLeft = fitColumns(cleanText(left), Math.max(0, rightColumn - leftStart - 1));
-      const fittedRight = fitColumns(cleanText(right), Math.max(0, summaryColumns - rightColumn));
-      const text = `${" ".repeat(leftStart)}${fittedLeft}${" ".repeat(Math.max(1, rightColumn - leftStart - displayWidth(fittedLeft)))}${fittedRight}`;
-      lines.push(lineSpacingCommand(size), `${ESC}a\x00`, scaledLine(text, size, fontWeights.receipt[key] === "bold"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+      const rightText = cleanText(right);
+      const delimiterAt = rightText.lastIndexOf("：");
+      const rightPrefix = delimiterAt >= 0 ? rightText.slice(0, delimiterAt + 1) : "";
+      const quantityValuePhysicalStart = Math.round(columnPositions.quantity * horizontalScale(columnPreset)) + margin + receiptInsetCells;
+      const layoutFor = (size: EscPosFontSize) => {
+        const scale = horizontalScale(size);
+        const summaryColumns = Math.max(1, Math.floor(columns / scale));
+        const leftStart = Math.min(summaryColumns - 1, Math.floor(summaryLeftPhysical / scale));
+        const valueStart = Math.min(summaryColumns - 1, Math.floor(quantityValuePhysicalStart / scale));
+        const rightStart = Math.max(0, valueStart - displayWidth(rightPrefix));
+        const leftCapacity = Math.max(0, rightStart - leftStart - 1);
+        return {
+          size,
+          leftStart,
+          rightStart,
+          leftCapacity,
+          rightCapacity: Math.max(1, summaryColumns - rightStart),
+          fits: leftCapacity >= displayWidth(cleanText(left)),
+        };
+      };
+      let layout = layoutFor(fontSizes.receipt[key]);
+      if (!layout.fits && horizontalScale(layout.size) > 1) layout = layoutFor("doubleHeight");
+      const fittedLeft = fitColumns(cleanText(left), layout.leftCapacity);
+      const fittedRight = fitColumns(rightText, layout.rightCapacity);
+      const text = `${" ".repeat(layout.leftStart)}${fittedLeft}${" ".repeat(Math.max(1, layout.rightStart - layout.leftStart - displayWidth(fittedLeft)))}${fittedRight}`;
+      lines.push(lineSpacingCommand(layout.size), `${ESC}a\x00`, scaledLine(text, layout.size, fontWeights.receipt[key] === "bold"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
     };
     if (visibility.receipt.header) {
       const size = fontSizes.receipt.header;
@@ -523,19 +579,22 @@ function formatEscPos(job: PrinterBatchJob): string {
     }
     if (visibility.receipt.divider) dividerLine();
 
-    for (const item of job.lines) {
+    for (const item of groupReceiptLinesByCategory(job.lines)) {
       if (!visibility.receipt.items) continue;
-      const amount = Math.round(lineTotal(item)) * (job.isReversal ? -1 : 1);
+      const amount = Math.round(receiptLineTotal(item)) * (job.isReversal ? -1 : 1);
       const configuredSize = fontSizes.receipt.items ?? itemSize;
-      for (const row of positionedRow(item.name, String(item.quantity), String(amount), configuredSize))
-        rowLine("receipt", "items", row, configuredSize, "left", undefined, 0, true);
-      if (visibility.receipt.choices) {
-        const choiceSize = fontSizes.receipt.choices;
-        const choiceStart = customizationStart(choiceSize);
-        const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(choiceSize)) - choiceStart);
-        for (const row of formatChoiceRows(item.choices, true, choiceWidth))
-          rowLine("receipt", "choices", `${" ".repeat(choiceStart)}${row.replace(/^ {2}/, "")}`, choiceSize, "left", undefined, 0, true);
-      }
+      const categoryPrefix = job.profile.showCategoryPrefix && item.categoryName?.trim()
+        ? `[${cleanText(item.categoryName)}] `
+        : "";
+      const itemName = `${categoryPrefix}${item.name}`;
+      const choiceSize = fontSizes.receipt.choices;
+      const choiceStart = customizationStart(choiceSize);
+      const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(choiceSize)) - choiceStart);
+      const choiceRows = visibility.receipt.choices ? formatChoiceRows(item.choices, true, choiceWidth) : [];
+      for (const row of positionedRow(itemName, String(item.quantity), String(amount), configuredSize))
+        rowLine("receipt", "items", row, configuredSize, "left", undefined, 0, true, choiceRows.length > 0);
+      for (const row of choiceRows)
+        rowLine("receipt", "choices", `${" ".repeat(choiceStart)}${row.replace(/^ {2}/, "")}`, choiceSize, "left", undefined, 0, true);
     }
 
     if (visibility.receipt.divider) dividerLine();

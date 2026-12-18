@@ -136,6 +136,7 @@ describe("結帳多機分單", () => {
     ]);
     for (const job of jobs) {
       expect(job.lines.map((line) => line.name)).toEqual(["牛肉麵", "[贈]冬瓜茶", "冬瓜茶第二杯", "未分類商品"]);
+      expect(job.lines.map((line) => line.categoryName)).toEqual(["主食", "飲品", "飲品", undefined]);
       expect(job.lines[1]?.unitPrice).toBe(0);
       expect(job.lines[1]?.choices[0]?.optionName).toBe("珍珠");
     }

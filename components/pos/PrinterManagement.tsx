@@ -166,6 +166,7 @@ const initial = (): PrinterProfile => ({
   enabled: true,
   printFullOrder: false,
   printHandoverReport: false,
+  showCategoryPrefix: false,
   categoryIds: [],
   mode: "escpos",
   connection: "usb",
@@ -1574,6 +1575,22 @@ export function PrinterManagement({
                   thumbColor={draft.printFullOrder ? C.orange : "#F4F3F1"}
                 />
               </View>
+              {draft.mode === "escpos" && getPrinterRole(draft) === "receipt" ? (
+                <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: C.ink, fontSize: 11, fontWeight: "800" }}>收據品名顯示分類前綴（例如 [鍋物]）</Text>
+                    <Text style={{ color: C.muted, fontSize: 9 }}>啟用後在品名之前列印商品分類；分類資料缺漏時不加前綴。</Text>
+                  </View>
+                  <Switch
+                    accessibilityRole="switch"
+                    accessibilityLabel="收據品名顯示分類前綴（例如 [鍋物]）"
+                    value={draft.showCategoryPrefix === true}
+                    onValueChange={(showCategoryPrefix) => patch({ showCategoryPrefix })}
+                    trackColor={{ false: C.line, true: "#F7B69E" }}
+                    thumbColor={draft.showCategoryPrefix === true ? C.orange : "#F4F3F1"}
+                  />
+                </View>
+              ) : null}
               {([ ["printOnHold", "掛單時自動列印單據"], ["printOnReversal", "反結帳時自動列印單據"] ] as const).map(([key, label]) => (
                 <View key={key} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 }}>
                   <View style={{ flex: 1 }}>
