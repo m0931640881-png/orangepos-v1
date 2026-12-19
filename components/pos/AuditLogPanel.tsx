@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { filterAuditEvents, getAuditEmployeeOptions } from "@/lib/pos/audit";
 import { employeeRoleLabel } from "@/lib/pos/permissions";
 import type { AuditEvent, Employee } from "@/lib/pos/types";

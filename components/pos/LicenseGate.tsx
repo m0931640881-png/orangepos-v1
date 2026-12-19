@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { getDateAuthorizationCode, getMachineBoundAuthorizationCode } from "@/lib/pos/license-code";
 import { readLocalActivation, saveLocalActivation, subscribeLocalActivation } from "@/lib/pos/license";
 import { getMachineCode } from "@/lib/pos/machine-code";

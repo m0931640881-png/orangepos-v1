@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { View } from "react-native";
 import { formatPrinterJob, formatPrinterJobBytes } from "@/lib/pos/printer-formatter";
 import { decodeBig5 } from "@/lib/pos/big5-codec";
 import { decodeGBK } from "@/lib/pos/gbk-codec";

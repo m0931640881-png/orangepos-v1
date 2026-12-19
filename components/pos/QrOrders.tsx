@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Switch, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { StyleSheet, Switch, View } from "react-native";
 import { getOrderStatus } from "@/lib/pos/orders";
 import { lineTotal, money } from "@/lib/pos/types";
 import type { Order } from "@/lib/pos/types";

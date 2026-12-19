@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { StyleSheet, View } from "react-native";
 import { useFirebaseStoreSession } from "@/components/pos/FirebaseStoreGate";
 import { setActiveLocalBranchId } from "@/lib/pos/database.web";
 import { getActiveBranchIdentityAsync, saveBranchIdentityAsync } from "@/lib/pos/branch-identity-store";

@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { StyleSheet, View } from "react-native";
 
 type DateRangePickerProps = {
   startDate: Date;

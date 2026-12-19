@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { ActivityIndicator, Modal, ScrollView, StyleSheet, View } from "react-native";
 import { runPosQaSelfTests, type QaSelfTestResult } from "@/lib/pos/qa-self-test";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFDF9", ink: "#292724", muted: "#77716B", line: "#E2DED7", green: "#26784E", paleGreen: "#E9F5EC", red: "#A6312B", paleRed: "#FCEDEA", paleOrange: "#FFF0E8" };

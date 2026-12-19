@@ -4,7 +4,7 @@ export type PosLayoutTier = "large" | "tablet" | "compact";
 
 export function getPosLayoutTier(width: number): PosLayoutTier {
   if (!Number.isFinite(width) || width < 768) return "compact";
-  if (width < 1100) return "tablet";
+  if (width < 1024) return "tablet";
   return "large";
 }
 

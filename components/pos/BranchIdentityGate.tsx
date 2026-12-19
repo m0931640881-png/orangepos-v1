@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState, type ReactNode } from "react";
-import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Platform, StyleSheet, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as SecureStore from "expo-secure-store";
 import { verifyBranchActivationCode, parseBranchActivationQr } from "@/lib/pos/branch-identity";

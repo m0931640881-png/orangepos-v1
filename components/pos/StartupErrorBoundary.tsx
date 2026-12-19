@@ -1,5 +1,6 @@
 import React, { Component, type ErrorInfo, type ReactNode } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { ScrollView, StyleSheet, View } from "react-native";
 
 type Props = { children: ReactNode };
 type State = { error: Error | null; isFatal: boolean };

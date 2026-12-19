@@ -22,6 +22,7 @@ import { LicenseGate } from "@/components/pos/LicenseGate";
 import { BranchIdentityGate } from "@/components/pos/BranchIdentityGate";
 import { FirebaseStoreGate } from "@/components/pos/FirebaseStoreGate";
 import { StartupErrorBoundary } from "@/components/pos/StartupErrorBoundary";
+import { AdaptiveTypographyProvider } from "@/components/pos/AdaptiveTypography";
 
 const DEFAULT_WEB_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 const DEFAULT_WEB_FRAME: Rect = { x: 0, y: 0, width: 0, height: 0 };
@@ -135,8 +136,10 @@ function RootLayoutContent() {
 
 export default function RootLayout() {
   return (
-    <StartupErrorBoundary>
-      <RootLayoutContent />
-    </StartupErrorBoundary>
+    <AdaptiveTypographyProvider>
+      <StartupErrorBoundary>
+        <RootLayoutContent />
+      </StartupErrorBoundary>
+    </AdaptiveTypographyProvider>
   );
 }

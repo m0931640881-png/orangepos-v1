@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { Fragment, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { StyleSheet, View } from "react-native";
 import type { HeldOrder } from "@/lib/pos/types";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import { cartTotal, money } from "@/lib/pos/types";

@@ -1,9 +1,11 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useEffect, useState, type ReactNode } from "react";
-import { StyleSheet, Switch, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { StyleSheet, Switch, View, type TextStyle, type ViewStyle } from "react-native";
 import type { ElectronicInvoiceSettings, MerchantProfile } from "@/lib/pos/types";
 import type { EInvoiceEnvironment } from "@/lib/pos/einvoice-credentials";
 import { createEmptyEInvoiceCredentials, loadEInvoiceCredentials, saveEInvoiceCredentials, type EInvoiceCredentialStore } from "@/lib/pos/einvoice-credentials";
+import { seedOfficialEInvoiceTestCredentials } from "@/lib/pos/einvoice-test-credentials";
 import { probeEInvoiceConnection, type ConnectionProbeCredentials } from "@/lib/pos/einvoice-connectivity";
 import { normalizeCarrierCode, validateMobileCarrierCode } from "@/lib/pos/einvoice-ui";
 
@@ -37,6 +39,7 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [carrierScanValue, setCarrierScanValue] = useState("");
   const [carrierScanResult, setCarrierScanResult] = useState<{ success: boolean; message: string } | null>(null);
+  const lastAutoSeedKeyRef = useRef("");
 
   useEffect(() => {
     setProfileDraft(merchantProfile);
@@ -58,6 +61,23 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
     });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    const provider = settings.integrationMode === "ecpay" || settings.integrationMode === "amego" ? settings.integrationMode : null;
+    if (settings.environment !== "test" || !provider) lastAutoSeedKeyRef.current = "";
+    if (!credentialsLoaded || settings.environment !== "test" || !provider) return;
+    const seedKey = `${settings.environment}:${provider}`;
+    if (lastAutoSeedKeyRef.current === seedKey) return;
+    lastAutoSeedKeyRef.current = seedKey;
+    const seeded = seedOfficialEInvoiceTestCredentials(apiCredentials, provider);
+    if (JSON.stringify(seeded) === JSON.stringify(apiCredentials)) return;
+    setApiCredentials(seeded);
+    setCredentialNotice("已將官方公開測試憑證填入測試環境；正式環境憑證保持獨立，不會被修改。");
+    void saveEInvoiceCredentials(seeded).then(
+      () => setCredentialNotice("官方測試憑證已保存於測試環境；正式環境憑證未變更。"),
+      () => setCredentialNotice("測試憑證自動保存失敗，請手動修改欄位後重試。"),
+    );
+  }, [apiCredentials, credentialsLoaded, settings.environment, settings.integrationMode]);
 
   useEffect(() => { setConnectionTest(null); }, [settings.integrationMode, settings.environment]);
 

@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Modal, StyleSheet, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { ActivityIndicator, Modal, StyleSheet, View } from "react-native";
 
 const palette = { ink: "#292724", muted: "#8A8580", line: "#E2DED7", orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#FFFDF9", pale: "#FFF0E8", green: "#3B8D65" };
 

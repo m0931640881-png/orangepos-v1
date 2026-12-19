@@ -2,7 +2,8 @@ import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
 import type { ScanOrderAlertSoundMode } from "@/lib/pos/types";
 import { useState } from "react";
-import { Modal, Platform, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Modal, Platform, StyleSheet, Switch, View } from "react-native";
 
 export type OrangeHelperSettingsProps = {
   remoteOrderDirectoryBound: boolean;

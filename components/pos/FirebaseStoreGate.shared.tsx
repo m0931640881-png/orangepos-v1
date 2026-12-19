@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Alert, Modal, Platform, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { createLocalStoreRegistration, bindVerifiedStoreDevice, connectStorePresence, firebaseConnectionErrorMessage, listenFirebaseConnectivity, listenStoreMenu, readStoreAccountStatus, removeStoreMenu, setFirebaseCustomerOrdering, setStoreOpen, syncStoreRegistration, writeStoreMenu, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime";
 import { clearCloudflareAccessToken } from "@/lib/pos/cloudflare-session";
 import { getOrCreateDeviceId } from "@/lib/pos/device-id";

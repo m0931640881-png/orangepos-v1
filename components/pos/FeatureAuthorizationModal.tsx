@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from "react-native";
 import { isFeatureAuthorizationCodeValid, type FeatureAuthorizationId } from "@/lib/pos/feature-authorization";
 import { saveLocalFeatureActivation } from "@/lib/pos/feature-license";
 import { getMachineCode } from "@/lib/pos/machine-code";

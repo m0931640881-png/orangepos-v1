@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { DateRangePicker } from "@/components/pos/DateRangePicker";
 import { getOrderStatus, ORDER_FILTERS, remainingReturnQuantity, returnedQuantity } from "@/lib/pos/orders";
 import { getLocalOrderById, queryLocalOrders } from "@/lib/pos/database";

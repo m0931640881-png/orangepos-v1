@@ -1,4 +1,5 @@
-import { Modal, StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { Modal, StyleSheet, View } from "react-native";
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { invoiceProviderBackend, type EInvoiceReminderCause, type EInvoiceReminderProvider } from "@/lib/pos/einvoice-reminders";
 

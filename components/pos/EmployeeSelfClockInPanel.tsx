@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { StyleSheet, View } from "react-native";
 import { findOpenAttendanceRecord, formatLocalDateTime, validateAttendanceIdentity } from "@/lib/pos/attendance";
 import { getAttendanceRoster } from "@/lib/pos/employee-access";
 import type { AttendanceRecord, Employee } from "@/lib/pos/types";

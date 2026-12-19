@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useRef, useState } from "react";
-import { ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from "react-native";
 import { getEmployeeCredential, verifyOwnerPin } from "@/lib/pos/credentials";
 import { authorizeEmployeeLogin, findEmployeeByLoginNumber } from "@/lib/pos/employee-access";
 import { isEngineerMasterCode } from "@/lib/pos/engineer-access";

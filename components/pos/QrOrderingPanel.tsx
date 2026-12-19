@@ -1,7 +1,8 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
 import QRCode from "react-native-qrcode-svg";
-import { StyleSheet, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { StyleSheet, View } from "react-native";
 import { LAN_ORDER_PORT } from "@/lib/pos/lan-order-server.types";
 import { exportQrLabels } from "@/lib/pos/qr-label-export";
 

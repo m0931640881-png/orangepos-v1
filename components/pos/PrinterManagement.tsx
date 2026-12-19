@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
-import { Alert, Platform, Switch, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Alert, Platform, Switch, View } from "react-native";
 import type { TextInputProps } from "react-native";
 import type {
   Category,

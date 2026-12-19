@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Alert, Switch, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Alert, Switch, View } from "react-native";
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import type { OrderNoteGroup, OrderNoteOption } from "@/lib/pos/types";
 import { moveOrderNoteItem, parseOrderNoteLimit } from "@/lib/pos/order-notes";

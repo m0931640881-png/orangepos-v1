@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useMemo, useRef, useState } from "react";
-import { Alert, Modal, StyleSheet, Text, TextInput, View, Vibration, useWindowDimensions } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Alert, Modal, StyleSheet, View, Vibration, useWindowDimensions } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import {

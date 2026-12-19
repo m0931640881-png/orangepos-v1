@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Linking, Platform, Share, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Alert, Linking, Platform, Share, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { calculatePayroll, createManualPayrollTestRecord, formatPayrollEmail, formatPayrollSlip } from "@/lib/pos/payroll";

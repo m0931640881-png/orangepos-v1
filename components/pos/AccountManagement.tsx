@@ -2,7 +2,8 @@ import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { bindUsbBackupDirectory, getUsbBackupDirectoryUri } from "@/lib/pos/usb-storage";
 import type { MerchantProfile } from "@/lib/pos/types";
 import { useEffect, useState } from "react";
-import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Platform, StyleSheet, View } from "react-native";
 
 const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" };
 

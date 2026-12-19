@@ -1,6 +1,7 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
+import { Alert, Modal, Platform, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from "react-native";
 import { buildCurrentShiftReport, buildHandoverReport, formatRevenuePeriodLabel, getRevenuePeriodBounds, type RevenuePeriod } from "@/lib/pos/revenue";
 import { queryLocalOrders } from "@/lib/pos/database";
 import { money, type AttendanceRecord, type Category, type EmailRecipientGroups, type Employee, type HandoverBackupMode, type HandoverRecord, type HandoverSettlementSnapshot, type MerchantProfile, type Order, type PrinterProfile, type Product } from "@/lib/pos/types";

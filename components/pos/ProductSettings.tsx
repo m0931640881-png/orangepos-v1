@@ -1,7 +1,8 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { PanResponder, Platform, Text, View } from "react-native";
+import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
+import { PanResponder, Platform, View } from "react-native";
 import type { Category, ModifierGroup, PrinterProfile, Product } from "@/lib/pos/types";
 import { filterModifierProductsByCategory, UNASSIGNED_PRODUCT_CATEGORY_ID } from "@/lib/pos/modifier-products";
 import { reorderCatalog } from "@/lib/pos/product-settings";
