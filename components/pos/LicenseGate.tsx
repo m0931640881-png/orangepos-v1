@@ -7,6 +7,7 @@ import { readLocalActivation, saveLocalActivation, subscribeLocalActivation } fr
 import { getMachineCode } from "@/lib/pos/machine-code";
 import { isPublicLicenseRoute } from "@/lib/pos/browser-route";
 import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 type Props = { children: ReactNode };
 
@@ -83,7 +84,7 @@ export function LicenseGate({ children }: Props) {
     <View style={s.card}>
       <Text style={s.title}>OrangePOS 本機授權</Text>
       <Text style={s.subtitle}>輸入本機授權碼以啟用 OrangePOS。</Text>
-      <TextInput
+      <AppNumericInput
         accessibilityLabel="今日授權碼"
         autoCapitalize="none"
         autoCorrect={false}

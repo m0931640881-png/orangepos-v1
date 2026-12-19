@@ -4,6 +4,7 @@ import type { MerchantProfile } from "@/lib/pos/types";
 import { useEffect, useState } from "react";
 import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
 import { Platform, StyleSheet, View } from "react-native";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" };
 
@@ -101,7 +102,7 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
       <Field label="地址" value={draft.address} onChange={(value) => update("address", value)} placeholder="選填" />
       <Field label="統一編號" value={draft.taxId} onChange={(value) => update("taxId", value)} placeholder="選填" keyboardType="numeric" />
       <FeedbackPressable disabled={saving} onPress={() => void saveProfile()} style={[styles.primaryButton, saving && styles.disabled]}><Text style={styles.primaryText}>{saving ? "保存中…" : "保存商家資料"}</Text></FeedbackPressable>
-      {!ownerConfigured && <View style={styles.ownerSetup}><Text style={styles.title}>店主登入</Text><Field label="店主姓名" value={ownerName} onChange={setOwnerName} placeholder="店主姓名" /><Field label="店主 PIN（4 位數）" value={ownerPin} onChange={(value) => setOwnerPin(value.replace(/\D/g, "").slice(0, 4))} placeholder="4 位數 PIN" keyboardType="numeric" /><FeedbackPressable disabled={ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)} onPress={() => void configureOwner()} style={[styles.primaryButton, (ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)) && styles.disabled]}><Text style={styles.primaryText}>{ownerSaving ? "保存中…" : "保存店主登入"}</Text></FeedbackPressable></View>}
+      {!ownerConfigured && <View style={styles.ownerSetup}><Text style={styles.title}>店主登入</Text><Field label="店主姓名" value={ownerName} onChange={setOwnerName} placeholder="店主姓名" /><Field label="店主 PIN（4 位數）" value={ownerPin} onChange={(value) => setOwnerPin(value.replace(/\D/g, "").slice(0, 4))} placeholder="4 位數 PIN" keyboardType="numeric" secureTextEntry maxLength={4} /><FeedbackPressable disabled={ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)} onPress={() => void configureOwner()} style={[styles.primaryButton, (ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)) && styles.disabled]}><Text style={styles.primaryText}>{ownerSaving ? "保存中…" : "保存店主登入"}</Text></FeedbackPressable></View>}
       {!!localNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{localNotice}</Text>}
     </View>
 
@@ -120,8 +121,9 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
   </View>;
 }
 
-function Field({ label, value, onChange, placeholder, keyboardType }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address" }) {
-  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} style={styles.input} /></View>;
+function Field({ label, value, onChange, placeholder, keyboardType, secureTextEntry = false, maxLength }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address"; secureTextEntry?: boolean; maxLength?: number }) {
+  const Input = keyboardType === "numeric" || keyboardType === "phone-pad" ? AppNumericInput : TextInput;
+  return <View style={styles.field}><Text style={styles.label}>{label}</Text><Input value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} mode={keyboardType === "phone-pad" ? "phone" : "integer"} secureTextEntry={secureTextEntry} maxLength={maxLength} autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"} autoCorrect={keyboardType !== "email-address"} style={styles.input} /></View>;
 }
 
 const styles = StyleSheet.create({

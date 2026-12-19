@@ -6,6 +6,7 @@ import { isFeatureAuthorizationCodeValid, type FeatureAuthorizationId } from "@/
 import { saveLocalFeatureActivation } from "@/lib/pos/feature-license";
 import { getMachineCode } from "@/lib/pos/machine-code";
 import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 type Props = {
   feature: FeatureAuthorizationId | null;
@@ -60,7 +61,7 @@ export function FeatureAuthorizationModal({ feature, onCancel, onAuthorized }: P
         <View style={styles.card}>
           <Text style={styles.title}>{feature ? FEATURE_LABELS[feature] : ""}</Text>
           <Text style={styles.deviceCode}>申請碼：{machineCode}</Text>
-          <TextInput
+          <AppNumericInput
             accessibilityLabel="功能今日授權碼"
             autoCapitalize="none"
             autoCorrect={false}

@@ -4,6 +4,7 @@ import type { ScanOrderAlertSoundMode } from "@/lib/pos/types";
 import { useState } from "react";
 import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
 import { Modal, Platform, StyleSheet, Switch, View } from "react-native";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 export type OrangeHelperSettingsProps = {
   remoteOrderDirectoryBound: boolean;
@@ -149,7 +150,7 @@ export function OrangeHelperSettings({
       <View style={styles.modalBackdrop}><View style={styles.modalCard}>
         <Text style={styles.title}>解鎖共用資料夾管理</Text>
         <Text style={styles.caption}>請輸入工程師管理密碼；離開此頁面後會自動重新上鎖。</Text>
-        <TextInput autoFocus value={engineerPassword} onChangeText={(value) => setEngineerPassword(value.replace(/\D/g, "").slice(0, 8))} keyboardType="number-pad" secureTextEntry maxLength={8} placeholder="工程師管理密碼" style={styles.input} />
+        <AppNumericInput autoFocus value={engineerPassword} onChangeText={(value) => setEngineerPassword(value.replace(/\D/g, "").slice(0, 8))} keyboardType="number-pad" secureTextEntry maxLength={8} placeholder="工程師管理密碼" style={styles.input} />
         {!!unlockError && <Text style={styles.error}>{unlockError}</Text>}
         <View style={styles.modalActions}>
           <FeedbackPressable onPress={() => { setUnlockModalVisible(false); setEngineerPassword(""); setUnlockError(""); }} style={[styles.secondaryButton, { flex: 1 }]}><Text style={styles.secondaryText}>取消</Text></FeedbackPressable>

@@ -13,6 +13,7 @@ import { resetLocalDatabaseForStore, saveLocalState, setActiveLocalBranchId } fr
 import { getMachineCode } from "@/lib/pos/machine-code";
 import type { PosState } from "@/lib/pos/types";
 import { isExternalRoute } from "@/lib/pos/browser-route";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 const LOGIN_KEY = "orangepos-firebase-store-session";
 const DB_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
@@ -412,7 +413,7 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
             <Text style={s.label}>商家名稱</Text><TextInput value={storeName} onChangeText={setStoreName} placeholder="商家名稱" style={s.input}/>
             <Text style={s.label}>商家帳號</Text><TextInput autoCapitalize="none" autoCorrect={false} value={username} onChangeText={setUsername} placeholder="商家帳號（英數字）" style={s.input}/>
             <Text style={s.label}>設定密碼</Text><TextInput secureTextEntry autoCapitalize="none" value={password} onChangeText={setPassword} placeholder="至少 4 碼" style={s.input}/>
-            <Text style={s.label}>本機授權碼</Text><TextInput keyboardType="number-pad" value={authorizationCode} onChangeText={setAuthorizationCode} placeholder="輸入今日授權碼" style={s.input}/>
+            <Text style={s.label}>本機授權碼</Text><AppNumericInput keyboardType="number-pad" value={authorizationCode} onChangeText={setAuthorizationCode} placeholder="輸入今日授權碼" style={s.input}/>
             {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}{!!notice && <Text style={s.notice}>{notice}</Text>}
             <FeedbackPressable disabled={busy || !deviceId} onPress={() => void register()} style={[s.button,(busy||!deviceId)&&s.disabled]}><Text style={s.buttonText}>{busy ? "處理中…" : "建立帳號並進入 POS"}</Text></FeedbackPressable>
           </ScrollView>

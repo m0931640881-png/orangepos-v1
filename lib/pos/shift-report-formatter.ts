@@ -229,6 +229,9 @@ export function buildShiftReport(
     append(normalPair(label, value, reportColumns, edgeForFont(rightEdge)), { size: fontSize });
   const emphasized = (label: string, value: string, rightEdge = 32) =>
     append(normalPair(label, value, reportColumns, edgeForFont(rightEdge)), { size: fontSize, bold: true });
+  const staffRightEdge = edgeForFont(32);
+  const staffValue = truncateText(formatText(report.handoverStaff), Math.max(0, staffRightEdge - 2));
+  const productQuantityColumn = Math.max(0, staffRightEdge - textWidth(staffValue));
 
   // Printer reset followed immediately by the Big5-selection command.
   const output = [
@@ -240,7 +243,7 @@ export function buildShiftReport(
     : reportPart === "products"
       ? "【交接班結算報表 - 商品統計】"
       : "【交接班結算報表】";
-  append(report.reportTitle ?? defaultTitle, { align: 1, size: "doubleWidthHeight", bold: true });
+  append(report.reportTitle ?? defaultTitle, { align: 1, size: "doubleHeight", bold: true });
   append("=".repeat(columns), { size: "standard" });
 
   pair("班別單號", formatText(report.shiftNumber));
@@ -270,7 +273,9 @@ export function buildShiftReport(
       }
       const gifted = product.gifted || /^\[贈\]/u.test(product.name);
       const name = product.name.replace(/^\[贈\]\s*/u, "");
-      pair(`${gifted ? "[贈] " : ""}${name}`, `x ${Math.trunc(product.quantity)}`);
+      const label = `${gifted ? "[贈] " : ""}${name}`;
+      const quantity = truncateText(`× ${Math.trunc(product.quantity)}`, Math.max(0, reportColumns - productQuantityColumn));
+      append(`${padRight(label, productQuantityColumn)}${quantity}`, { size: fontSize });
     };
     if (reportPart === "full") {
       products.forEach(appendProductRow);

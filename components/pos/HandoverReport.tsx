@@ -14,8 +14,11 @@ import { buildHandoverAttendanceDetails, collectHandoverAttendanceSnapshots, mer
 import { buildHandoverBackupEmailBody, formatHandoverBackupSubject } from "@/lib/pos/handover-backup-email";
 import type { CsvCell } from "@/lib/pos/usb-csv";
 import { buildHandoverProductSales, getRecentHandoverDateKeys, localDateKey, pruneRecentHandoverRecords } from "@/lib/pos/handover-history";
+import { summarizeHandoverPayments } from "@/lib/pos/handover-payment-totals";
 import { sendHandoverReportPair } from "@/lib/pos/handover-print";
 import { buildInvoiceHandoverReminderLines, getEffectiveInvoiceRemainingCount, type EInvoiceReminderSettings } from "@/lib/pos/einvoice-reminders";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
+import { DateTimeWheelInput } from "@/components/pos/DateTimeWheelInput";
 
 const C = {
   orange: "#F15A24",
@@ -135,14 +138,6 @@ function liveShiftPrintData(
   const salesEvents = report.events.filter((event) => event.kind === "銷售");
   const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
   const shiftOrders = orders.filter((order) => salesOrderIds.has(order.id));
-  const paymentTotals = new Map<string, { count: number; amount: number }>();
-  for (const order of shiftOrders) {
-    for (const payment of order.payments ?? []) {
-      const name = payment.method.trim() || "其他";
-      const entry = paymentTotals.get(name) ?? { count: 0, amount: 0 };
-      paymentTotals.set(name, { count: entry.count + 1, amount: entry.amount + payment.amount });
-    }
-  }
   const sourceTotals = new Map<string, { count: number; amount: number }>();
   for (const event of salesEvents) {
     const name = event.source === "qr" ? "桌邊掃碼" : "現場點餐";
@@ -155,7 +150,7 @@ function liveShiftPrintData(
   }).length;
   const dayCode = `${closedAt.getFullYear()}${String(closedAt.getMonth() + 1).padStart(2, "0")}${String(closedAt.getDate()).padStart(2, "0")}`;
   const refundEvents = report.events.filter((event) => event.kind !== "銷售");
-  const payments = [...paymentTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) }));
+  const payments = summarizeHandoverPayments(shiftOrders);
   const cashSales = payments.filter((payment) => payment.name.includes("現金")).reduce((sum, payment) => sum + payment.amount, 0);
   const expectedCash = openingCash == null ? null : Math.round(openingCash + cashSales - (cashRefunds ?? 0));
   const categorizedProductSales = buildHandoverProductSales(orders, salesOrderIds, categories, products);
@@ -194,14 +189,6 @@ function dailySettlementPrintData(
   const salesEvents = report.events.filter((event) => event.kind === "銷售");
   const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
   const dailyOrders = orders.filter((order) => salesOrderIds.has(order.id));
-  const paymentTotals = new Map<string, { count: number; amount: number }>();
-  for (const order of dailyOrders) {
-    for (const payment of order.payments ?? []) {
-      const name = payment.method.trim() || "其他";
-      const entry = paymentTotals.get(name) ?? { count: 0, amount: 0 };
-      paymentTotals.set(name, { count: entry.count + 1, amount: entry.amount + payment.amount });
-    }
-  }
   const sourceTotals = new Map<string, { count: number; amount: number }>();
   for (const event of salesEvents) {
     const name = event.source === "qr" ? "桌邊掃碼" : "現場點餐";
@@ -211,7 +198,7 @@ function dailySettlementPrintData(
   const start = new Date(report.startAt);
   const lastMinute = new Date(Date.parse(report.endAt) - 60_000);
   const dayCode = `${start.getFullYear()}${String(start.getMonth() + 1).padStart(2, "0")}${String(start.getDate()).padStart(2, "0")}`;
-  const payments = [...paymentTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) }));
+  const payments = summarizeHandoverPayments(dailyOrders);
   return {
     storeName: merchantProfile?.businessName?.trim() || "橘點 POS",
     reportTitle: "【日結算報表】",
@@ -538,9 +525,9 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           }
         }
         const title = part === "accounts" ? "【交接班結算報表 - 帳務聯】" : part === "products" ? "【交接班結算報表 - 商品統計】" : settlement.reportTitle ?? "交接班報表";
-        return `<section class="slip"><h2>${esc(settlement.storeName)}<br>${esc(title)}</h2><table>${rows.map(([left, right]) => `<tr><td>${esc(left)}</td><td>${esc(right)}</td></tr>`).join("")}</table></section>`;
+        return `<section class="slip"><h2><span class="store-title">${esc(settlement.storeName)}</span><span class="report-title">${esc(title)}</span></h2><table>${rows.map(([left, right]) => `<tr><td>${esc(left)}</td><td>${esc(right)}</td></tr>`).join("")}</table></section>`;
       };
-      const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${paperWidth}mm auto;margin:2mm}body{width:${paperWidth - 4}mm;margin:0;font:11px/1.5 monospace;color:#111}.slip{page-break-after:always;break-after:page}.slip:last-child{page-break-after:auto;break-after:auto}h2{font-size:15px;text-align:center;margin:0 0 6px}table{width:100%;border-collapse:collapse}td{padding:1px 0;vertical-align:top}td:last-child{text-align:right;white-space:nowrap}</style></head><body>${parts.map(renderSlip).join("")}<script>window.onload=()=>{window.focus();window.print()}</script></body></html>`;
+      const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${paperWidth}mm auto;margin:2mm}body{width:${paperWidth - 4}mm;margin:0;font:11px/1.5 monospace;color:#111}.slip{page-break-after:always;break-after:page}.slip:last-child{page-break-after:auto;break-after:auto}h2{font-size:15px;text-align:center;margin:0 0 6px}.store-title,.report-title{display:block}.report-title{font-size:13px;white-space:nowrap}table{width:100%;border-collapse:collapse}td{padding:1px 0;vertical-align:top}td:last-child{text-align:right;white-space:nowrap}</style></head><body>${parts.map(renderSlip).join("")}<script>window.onload=()=>{window.focus();window.print()}</script></body></html>`;
       const frame = document.createElement("iframe");
       frame.title = "交接班報表列印";
       frame.style.position = "fixed"; frame.style.width = "1px"; frame.style.height = "1px"; frame.style.left = "-10000px"; frame.style.border = "0";
@@ -800,13 +787,13 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           <Text style={styles.productSalesTitle}>交接班現金盤點</Text>
           <Text style={styles.attendanceHint}>應有現金＝開班備用金＋本班現金銷售－現金退款／支出</Text>
           <Text style={styles.sectionCaption}>開班備用金（保存為本機下次預設）</Text>
-          <TextInput accessibilityLabel="開班備用金" value={openingCashDraft} onChangeText={setOpeningCashDraft} onBlur={() => { const value = Number(openingCashDraft); if (Number.isFinite(value) && value >= 0) void onSaveOpeningCash(value).catch((error) => setNotice(`開班備用金保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`)); }} keyboardType="decimal-pad" placeholder="3000" style={styles.cashInput}/>
+          <AppNumericInput accessibilityLabel="開班備用金" value={openingCashDraft} onChangeText={setOpeningCashDraft} onBlur={() => { const value = Number(openingCashDraft); if (Number.isFinite(value) && value >= 0) void onSaveOpeningCash(value).catch((error) => setNotice(`開班備用金保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`)); }} keyboardType="decimal-pad" placeholder="3000" style={styles.cashInput}/>
           <Text style={styles.cashSummaryLine}>本班現金銷售收入：{money(shiftCashSales)}</Text>
           <Text style={styles.sectionCaption}>現金退款／支出</Text>
-          <TextInput accessibilityLabel="現金退款或支出" value={cashRefundDraft} onChangeText={setCashRefundDraft} keyboardType="decimal-pad" placeholder="0" style={styles.cashInput}/>
+          <AppNumericInput accessibilityLabel="現金退款或支出" value={cashRefundDraft} onChangeText={setCashRefundDraft} keyboardType="decimal-pad" placeholder="0" style={styles.cashInput}/>
           <Text style={styles.cashSummaryLine}>錢箱應有現金：{money(expectedCashValue)}</Text>
           <Text style={styles.sectionCaption}>錢箱實際點鈔金額</Text>
-          <TextInput accessibilityLabel="錢箱實際點鈔金額" value={cashCountedDraft} onChangeText={setCashCountedDraft} keyboardType="decimal-pad" placeholder="交班點鈔金額" style={styles.cashInput}/>
+          <AppNumericInput accessibilityLabel="錢箱實際點鈔金額" value={cashCountedDraft} onChangeText={setCashCountedDraft} keyboardType="decimal-pad" placeholder="交班點鈔金額" style={styles.cashInput}/>
           <Text style={[styles.cashDifferenceLine, cashDifferenceValue !== null && cashDifferenceValue < 0 && { color: C.danger }]}>現金短溢差額：{cashDifferenceValue === null ? "尚未輸入實點金額" : `${cashDifferenceValue >= 0 ? "+" : "-"}${money(Math.abs(cashDifferenceValue))}`}</Text>
         </View>
         <View style={styles.attendanceEditor}>
@@ -821,9 +808,9 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           {attendanceDraft.map((attendance, index) => (
             <View key={`${attendance.employeeId ?? "manual"}-${index}`} style={styles.attendanceRow}>
               <TextInput accessibilityLabel={`出勤員工 ${index + 1} 姓名`} value={attendance.employeeName} onChangeText={(value) => updateAttendanceDraft(index, { employeeName: value })} placeholder="員工姓名" placeholderTextColor="#9B958E" style={[styles.attendanceInput, styles.attendanceNameInput]} />
-              <TextInput accessibilityLabel={`出勤員工 ${index + 1} 上班時間`} value={attendance.clockIn} onChangeText={(value) => updateAttendanceDraft(index, { clockIn: value })} placeholder="上班 HH:mm" placeholderTextColor="#9B958E" keyboardType="numbers-and-punctuation" maxLength={16} style={styles.attendanceInput} />
+              <DateTimeWheelInput mode="time" accessibilityLabel={`出勤員工 ${index + 1} 上班時間`} value={attendance.clockIn} onChange={(value) => updateAttendanceDraft(index, { clockIn: value })} placeholder="選擇上班時間" style={styles.attendanceInput} allowClear />
               <Text style={styles.attendanceTilde}>～</Text>
-              <TextInput accessibilityLabel={`出勤員工 ${index + 1} 下班時間`} value={attendance.clockOut} onChangeText={(value) => updateAttendanceDraft(index, { clockOut: value })} placeholder="下班 HH:mm" placeholderTextColor="#9B958E" keyboardType="numbers-and-punctuation" maxLength={16} style={styles.attendanceInput} />
+              <DateTimeWheelInput mode="time" accessibilityLabel={`出勤員工 ${index + 1} 下班時間`} value={attendance.clockOut} onChange={(value) => updateAttendanceDraft(index, { clockOut: value })} placeholder="選擇下班時間" style={styles.attendanceInput} allowClear />
               <FeedbackPressable accessibilityRole="button" accessibilityLabel={`刪除出勤員工 ${index + 1}`} onPress={() => setAttendanceDraft((current) => current.filter((_, itemIndex) => itemIndex !== index))} style={styles.attendanceRemoveButton}><Text style={styles.attendanceRemoveText}>移除</Text></FeedbackPressable>
             </View>
           ))}

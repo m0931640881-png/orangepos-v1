@@ -84,6 +84,10 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     const accountBytes = buildShiftReport(report, { reportPart: "accounts" });
     const account = decodeBig5(accountBytes);
     expect(account).toContain("【交接班結算報表 - 帳務聯】");
+    const accountTitleLine = account.split("\n").find((line) => line.includes("【交接班結算報表 - 帳務聯】"));
+    expect(accountTitleLine).toBeTruthy();
+    expect(accountTitleLine).toContain("\x1d!\x01");
+    expect(displayWidth(visibleText(accountTitleLine!))).toBeLessThanOrEqual(42);
     expect(account).toContain("營業總覽");
     expect(account).toContain("付款方式明細");
     expect(account).toContain("訂單來源統計");
@@ -95,6 +99,10 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     const productBytes = buildShiftReport(report, { reportPart: "products" });
     const products = decodeBig5(productBytes);
     expect(products).toContain("【交接班結算報表 - 商品統計】");
+    const productTitleLine = products.split("\n").find((line) => line.includes("【交接班結算報表 - 商品統計】"));
+    expect(productTitleLine).toBeTruthy();
+    expect(productTitleLine).toContain("\x1d!\x01");
+    expect(displayWidth(visibleText(productTitleLine!))).toBeLessThanOrEqual(42);
     expect(products).toContain("【鍋物】");
     expect(products).toContain("【飲品】");
     expect(products).toContain("【其他】");
@@ -105,6 +113,28 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(products).not.toContain("營業總覽");
     expect(products).not.toContain("現金收款");
     expect(Array.from(productBytes.slice(-7))).toEqual([0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00]);
+  });
+
+  it("商品統計聯的 × 數量起始位置與帳務聯店主人員姓名對齊", () => {
+    const report: ShiftSettlementReport = {
+      ...createShiftReportSample(),
+      handoverStaff: "店主",
+      productSales: [
+        { name: "短名", quantity: 1 },
+        { name: "這是一個較長的商品名稱", quantity: 2 },
+      ],
+    };
+    const decoded = decodeBig5(buildShiftReport(report, { reportPart: "products" }));
+    const accountData = decodeBig5(buildShiftReport(report, { reportPart: "accounts" }));
+    const staffLine = accountData.split("\n").find((line) => line.includes("交班人員") && line.includes("店主"));
+    expect(staffLine).toBeTruthy();
+    const expectedStart = displayWidth(visibleText(staffLine!.slice(0, staffLine!.indexOf("店主"))));
+    const productLines = decoded.split("\n").filter((line) => line.includes("× "));
+    expect(productLines).toHaveLength(2);
+    for (const line of productLines) {
+      const visible = visibleText(line);
+      expect(displayWidth(visible.slice(0, visible.indexOf("× ")))).toBe(expectedStart);
+    }
   });
 
   it("只在帳務聯簽名欄底部加入動態電子發票提醒，不污染商品統計聯", () => {
@@ -208,7 +238,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     );
     expect(rawLines[0]).toMatch(/^\x1b@\x1c&/);
     expect(rawLines[0]).toContain("\x1d!\x11\x1bE\x01");
-    expect(rawLines[titleIndex]).toContain("\x1d!\x11\x1bE\x01");
+    expect(rawLines[titleIndex]).toContain("\x1d!\x01\x1bE\x01");
     expect(rawLines[titleIndex]).toMatch(/\x1ba\x01/);
     expect(rawLines[titleIndex].indexOf("【交接班結算報表】")).toBeGreaterThan(
       0,

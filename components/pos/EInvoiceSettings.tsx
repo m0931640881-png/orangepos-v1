@@ -8,6 +8,7 @@ import { createEmptyEInvoiceCredentials, loadEInvoiceCredentials, saveEInvoiceCr
 import { seedOfficialEInvoiceTestCredentials } from "@/lib/pos/einvoice-test-credentials";
 import { probeEInvoiceConnection, type ConnectionProbeCredentials } from "@/lib/pos/einvoice-connectivity";
 import { normalizeCarrierCode, validateMobileCarrierCode } from "@/lib/pos/einvoice-ui";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", red: "#A9472A", green: "#3B8D65" };
 type Provider = "ecpay" | "amego";
@@ -336,11 +337,11 @@ export function EInvoiceSettings({ settings, merchantProfile, einvoiceAuthorized
       <View style={styles.twoFields}>
         <View style={[styles.field, { flex: 1 }]}>
           <Text style={styles.label}>本期字軌結束號碼（8 碼數字）</Text>
-          <TextInput accessibilityLabel="本期字軌結束號碼" value={settings.invoiceRangeEndNumber ?? ""} onChangeText={(value) => updateInvoice({ invoiceRangeEndNumber: value.replace(/\D/g, "").slice(0, 8) })} placeholder="例如 30054000" keyboardType="number-pad" maxLength={8} style={styles.input} />
+          <AppNumericInput accessibilityLabel="本期字軌結束號碼" value={settings.invoiceRangeEndNumber ?? ""} onChangeText={(value) => updateInvoice({ invoiceRangeEndNumber: value.replace(/\D/g, "").slice(0, 8) })} placeholder="例如 30054000" keyboardType="number-pad" maxLength={8} style={styles.input} />
         </View>
         <View style={[styles.field, { flex: 1 }]}>
           <Text style={styles.label}>低水位警戒張數（預設 50）</Text>
-          <TextInput accessibilityLabel="低水位警戒張數" value={String(settings.invoiceLowWatermark ?? 50)} onChangeText={(value) => { const digits = value.replace(/\D/g, "").slice(0, 7); updateInvoice({ invoiceLowWatermark: digits ? Number(digits) : 0 }); }} placeholder="50" keyboardType="number-pad" maxLength={7} style={styles.input} />
+          <AppNumericInput accessibilityLabel="低水位警戒張數" value={String(settings.invoiceLowWatermark ?? 50)} onChangeText={(value) => { const digits = value.replace(/\D/g, "").slice(0, 7); updateInvoice({ invoiceLowWatermark: digits ? Number(digits) : 0 }); }} placeholder="50" keyboardType="number-pad" maxLength={7} style={styles.input} />
         </View>
       </View>
       <Text style={styles.note}>開票成功後會更新本機餘額。低水位達警戒值時每天最多自動提醒一次；這些數值會隨整機資料保存。</Text>
@@ -360,7 +361,8 @@ function ChoiceRow<T extends string>({ label, value, options, onChange }: { labe
 }
 
 function Field({ label, value, onChangeText, placeholder, keyboardType = "default", secureTextEntry = false, editable = true, autoCapitalize, autoCorrect }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; keyboardType?: "default" | "numeric" | "phone-pad" | "email-address"; secureTextEntry?: boolean; editable?: boolean; autoCapitalize?: "none" | "sentences" | "words" | "characters"; autoCorrect?: boolean }) {
-  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} autoCapitalize={autoCapitalize ?? (keyboardType === "email-address" ? "none" : "sentences")} autoCorrect={autoCorrect ?? keyboardType !== "email-address"} secureTextEntry={secureTextEntry} editable={editable} style={[styles.input, !editable && styles.disabled]} /></View>;
+  const Input = keyboardType === "numeric" || keyboardType === "phone-pad" ? AppNumericInput : TextInput;
+  return <View style={styles.field}><Text style={styles.label}>{label}</Text><Input value={value} onChangeText={onChangeText} placeholder={placeholder} keyboardType={keyboardType} mode={keyboardType === "phone-pad" ? "phone" : "integer"} autoCapitalize={autoCapitalize ?? (keyboardType === "email-address" ? "none" : "sentences")} autoCorrect={autoCorrect ?? keyboardType !== "email-address"} secureTextEntry={secureTextEntry} editable={editable} style={[styles.input, !editable && styles.disabled]} /></View>;
 }
 
 const statusStyles: Record<"failed" | "pending" | "success", { card: ViewStyle; halo: ViewStyle; lamp: ViewStyle; title: TextStyle }> = {

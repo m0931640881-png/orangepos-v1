@@ -32,12 +32,11 @@ function scaledTextStyle(style: TextProps["style"] | TextInputProps["style"], sc
 }
 
 export const AdaptiveText = forwardRef<React.ElementRef<typeof NativeText>, TextProps & AdaptiveProps>(function AdaptiveText(
-  { largeScreenScale = true, style, ...props },
+  { largeScreenScale = true, style, adjustsFontSizeToFit = true, minimumFontScale = 0.72, ...props },
   ref,
 ) {
   const { scale } = useContext(TypographyScaleContext);
-  const fitLongLabel = largeScreenScale && scale > 1 && typeof props.numberOfLines === "number";
-  return <NativeText ref={ref} adjustsFontSizeToFit={props.adjustsFontSizeToFit ?? fitLongLabel} {...props} style={scaledTextStyle(style, scale, largeScreenScale)} />;
+  return <NativeText ref={ref} adjustsFontSizeToFit={adjustsFontSizeToFit} minimumFontScale={minimumFontScale} {...props} style={scaledTextStyle(style, scale, largeScreenScale)} />;
 });
 
 export const AdaptiveTextInput = forwardRef<React.ElementRef<typeof NativeTextInput>, TextInputProps & AdaptiveProps>(function AdaptiveTextInput(

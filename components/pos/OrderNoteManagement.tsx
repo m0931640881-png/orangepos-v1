@@ -4,6 +4,7 @@ import { Alert, Switch, View } from "react-native";
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import type { OrderNoteGroup, OrderNoteOption } from "@/lib/pos/types";
 import { moveOrderNoteItem, parseOrderNoteLimit } from "@/lib/pos/order-notes";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65", red: "#A12E25" };
 
@@ -81,7 +82,7 @@ export function OrderNoteManagement({ groups, enabled, onChange, onEnabledChange
     <Text style={{ color: C.ink, fontSize: 17, fontWeight: "900" }}>{groups.some((group) => group.id === editing.id) ? "編輯備註群組" : "新增備註群組"}</Text>
     <View style={{ gap: 5 }}><Text style={label}>群組名稱</Text><TextInput value={groupName} onChangeText={(value) => { setGroupName(value); setError(""); }} placeholder="例如：餐具份數" style={input} maxLength={80}/></View>
     <View style={switchCard}><View style={{ flex: 1 }}><Text style={label}>選擇方式</Text><Text style={hint}>{multi ? "多選；可設定本組最多選幾項" : "單選；每組只能選一項"}</Text></View><Text style={{ color: C.ink, fontWeight: "800", fontSize: 12 }}>{multi ? "多選" : "單選"}</Text><Switch value={multi} onValueChange={setMulti} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={multi ? C.orange : "#FFFFFF"}/></View>
-    {multi && <View style={{ gap: 5 }}><Text style={label}>限選數量上限</Text><TextInput value={maxSelect} onChangeText={(text) => setMaxSelect(text.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="留空或 0 代表不限數量" style={input}/></View>}
+    {multi && <View style={{ gap: 5 }}><Text style={label}>限選數量上限</Text><AppNumericInput value={maxSelect} onChangeText={(text) => setMaxSelect(text.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="留空或 0 代表不限數量" style={input}/></View>}
     <View style={{ gap: 7 }}><Text style={label}>備註選項（純文字，不影響金額）</Text><View style={{ flexDirection: "row", gap: 7 }}><TextInput value={newOptionName} onChangeText={setNewOptionName} onSubmitEditing={() => { const name = newOptionName.trim(); if (name) { updateOptions((items) => [...items, { id: createId(), name }]); setNewOptionName(""); } }} placeholder="輸入選項，例如：不需餐具" style={[input, { flex: 1 }]} maxLength={120}/><FeedbackPressable accessibilityRole="button" onPress={() => { const name = newOptionName.trim(); if (!name) return; updateOptions((items) => [...items, { id: createId(), name }]); setNewOptionName(""); }} style={smallPrimary}><Text style={{ color: "white", fontWeight: "900" }}>新增</Text></FeedbackPressable></View>
       {editing.options.map((option, index) => <View key={option.id} style={optionCard}>
         {editingOptionId === option.id ? <TextInput autoFocus value={optionDraft} onChangeText={setOptionDraft} style={[input, { flex: 1 }]} maxLength={120}/> : <Text style={{ flex: 1, color: C.ink, fontSize: 13, fontWeight: "700" }}>{option.name}</Text>}

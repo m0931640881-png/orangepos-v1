@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import { filterAuditEvents, getAuditEmployeeOptions } from "@/lib/pos/audit";
 import { employeeRoleLabel } from "@/lib/pos/permissions";
 import type { AuditEvent, Employee } from "@/lib/pos/types";
+import { DateTimeWheelInput } from "@/components/pos/DateTimeWheelInput";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", paper: "#FFFFFF", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8", green: "#3B8D65" };
 const ACTION_LABELS: Record<string, string> = {
@@ -31,8 +32,8 @@ export function AuditLogPanel({ events, employees }: { events: AuditEvent[]; emp
   return <View style={styles.container}>
     <Text style={styles.intro}>本機操作記錄為追加式檢視，不提供修改或刪除。密碼與密碼驗證資料不會列入紀錄。</Text>
     <View style={styles.dateRow}>
-      <View style={styles.dateField}><Text style={styles.fieldLabel}>起日（YYYY-MM-DD）</Text><TextInput value={from} onChangeText={setFrom} placeholder="不限" autoCapitalize="none" style={styles.input}/></View>
-      <View style={styles.dateField}><Text style={styles.fieldLabel}>迄日（YYYY-MM-DD）</Text><TextInput value={to} onChangeText={setTo} placeholder="不限" autoCapitalize="none" style={styles.input}/></View>
+      <View style={styles.dateField}><Text style={styles.fieldLabel}>起日（YYYY-MM-DD）</Text><DateTimeWheelInput mode="date" accessibilityLabel="稽核起日" value={from} onChange={setFrom} placeholder="不限" style={styles.input} allowClear/></View>
+      <View style={styles.dateField}><Text style={styles.fieldLabel}>迄日（YYYY-MM-DD）</Text><DateTimeWheelInput mode="date" accessibilityLabel="稽核迄日" value={to} onChange={setTo} placeholder="不限" style={styles.input} allowClear/></View>
     </View>
     <TextInput value={query} onChangeText={setQuery} placeholder="搜尋商品、訂單、操作摘要或原因" style={styles.input}/>
     <Text style={styles.fieldLabel}>員工</Text>

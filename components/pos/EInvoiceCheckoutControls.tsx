@@ -4,6 +4,7 @@ import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/componen
 import { Alert, Modal, StyleSheet, View, Vibration, useWindowDimensions } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 import {
   invoiceRequiresPaper,
   parseMobileCarrierScan,
@@ -172,7 +173,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
               )) : <Text style={styles.emptyOptions}>尚未設定常用愛心碼，請以手動方式輸入。</Text>}
             </View>
           )}
-          <TextInput
+          <AppNumericInput
             value={value.donationCode}
             onChangeText={(donationCode) => update({ donationCode: donationCode.replace(/\D/g, "").slice(0, 16) })}
             autoFocus
@@ -194,7 +195,7 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
       {value.mode === "business" && (
         <View style={styles.inputBlock}>
           <Text style={styles.inputLabel}>買方統一編號（8 碼數字）</Text>
-          <TextInput
+          <AppNumericInput
             value={value.buyerTaxId}
             onChangeText={(buyerTaxId) => update({ buyerTaxId: buyerTaxId.replace(/\D/g, "").slice(0, 8) })}
             placeholder="請輸入 8 碼統編"

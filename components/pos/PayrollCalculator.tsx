@@ -8,6 +8,8 @@ import { sendRawBytesToBridge } from "@/lib/pos/send-raw-printer-bytes";
 import { saveCsvToUsb } from "@/lib/pos/usb-csv-storage";
 import type { AttendanceRecord, Employee, PrinterProfile } from "@/lib/pos/types";
 import type { PayrollSummary } from "@/lib/pos/payroll";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
+import { DateTimeWheelInput } from "@/components/pos/DateTimeWheelInput";
 
 const orange = "#F15A24";
 const ink = "#292724";
@@ -218,15 +220,15 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
       </View>
       <Text style={{ color: muted, fontSize: 11 }}>自訂結算起訖日期（YYYY-MM-DD）</Text>
       <View style={{ flexDirection: "row", gap: 7 }}>
-        <TextInput accessibilityLabel="結算開始日期" value={start} onChangeText={setStart} placeholder="開始日期 YYYY-MM-DD" style={{ flex: 1, borderWidth: 1, borderColor: line, padding: 9, borderRadius: 7, color: ink }} />
-        <TextInput accessibilityLabel="結算結束日期" value={end} onChangeText={setEnd} placeholder="結束日期 YYYY-MM-DD" style={{ flex: 1, borderWidth: 1, borderColor: line, padding: 9, borderRadius: 7, color: ink }} />
+        <DateTimeWheelInput mode="date" accessibilityLabel="結算開始日期" value={start} onChange={setStart} style={{ flex: 1, borderWidth: 1, borderColor: line, padding: 9, borderRadius: 7 }} />
+        <DateTimeWheelInput mode="date" accessibilityLabel="結算結束日期" value={end} onChange={setEnd} style={{ flex: 1, borderWidth: 1, borderColor: line, padding: 9, borderRadius: 7 }} />
       </View>
       <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>選擇員工</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{employees.filter((item) => item.active !== false).map((item) => <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === employeeId }} onPress={() => { setEmployeeId(item.id); setRecipient(undefined); }} style={{ padding: 9, borderRadius: 8, backgroundColor: item.id === employeeId ? "#FFF0E8" : "#F4F2EF" }}><Text style={{ color: item.id === employeeId ? orange : ink, fontWeight: "700" }}>{item.name}</Text></FeedbackPressable>)}</View>
     </>}
     {(!startDate || !endDate || endDate < startDate) && <Text style={{ color: orange, fontSize: 12 }}>請輸入有效的結算日期區間。</Text>}
     <FeedbackPressable accessibilityRole="button" disabled={!attendanceSummary || busy} onPress={() => { setCalculationRevision((revision) => revision + 1); setNotice("已依目前員工與日期區間重新計算薪資。"); }} style={{ padding: 12, alignItems: "center", backgroundColor: orange, borderRadius: 8, opacity: !attendanceSummary || busy ? 0.55 : 1 }}><Text style={{ color: "white", fontWeight: "900" }}>立即計算薪資</Text></FeedbackPressable>
-    {attendanceSummary && !hasAttendanceRecords && <View style={{ padding: 10, borderRadius: 8, backgroundColor: "#FFF7F2", borderWidth: 1, borderColor: "#F4B79A", gap: 7 }}><Text style={{ color: orange, fontWeight: "900" }}>此區間尚無打卡紀錄</Text>{!terminationMode && <><Text style={{ color: muted, fontSize: 11 }}>每日加班最多 16 小時；超出部分列為次日正常工時。可輸入 1 至 48 小時測試，不會寫入出勤紀錄。</Text><TextInput accessibilityLabel="手動測試工時" keyboardType="decimal-pad" value={manualTestHours} onChangeText={setManualTestHours} placeholder="手動測試工時（最多 48 小時）" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink, backgroundColor: "white" }} /></>}</View>}
+    {attendanceSummary && !hasAttendanceRecords && <View style={{ padding: 10, borderRadius: 8, backgroundColor: "#FFF7F2", borderWidth: 1, borderColor: "#F4B79A", gap: 7 }}><Text style={{ color: orange, fontWeight: "900" }}>此區間尚無打卡紀錄</Text>{!terminationMode && <><Text style={{ color: muted, fontSize: 11 }}>每日加班最多 16 小時；超出部分列為次日正常工時。可輸入 1 至 48 小時測試，不會寫入出勤紀錄。</Text><AppNumericInput accessibilityLabel="手動測試工時" keyboardType="decimal-pad" value={manualTestHours} onChangeText={setManualTestHours} placeholder="手動測試工時（最多 48 小時）" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink, backgroundColor: "white" }} /></>}</View>}
     {summary && <>
       <View style={{ padding: 11, backgroundColor: "#FFF7F2", borderRadius: 9, gap: 5 }}>
         <Text style={{ color: ink, fontWeight: "900" }}>{summary.employee.name}（工號 {summary.employee.employeeNumber}）</Text>
@@ -241,9 +243,9 @@ export function PayrollCalculator({ employees, attendanceRecords, printerProfile
         <Text style={{ color: muted, fontSize: 10 }}>有效 {day.hours.toFixed(1)} 小時 · 正常 {day.normalHours.toFixed(1)} 小時 · 加班 {day.overtimeHours.toFixed(1)} 小時 · 加班費 {money(day.overtimePay)}</Text>
       </View>)}
       <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>＋其他獎金／津貼（元）</Text>
-      <TextInput accessibilityLabel="其他獎金或津貼" keyboardType="decimal-pad" value={bonus} onChangeText={setBonus} placeholder="輸入獎金／津貼金額" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
+      <AppNumericInput accessibilityLabel="其他獎金或津貼" keyboardType="decimal-pad" value={bonus} onChangeText={setBonus} placeholder="輸入獎金／津貼金額" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
       <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>－請假／其他扣款（元）</Text>
-      <TextInput accessibilityLabel="其他扣款" keyboardType="decimal-pad" value={deduction} onChangeText={setDeduction} placeholder="輸入請假或扣款金額" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
+      <AppNumericInput accessibilityLabel="其他扣款" keyboardType="decimal-pad" value={deduction} onChangeText={setDeduction} placeholder="輸入請假或扣款金額" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
       <Text style={{ color: muted, fontSize: 11, fontWeight: "700" }}>薪資備註（選填）</Text>
       <TextInput accessibilityLabel="薪資備註" value={note} onChangeText={setNote} placeholder="輸入備註" style={{ borderWidth: 1, borderColor: line, padding: 10, borderRadius: 7, color: ink }} />
       <View style={{ padding: 13, borderRadius: 10, backgroundColor: "#FFF0E8", gap: 5 }}>

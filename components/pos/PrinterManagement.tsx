@@ -2,7 +2,6 @@ import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
 import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
 import { Alert, Platform, Switch, View } from "react-native";
-import type { TextInputProps } from "react-native";
 import type {
   Category,
   EscPosFontSize,
@@ -47,6 +46,7 @@ import {
 } from "@/lib/pos/printer-profile-files";
 import { formatPrinterJob } from "@/lib/pos/printer-formatter";
 import { PrinterLayoutPreview } from "./PrinterLayoutPreview";
+import { AppNumericInput } from "@/components/pos/AppNumericInput";
 
 type Props = {
   profiles: PrinterProfile[];
@@ -952,16 +952,11 @@ export function PrinterManagement({
       <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>
         {label}
       </Text>
-      <TextInput
+      {numeric || signed ? <AppNumericInput
         value={value}
         onChangeText={onChangeText}
-        keyboardType={
-          signed
-            ? ("numbers-and-punctuation" as TextInputProps["keyboardType"])
-            : numeric
-              ? "numeric"
-              : "default"
-        }
+        mode={signed ? "signed" : "integer"}
+        keyboardType={signed ? "numbers-and-punctuation" : "numeric"}
         style={{
           minHeight: 40,
           borderWidth: 1,
@@ -971,7 +966,19 @@ export function PrinterManagement({
           paddingHorizontal: 9,
           color: C.ink,
         }}
-      />
+      /> : <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        style={{
+          minHeight: 40,
+          borderWidth: 1,
+          borderColor: C.line,
+          borderRadius: 8,
+          backgroundColor: "white",
+          paddingHorizontal: 9,
+          color: C.ink,
+        }}
+      />}
     </View>
   );
   const numericField = (
