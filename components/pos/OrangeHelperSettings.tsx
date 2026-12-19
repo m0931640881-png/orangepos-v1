@@ -22,10 +22,10 @@ export type OrangeHelperSettingsProps = {
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", ink: "#292724", muted: "#8A8580", line: "#E2DED7", green: "#3B8D65", pale: "#FFF0E8" };
 const SOUND_MODES: { value: ScanOrderAlertSoundMode; label: string }[] = [
-  { value: "voice1", label: "語音播報 1（您有新的掃碼訂單，請注意查看）" },
-  { value: "voice2", label: "語音播報 2（來單囉，有新的線上訂單）" },
-  { value: "doorbell", label: "清脆雙聲叮咚（門鈴聲）" },
-  { value: "kitchen", label: "急促三連響（廚房提醒鈴）" },
+  { value: "voice1", label: "溫和清晰（有新的掃碼訂單，請您確認）" },
+  { value: "voice2", label: "活潑親切（新訂單來囉，請查看訂單內容）" },
+  { value: "doorbell", label: "柔和叮咚（叮咚，您有一筆新的訂單）" },
+  { value: "kitchen", label: "明快提醒（廚房注意，新訂單請立即處理）" },
 ];
 
 export function OrangeHelperSettings({

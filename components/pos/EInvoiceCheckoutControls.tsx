@@ -6,7 +6,6 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { AppNumericInput } from "@/components/pos/AppNumericInput";
 import {
-  invoiceRequiresPaper,
   parseMobileCarrierScan,
   sanitizeMobileCarrierInput,
   validateInvoiceCheckoutDraft,
@@ -26,27 +25,23 @@ const colors = {
   red: "#A9472A",
 };
 
-const modes: { id: InvoiceMode; label: string; shortLabel: string }[] = [
-  { id: "general", label: "一般列印（無載具）", shortLabel: "一般列印" },
-  { id: "carrier", label: "手機條碼載具", shortLabel: "手機載具" },
-  { id: "donation", label: "愛心碼捐贈", shortLabel: "愛心捐贈" },
-  { id: "business", label: "開立統編", shortLabel: "買方統編" },
-];
-
-export type DonationCodeOption = { code: string; label: string };
-
 type Props = {
   value: InvoiceCheckoutDraft;
   onChange: (next: InvoiceCheckoutDraft) => void;
-  donationOptions?: DonationCodeOption[];
+  donationOptions?: { code: string; label: string }[];
   provider?: "ecpay" | "amego" | "none";
   portraitMode: boolean;
 };
 
-export function EInvoiceCheckoutControls({ value, onChange, donationOptions = [], provider = "none", portraitMode }: Props) {
+const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+
+export function EInvoiceCheckoutControls({ value, onChange, donationOptions = [], provider = "none" }: Props) {
   const { width } = useWindowDimensions();
-  const [showDonationOptions, setShowDonationOptions] = useState(false);
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
+  const [carrierModalOpen, setCarrierModalOpen] = useState(false);
+  const [carrierDraft, setCarrierDraft] = useState(value.carrierCode || "/");
   const [scanValidation, setScanValidation] = useState<"success" | "error" | null>(null);
+  const [modeValidationError, setModeValidationError] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerMessage, setScannerMessage] = useState("");
   const [permission, requestPermission] = useCameraPermissions();
@@ -55,9 +50,38 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
   const error = useMemo(() => validateInvoiceCheckoutDraft(value, provider === "ecpay" || provider === "amego" ? provider : undefined), [value, provider]);
   const update = (patch: Partial<InvoiceCheckoutDraft>) => {
     setScanValidation(null);
+    setModeValidationError("");
     onChange({ ...value, ...patch });
   };
-  const validateScannedInput = () => setScanValidation(error ? "error" : "success");
+  const validationProvider = provider === "ecpay" || provider === "amego" ? provider : undefined;
+  const openCarrier = () => {
+    setCarrierDraft(value.carrierCode || "/");
+    setScanValidation(null);
+    setCarrierModalOpen(true);
+  };
+  const commitCarrier = () => {
+    const candidate = { ...value, mode: "carrier" as const, carrierCode: sanitizeMobileCarrierInput(carrierDraft) };
+    const message = validateInvoiceCheckoutDraft(candidate, validationProvider);
+    if (message) {
+      setScanValidation("error");
+      return;
+    }
+    onChange(candidate);
+    setScanValidation("success");
+    setCarrierModalOpen(false);
+  };
+  const chooseMode = (mode: "business" | "donation") => {
+    const candidate = { ...value, mode };
+    const message = validateInvoiceCheckoutDraft(candidate, validationProvider);
+    if (message) {
+      setScanValidation("error");
+      setModeValidationError(message);
+      return;
+    }
+    onChange(candidate);
+    setModeValidationError("");
+    setMoreOptionsOpen(false);
+  };
   const openCarrierScanner = async () => {
     try {
       const result = permission?.granted ? permission : await requestPermission();
@@ -82,153 +106,81 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
     scanHandled.current = true;
     try { Vibration.vibrate(80); } catch { /* Vibration is unavailable in some runtimes. */ }
     setScannerOpen(false);
-    update({ carrierCode: cleaned });
+    setCarrierDraft(cleaned);
   };
+  const pressCarrierKey = (key: string) => {
+    setScanValidation(null);
+    setCarrierDraft((current) => {
+      if (key === "清除") return "";
+      if (key === "⌫") return current.slice(0, -1);
+      if (key === "/") return current.startsWith("/") ? current : `/${current}`;
+      return sanitizeMobileCarrierInput(`${current}${key}`).slice(0, 8);
+    });
+  };
+  const optionStatus = value.mode === "business" && value.buyerTaxId
+    ? `已設定統編：${value.buyerTaxId}`
+    : value.mode === "donation" && value.donationCode
+      ? `已設定愛心碼：${value.donationCode}`
+      : value.mode === "carrier" && value.carrierCode
+        ? `手機條碼：${value.carrierCode}`
+      : "點擊開啟統編／愛心碼";
 
   return (
     <View style={styles.root}>
-      <View style={styles.headingRow}>
-        <Text style={styles.heading}>電子發票方式</Text>
-        {invoiceRequiresPaper(value.mode) && <Text style={styles.paperBadge}>紙本證明聯</Text>}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="電子發票方式，點擊開啟統編或愛心碼設定" onPress={() => setMoreOptionsOpen(true)} style={styles.headingButton}>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={styles.heading}>電子發票方式（點擊開啟統編／愛心碼）</Text>
+        <Text numberOfLines={1} style={[styles.optionStatus, (value.mode === "business" || value.mode === "donation") && styles.optionStatusSelected]}>{optionStatus}</Text>
+      </FeedbackPressable>
+      <View style={[styles.mainButtons, compact && styles.mainButtonsCompact]}>
+        <FeedbackPressable accessibilityRole="button" accessibilityState={{ selected: value.mode === "general" }} onPress={() => update({ mode: "general" })} style={[styles.mainButton, value.mode === "general" && styles.mainButtonSelected]}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.mainButtonText, value.mode === "general" && styles.mainButtonTextSelected]}>一般列印</Text>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityRole="button" accessibilityState={{ selected: value.mode === "carrier" }} onPress={openCarrier} style={[styles.mainButton, (value.mode === "carrier" || carrierModalOpen) && styles.mainButtonSelected]}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.mainButtonText, (value.mode === "carrier" || carrierModalOpen) && styles.mainButtonTextSelected]}>手機條碼</Text>
+        </FeedbackPressable>
       </View>
-      <View style={[styles.modeGrid, compact && styles.modeGridCompact]}>
-        {modes.map((mode) => {
-          const selected = value.mode === mode.id;
-          return (
-            <FeedbackPressable
-              key={mode.id}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              accessibilityLabel={mode.label}
-              onPress={() => update({ mode: mode.id })}
-              style={[styles.modeButton, compact && styles.modeButtonCompact, selected && styles.modeButtonSelected]}
-            >
-              <Text style={[styles.modeText, selected && styles.modeTextSelected]}>{compact ? mode.shortLabel : mode.label}</Text>
-            </FeedbackPressable>
-          );
-        })}
-      </View>
+      {!!error && (value.mode === "business" || value.mode === "donation" || value.mode === "carrier") && <Text numberOfLines={2} style={styles.error}>{error}</Text>}
 
-      {value.mode === "carrier" && (
-        <View style={styles.inputBlock}>
-          <Text style={styles.inputLabel}>手機條碼（可直接使用掃描槍輸入）</Text>
-          <View style={styles.carrierInputRow}>
-            <TextInput
-              value={value.carrierCode}
-              onChangeText={(text) => { const cleaned = sanitizeMobileCarrierInput(text); update({ carrierCode: cleaned }); }}
-              autoFocus
-              placeholder="/AB12C3D"
-              placeholderTextColor="#AAA39B"
-              keyboardType="ascii-capable"
-              autoCapitalize="characters"
-              autoCorrect={false}
-              spellCheck={false}
-              maxLength={8}
-              returnKeyType="done"
-              blurOnSubmit
-              onSubmitEditing={validateScannedInput}
-              style={[styles.input, styles.carrierInput]}
-              accessibilityLabel="手機條碼載具，斜線開頭共八碼"
-            />
-            {portraitMode && <FeedbackPressable accessibilityRole="button" accessibilityLabel="掃描手機條碼載具" onPress={() => void openCarrierScanner()} style={styles.scanButton}>
-              <MaterialIcons name="photo-camera" size={18} color={colors.paper}/>
-              <Text style={styles.scanButtonText}>掃碼</Text>
-            </FeedbackPressable>}
-          </View>
-          <Text style={[styles.helper, scanValidation === "error" && styles.error, (scanValidation === "success" || (value.carrierCode && !error)) && styles.validHelper]}>
-            {scanValidation === "success" ? "驗證通過" : scanValidation === "error" ? error : value.carrierCode ? (error || "格式正確 · 8 碼") : "格式：/ 開頭，共 8 碼"}
-          </Text>
-        </View>
-      )}
-
-      {value.mode === "donation" && (
-        <View style={styles.inputBlock}>
-          <Text style={styles.inputLabel}>愛心碼</Text>
-          <FeedbackPressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showDonationOptions }}
-            onPress={() => setShowDonationOptions((current) => !current)}
-            style={styles.dropdownButton}
-          >
-            <Text numberOfLines={1} style={styles.dropdownText}>
-              {donationOptions.find((option) => option.code === value.donationCode)?.label ?? "選擇常用愛心碼（或下方手動輸入）"}
-            </Text>
-            <Text style={styles.dropdownArrow}>{showDonationOptions ? "⌃" : "⌄"}</Text>
-          </FeedbackPressable>
-          {showDonationOptions && (
-            <View style={styles.optionsList}>
-              {donationOptions.length ? donationOptions.map((option) => (
-                <FeedbackPressable
-                  key={option.code}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    update({ donationCode: option.code });
-                    setShowDonationOptions(false);
-                  }}
-                  style={styles.optionRow}
-                >
-                  <Text style={styles.optionLabel}>{option.label}</Text>
-                  <Text style={styles.optionCode}>{option.code}</Text>
-                </FeedbackPressable>
-              )) : <Text style={styles.emptyOptions}>尚未設定常用愛心碼，請以手動方式輸入。</Text>}
+      <Modal visible={moreOptionsOpen} transparent animationType="fade" onRequestClose={() => setMoreOptionsOpen(false)}>
+        <View style={styles.backdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}><Text style={styles.modalTitle}>更多電子發票方式</Text><FeedbackPressable accessibilityRole="button" onPress={() => setMoreOptionsOpen(false)} style={styles.closeButton}><Text style={styles.closeText}>×</Text></FeedbackPressable></View>
+            <View style={styles.modePanel}>
+              <Text style={styles.fieldLabel}>開立統一編號</Text>
+              <AppNumericInput value={value.buyerTaxId} onChangeText={(buyerTaxId) => update({ buyerTaxId: buyerTaxId.replace(/\D/g, "").slice(0, 8) })} placeholder="輸入 8 碼統編" keyboardType="number-pad" maxLength={8} style={styles.input} accessibilityLabel="統一編號，八碼數字"/>
+              <TextInput value={value.buyerName} onChangeText={(buyerName) => update({ buyerName })} placeholder="公司抬頭（選填）" style={styles.input} accessibilityLabel="公司抬頭（選填）"/>
+              <FeedbackPressable accessibilityRole="button" onPress={() => chooseMode("business")} style={styles.confirmButton}><Text style={styles.confirmText}>使用統編</Text></FeedbackPressable>
+              {value.buyerTaxId.length > 0 && value.buyerTaxId.length !== 8 && <Text style={styles.error}>統編必須為 8 碼數字。</Text>}
             </View>
-          )}
-          <AppNumericInput
-            value={value.donationCode}
-            onChangeText={(donationCode) => update({ donationCode: donationCode.replace(/\D/g, "").slice(0, 16) })}
-            autoFocus
-            placeholder="輸入數字愛心碼"
-            placeholderTextColor="#AAA39B"
-            keyboardType="numeric"
-            maxLength={16}
-            returnKeyType="done"
-            blurOnSubmit
-            onSubmitEditing={validateScannedInput}
-            style={styles.input}
-            accessibilityLabel="手動輸入愛心碼"
-          />
-          {scanValidation === "success" && <Text style={[styles.helper, styles.validHelper]}>驗證通過</Text>}
-          {(scanValidation === "error" || (!!value.donationCode && !!error)) && <Text style={styles.error}>{error}</Text>}
+            <View style={styles.modePanel}>
+              <Text style={styles.fieldLabel}>愛心捐贈碼</Text>
+              {donationOptions.length > 0 && <View style={styles.donationOptions}>{donationOptions.map((option) => <FeedbackPressable key={option.code} accessibilityRole="button" accessibilityLabel={`選擇${option.label}，${option.code}`} onPress={() => update({ donationCode: option.code })} style={[styles.donationOption, value.donationCode === option.code && styles.donationOptionSelected]}><Text numberOfLines={1} style={styles.donationOptionLabel}>{option.label}</Text><Text style={styles.donationOptionCode}>{option.code}</Text></FeedbackPressable>)}</View>}
+              <AppNumericInput value={value.donationCode} onChangeText={(donationCode) => update({ donationCode: donationCode.replace(/\D/g, "").slice(0, 16) })} placeholder="輸入數字愛心碼" keyboardType="number-pad" maxLength={16} style={styles.input} accessibilityLabel="手動輸入愛心碼"/>
+              <FeedbackPressable accessibilityRole="button" onPress={() => chooseMode("donation")} style={styles.confirmButton}><Text style={styles.confirmText}>使用愛心捐贈碼</Text></FeedbackPressable>
+            </View>
+            {!!modeValidationError && <Text accessibilityLiveRegion="polite" style={styles.error}>{modeValidationError}</Text>}
+          </View>
         </View>
-      )}
+      </Modal>
 
-      {value.mode === "business" && (
-        <View style={styles.inputBlock}>
-          <Text style={styles.inputLabel}>買方統一編號（8 碼數字）</Text>
-          <AppNumericInput
-            value={value.buyerTaxId}
-            onChangeText={(buyerTaxId) => update({ buyerTaxId: buyerTaxId.replace(/\D/g, "").slice(0, 8) })}
-            placeholder="請輸入 8 碼統編"
-            placeholderTextColor="#AAA39B"
-            keyboardType="numeric"
-            maxLength={8}
-            style={styles.input}
-            accessibilityLabel="買方統一編號，八碼數字"
-          />
-          <Text style={[styles.helper, value.buyerTaxId.length === 8 && !error && styles.validHelper]}>
-            {value.buyerTaxId ? (error || "格式正確 · 紙本證明聯必印") : "統編模式會要求紙本證明聯"}
-          </Text>
-          <TextInput value={value.buyerName} onChangeText={(buyerName) => update({ buyerName })} placeholder="公司抬頭（選填）" style={styles.input} accessibilityLabel="公司抬頭（選填）" />
+      <Modal visible={carrierModalOpen} transparent animationType="fade" onRequestClose={() => setCarrierModalOpen(false)}>
+        <View style={styles.backdrop}>
+          <View style={styles.carrierCard}>
+            <View style={styles.modalHeader}><View style={{ flex: 1 }}><Text style={styles.modalTitle}>手機條碼載具</Text><Text style={styles.modalSubtitle}>預設斜線開頭，可掃碼槍輸入或使用下方鍵盤</Text></View><FeedbackPressable accessibilityRole="button" onPress={() => setCarrierModalOpen(false)} style={styles.closeButton}><Text style={styles.closeText}>×</Text></FeedbackPressable></View>
+            <TextInput value={carrierDraft} onChangeText={(text) => setCarrierDraft(sanitizeMobileCarrierInput(text).slice(0, 8))} autoFocus showSoftInputOnFocus={false} keyboardType="ascii-capable" autoCapitalize="characters" autoCorrect={false} spellCheck={false} maxLength={8} placeholder="/AB12C3D" placeholderTextColor="#AAA39B" style={[styles.input, styles.carrierInput]} accessibilityLabel="手機條碼載具，掃碼槍或自訂鍵盤輸入"/>
+            <FeedbackPressable accessibilityRole="button" onPress={() => void openCarrierScanner()} style={styles.scanButton}><MaterialIcons name="photo-camera" size={20} color={colors.paper}/><Text style={styles.scanButtonText}>開啟相機掃描條碼</Text></FeedbackPressable>
+            <View style={styles.alphaKeypad}>
+              {[letters.slice(0, 6), letters.slice(6, 12), letters.slice(12, 18), letters.slice(18, 24), ["Y", "Z", "0", "1", "2", "3"], ["4", "5", "6", "7", "8", "9"], ["/", "⌫", "清除"]].map((row, index) => <View key={`carrier-key-row-${index}`} style={styles.alphaRow}>{row.map((key) => <FeedbackPressable key={key} accessibilityRole="button" accessibilityLabel={key === "⌫" ? "退格" : key === "清除" ? "清除手機條碼" : key} onPress={() => pressCarrierKey(key)} style={[styles.alphaKey, key === "⌫" && styles.utilityKey, key === "清除" && styles.clearKey, row.length === 3 && styles.alphaKeyWide]}><Text numberOfLines={1} style={[styles.alphaKeyText, (key === "⌫" || key === "清除") && styles.utilityText]}>{key}</Text></FeedbackPressable>)}</View>)}
+            </View>
+            {!!scanValidation && <Text style={[styles.validation, scanValidation === "error" && styles.error]}>{scanValidation === "success" ? "格式正確，可使用此手機條碼" : "手機條碼格式不正確，請確認斜線及 8 碼格式。"}</Text>}
+            <View style={styles.modalActions}><FeedbackPressable accessibilityRole="button" onPress={() => setCarrierModalOpen(false)} style={styles.cancelButton}><Text style={styles.cancelText}>取消</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" onPress={commitCarrier} style={styles.confirmButton}><Text style={styles.confirmText}>確認使用</Text></FeedbackPressable></View>
+          </View>
         </View>
-      )}
-
-      {value.mode === "general" && (
-        <Text style={styles.paperHint}>無載具模式：需列印紙本證明聯。</Text>
-      )}
-      {value.mode === "carrier" && scanValidation !== "error" && !!value.carrierCode && !!error && <Text style={styles.error}>{error}</Text>}
+      </Modal>
       <Modal visible={scannerOpen} animationType="slide" onRequestClose={() => setScannerOpen(false)}>
         <View style={styles.scannerScreen}>
-          <View style={styles.scannerHeader}>
-            <Text style={styles.scannerTitle}>掃描手機條碼</Text>
-            <FeedbackPressable accessibilityRole="button" onPress={() => setScannerOpen(false)} style={styles.scannerCloseButton}><Text style={styles.scannerCloseText}>關閉</Text></FeedbackPressable>
-          </View>
-          <View style={styles.scannerCameraFrame}>
-            <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["code39", "qr"] }} onBarcodeScanned={handleCarrierScanned}/>
-            <View pointerEvents="none" style={styles.scannerOverlay}>
-              <View style={styles.scannerTarget}/>
-              <Text style={styles.scannerGuide}>將手機條碼對準框內</Text>
-            </View>
-          </View>
+          <View style={styles.scannerHeader}><Text style={styles.scannerTitle}>掃描手機條碼</Text><FeedbackPressable accessibilityRole="button" onPress={() => setScannerOpen(false)} style={styles.scannerCloseButton}><Text style={styles.scannerCloseText}>關閉</Text></FeedbackPressable></View>
+          <View style={styles.scannerCameraFrame}><CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["code39", "qr"] }} onBarcodeScanned={handleCarrierScanned}/><View pointerEvents="none" style={styles.scannerOverlay}><View style={styles.scannerTarget}/><Text style={styles.scannerGuide}>將手機條碼對準框內</Text></View></View>
           {!!scannerMessage && <Text accessibilityLiveRegion="polite" style={styles.scannerMessage}>{scannerMessage}</Text>}
           <FeedbackPressable accessibilityRole="button" onPress={() => setScannerOpen(false)} style={styles.scannerBottomClose}><Text style={styles.scannerCloseText}>關閉掃碼</Text></FeedbackPressable>
         </View>
@@ -238,24 +190,51 @@ export function EInvoiceCheckoutControls({ value, onChange, donationOptions = []
 }
 
 const styles = StyleSheet.create({
-  root: { borderRadius: 11, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cream, padding: 9, gap: 7 },
-  headingRow: { minHeight: 23, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  heading: { color: colors.ink, fontSize: 12, fontWeight: "900" },
-  paperBadge: { color: colors.orangeDark, backgroundColor: colors.pale, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, fontSize: 9, fontWeight: "900" },
-  modeGrid: { flexDirection: "row", gap: 5 },
-  modeGridCompact: { flexWrap: "wrap" },
-  modeButton: { flex: 1, minWidth: 0, minHeight: 42, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, alignItems: "center", justifyContent: "center", paddingHorizontal: 5, paddingVertical: 6 },
-  modeButtonCompact: { flexBasis: "48%", flexGrow: 1, minHeight: 40 },
-  modeButtonSelected: { backgroundColor: colors.orange, borderColor: colors.orangeDark },
-  modeText: { color: colors.muted, fontSize: 10, fontWeight: "800", textAlign: "center" },
-  modeTextSelected: { color: colors.paper },
-  inputBlock: { gap: 4 },
-  inputLabel: { color: colors.ink, fontSize: 10, fontWeight: "800" },
-  input: { minHeight: 42, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, color: colors.ink, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontWeight: "700" },
-  carrierInputRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  carrierInput: { flex: 1, minWidth: 0 },
-  scanButton: { minWidth: 72, minHeight: 42, borderRadius: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 9, backgroundColor: colors.orange },
-  scanButtonText: { color: colors.paper, fontSize: 11, fontWeight: "900" },
+  root: { flex: 1, minWidth: 0, borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cream, padding: 7, gap: 5 },
+  headingButton: { minHeight: 28, justifyContent: "center", gap: 2 },
+  heading: { color: colors.orangeDark, fontSize: 11, fontWeight: "900" },
+  optionStatus: { color: colors.muted, fontSize: 9, fontWeight: "700" },
+  optionStatusSelected: { color: "#34784F" },
+  mainButtons: { flexDirection: "row", gap: 5 },
+  mainButtonsCompact: { gap: 4 },
+  mainButton: { flex: 1, minWidth: 0, minHeight: 38, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  mainButtonSelected: { backgroundColor: colors.orange, borderColor: colors.orangeDark },
+  mainButtonText: { color: colors.muted, fontSize: 11, fontWeight: "900", textAlign: "center" },
+  mainButtonTextSelected: { color: colors.paper },
+  backdrop: { flex: 1, backgroundColor: "rgba(33,29,25,.58)", alignItems: "center", justifyContent: "center", padding: 14 },
+  modalCard: { width: "100%", maxWidth: 560, maxHeight: "92%", borderRadius: 16, backgroundColor: "#FFFDF9", padding: 14, gap: 10 },
+  carrierCard: { width: "100%", maxWidth: 700, maxHeight: "96%", borderRadius: 16, backgroundColor: "#FFFDF9", padding: 12, gap: 8 },
+  modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  modalTitle: { color: colors.ink, fontSize: 17, fontWeight: "900" },
+  modalSubtitle: { color: colors.muted, fontSize: 10, marginTop: 2 },
+  closeButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: "#F3EADF", alignItems: "center", justifyContent: "center" },
+  closeText: { color: colors.ink, fontSize: 22, fontWeight: "800" },
+  modePanel: { borderWidth: 1, borderColor: colors.line, borderRadius: 10, padding: 10, gap: 7, backgroundColor: colors.cream },
+  fieldLabel: { color: colors.ink, fontSize: 12, fontWeight: "900" },
+  input: { minHeight: 42, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, color: colors.ink, paddingHorizontal: 10, fontSize: 14, fontWeight: "700" },
+  carrierInput: { minHeight: 48, fontSize: 20, letterSpacing: 2, textAlign: "center", fontWeight: "900" },
+  confirmButton: { minHeight: 42, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.orange, paddingHorizontal: 12 },
+  confirmText: { color: colors.paper, fontSize: 13, fontWeight: "900" },
+  cancelButton: { flex: 1, minHeight: 42, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "#F3EADF" },
+  cancelText: { color: colors.ink, fontSize: 13, fontWeight: "800" },
+  modalActions: { flexDirection: "row", gap: 8 },
+  donationOptions: { gap: 4 },
+  donationOption: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
+  donationOptionSelected: { borderColor: colors.orange, backgroundColor: colors.pale },
+  donationOptionLabel: { flex: 1, color: colors.ink, fontSize: 11, fontWeight: "800" },
+  donationOptionCode: { color: colors.orangeDark, fontSize: 11, fontWeight: "900" },
+  error: { color: colors.red, fontSize: 10, fontWeight: "800" },
+  validation: { color: "#34784F", fontSize: 10, fontWeight: "800", textAlign: "center" },
+  scanButton: { minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderRadius: 8, backgroundColor: colors.orange, paddingHorizontal: 10 },
+  scanButtonText: { color: colors.paper, fontSize: 12, fontWeight: "900" },
+  alphaKeypad: { gap: 4 },
+  alphaRow: { flexDirection: "row", gap: 4 },
+  alphaKey: { flex: 1, minWidth: 0, minHeight: 35, borderWidth: 1, borderColor: colors.line, borderRadius: 7, backgroundColor: colors.paper, alignItems: "center", justifyContent: "center" },
+  alphaKeyWide: { minWidth: 70 },
+  alphaKeyText: { color: colors.ink, fontSize: 14, fontWeight: "900" },
+  utilityKey: { backgroundColor: "#F3EADF" },
+  clearKey: { flex: 2, backgroundColor: "#FFF0E8", borderColor: "#E8BBA4" },
+  utilityText: { color: colors.orangeDark, fontSize: 11, fontWeight: "900" },
   scannerScreen: { flex: 1, justifyContent: "center", padding: 18, gap: 14, backgroundColor: "#111111" },
   scannerHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   scannerTitle: { color: colors.paper, fontSize: 18, fontWeight: "900" },
@@ -267,16 +246,4 @@ const styles = StyleSheet.create({
   scannerGuide: { color: colors.paper, fontSize: 13, fontWeight: "800", textAlign: "center" },
   scannerMessage: { color: "#FFD4C5", fontSize: 12, fontWeight: "700", textAlign: "center" },
   scannerBottomClose: { minHeight: 46, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: colors.orange },
-  helper: { color: colors.muted, fontSize: 9, lineHeight: 13 },
-  validHelper: { color: "#34784F", fontWeight: "800" },
-  error: { color: colors.red, fontSize: 9, fontWeight: "800" },
-  paperHint: { color: colors.orangeDark, fontSize: 9, fontWeight: "800" },
-  dropdownButton: { minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 7, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, paddingHorizontal: 10 },
-  dropdownText: { flex: 1, color: colors.ink, fontSize: 10, fontWeight: "700" },
-  dropdownArrow: { color: colors.orangeDark, fontSize: 18, fontWeight: "900" },
-  optionsList: { borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, overflow: "hidden" },
-  optionRow: { minHeight: 39, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
-  optionLabel: { color: colors.ink, fontSize: 10, fontWeight: "700" },
-  optionCode: { color: colors.orangeDark, fontSize: 10, fontWeight: "900" },
-  emptyOptions: { padding: 9, color: colors.muted, fontSize: 9, lineHeight: 14 },
 });

@@ -18,6 +18,7 @@ class OrangePosToneModule : Module() {
   private var ttsReady = false
   private var ttsInitializing = false
   private var pendingVoiceRequest: Pair<Int, String>? = null
+  private var fallbackGeneration = -1
   @Volatile private var destroyed = false
   private var playbackGeneration = 0
 
@@ -28,15 +29,8 @@ class OrangePosToneModule : Module() {
     stopCurrentOutput()
 
     when (mode) {
-      "voice1", "voice2" -> playVoiceOrFallback(mode, generation)
-      "kitchen" -> playToneSequence(
-        listOf(ToneGenerator.TONE_PROP_BEEP, ToneGenerator.TONE_PROP_ACK, ToneGenerator.TONE_PROP_BEEP2),
-        generation,
-      )
-      else -> playToneSequence(
-        listOf(ToneGenerator.TONE_PROP_BEEP2, ToneGenerator.TONE_PROP_ACK),
-        generation,
-      )
+      "voice1", "voice2", "doorbell", "kitchen" -> playVoiceOrFallback(mode, generation)
+      else -> playVoiceOrFallback("doorbell", generation)
     }
   }
 
@@ -115,11 +109,16 @@ class OrangePosToneModule : Module() {
       return
     }
 
-    val phrase = if (mode == "voice2") "來單囉，有新的線上訂單" else "您有新的掃碼訂單，請注意查看"
+    val (phrase, speechRate, pitch) = when (mode) {
+      "voice2" -> Triple("來單囉，有新的線上訂單", 1.04f, 1.12f)
+      "doorbell" -> Triple("叮咚，您有一筆新的訂單。", 0.92f, 1.08f)
+      "kitchen" -> Triple("廚房注意，新訂單請立即處理！", 1.12f, 0.94f)
+      else -> Triple("您有新的掃碼訂單，請注意查看", 0.94f, 1.0f)
+    }
     try {
       engine.voice = voice
-      engine.setSpeechRate(1.0f)
-      engine.setPitch(1.0f)
+      engine.setSpeechRate(speechRate)
+      engine.setPitch(pitch)
       val parameters = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
       val result = engine.speak(phrase, TextToSpeech.QUEUE_FLUSH, parameters, generation.toString())
       if (result == TextToSpeech.ERROR) playVoiceFallback(generation)
@@ -144,6 +143,8 @@ class OrangePosToneModule : Module() {
   }
 
   private fun playVoiceFallback(generation: Int) {
+    if (destroyed || generation != playbackGeneration || fallbackGeneration == generation) return
+    fallbackGeneration = generation
     playToneSequence(
       listOf(ToneGenerator.TONE_PROP_BEEP2, ToneGenerator.TONE_PROP_ACK),
       generation,

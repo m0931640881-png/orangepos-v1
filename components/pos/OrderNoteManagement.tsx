@@ -24,8 +24,10 @@ export function OrderNoteManagement({ groups, enabled, onChange, onEnabledChange
   const [multi, setMulti] = useState(false);
   const [maxSelect, setMaxSelect] = useState("");
   const [newOptionName, setNewOptionName] = useState("");
+  const [newOptionPrice, setNewOptionPrice] = useState("0");
   const [editingOptionId, setEditingOptionId] = useState<string | null>(null);
   const [optionDraft, setOptionDraft] = useState("");
+  const [optionPriceDraft, setOptionPriceDraft] = useState("0");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -35,8 +37,10 @@ export function OrderNoteManagement({ groups, enabled, onChange, onEnabledChange
     setMulti(group?.multi ?? false);
     setMaxSelect(group?.multi && group.maxSelect && group.maxSelect > 0 ? String(group.maxSelect) : "");
     setNewOptionName("");
+    setNewOptionPrice("0");
     setEditingOptionId(null);
     setOptionDraft("");
+    setOptionPriceDraft("0");
     setError("");
   };
 
@@ -77,19 +81,40 @@ export function OrderNoteManagement({ groups, enabled, onChange, onEnabledChange
     setEditing((current) => current ? { ...current, options: updater(current.options) } : current);
   };
 
+  const addOption = () => {
+    const name = newOptionName.trim();
+    if (!name) return;
+    const price = Number(newOptionPrice);
+    if (!Number.isSafeInteger(price) || price < 0) { setError("選項金額需為 0 或正整數。"); return; }
+    updateOptions((items) => [...items, { id: createId(), name, price }]);
+    setNewOptionName("");
+    setNewOptionPrice("0");
+    setError("");
+  };
+
+  const saveOption = (optionId: string) => {
+    const name = optionDraft.trim();
+    const price = Number(optionPriceDraft);
+    if (!name) { setError("請輸入選項名稱。"); return; }
+    if (!Number.isSafeInteger(price) || price < 0) { setError("選項金額需為 0 或正整數。"); return; }
+    updateOptions((items) => items.map((item) => item.id === optionId ? { ...item, name, price } : item));
+    setEditingOptionId(null);
+    setError("");
+  };
+
   if (editing) return <View style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 12 }}>
     <FeedbackPressable accessibilityRole="button" onPress={() => setEditing(null)} style={{ alignSelf: "flex-start", paddingVertical: 5 }}><Text style={{ color: C.orangeDark, fontWeight: "900" }}>‹ 返回備註群組</Text></FeedbackPressable>
     <Text style={{ color: C.ink, fontSize: 17, fontWeight: "900" }}>{groups.some((group) => group.id === editing.id) ? "編輯備註群組" : "新增備註群組"}</Text>
     <View style={{ gap: 5 }}><Text style={label}>群組名稱</Text><TextInput value={groupName} onChangeText={(value) => { setGroupName(value); setError(""); }} placeholder="例如：餐具份數" style={input} maxLength={80}/></View>
     <View style={switchCard}><View style={{ flex: 1 }}><Text style={label}>選擇方式</Text><Text style={hint}>{multi ? "多選；可設定本組最多選幾項" : "單選；每組只能選一項"}</Text></View><Text style={{ color: C.ink, fontWeight: "800", fontSize: 12 }}>{multi ? "多選" : "單選"}</Text><Switch value={multi} onValueChange={setMulti} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={multi ? C.orange : "#FFFFFF"}/></View>
     {multi && <View style={{ gap: 5 }}><Text style={label}>限選數量上限</Text><AppNumericInput value={maxSelect} onChangeText={(text) => setMaxSelect(text.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="留空或 0 代表不限數量" style={input}/></View>}
-    <View style={{ gap: 7 }}><Text style={label}>備註選項（純文字，不影響金額）</Text><View style={{ flexDirection: "row", gap: 7 }}><TextInput value={newOptionName} onChangeText={setNewOptionName} onSubmitEditing={() => { const name = newOptionName.trim(); if (name) { updateOptions((items) => [...items, { id: createId(), name }]); setNewOptionName(""); } }} placeholder="輸入選項，例如：不需餐具" style={[input, { flex: 1 }]} maxLength={120}/><FeedbackPressable accessibilityRole="button" onPress={() => { const name = newOptionName.trim(); if (!name) return; updateOptions((items) => [...items, { id: createId(), name }]); setNewOptionName(""); }} style={smallPrimary}><Text style={{ color: "white", fontWeight: "900" }}>新增</Text></FeedbackPressable></View>
+    <View style={{ gap: 7 }}><Text style={label}>備註選項（可設定額外收費）</Text><View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}><TextInput value={newOptionName} onChangeText={setNewOptionName} onSubmitEditing={addOption} placeholder="輸入選項，例如：加辣" style={[input, { flex: 1 }]} maxLength={120}/><View style={priceEntry}><Text style={pricePrefix}>$</Text><AppNumericInput accessibilityLabel="新增選項金額" value={newOptionPrice} onChangeText={(value) => setNewOptionPrice(value.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="0" maxLength={16} style={[input, priceInput]}/></View><FeedbackPressable accessibilityRole="button" onPress={addOption} style={smallPrimary}><Text style={{ color: "white", fontWeight: "900" }}>新增</Text></FeedbackPressable></View>
       {editing.options.map((option, index) => <View key={option.id} style={optionCard}>
-        {editingOptionId === option.id ? <TextInput autoFocus value={optionDraft} onChangeText={setOptionDraft} style={[input, { flex: 1 }]} maxLength={120}/> : <Text style={{ flex: 1, color: C.ink, fontSize: 13, fontWeight: "700" }}>{option.name}</Text>}
-        <FeedbackPressable accessibilityRole="button" accessibilityLabel="向上排序" disabled={index === 0} onPress={() => updateOptions((items) => moveOrderNoteItem(items, index, index - 1))} style={miniButton}><Text style={miniText}>↑</Text></FeedbackPressable>
+        <View style={optionInfoRow}>{editingOptionId === option.id ? <><TextInput autoFocus value={optionDraft} onChangeText={setOptionDraft} style={[input, { flex: 1 }]} maxLength={120}/><View style={priceEntry}><Text style={pricePrefix}>$</Text><AppNumericInput accessibilityLabel={`${option.name}選項金額`} value={optionPriceDraft} onChangeText={(value) => setOptionPriceDraft(value.replace(/[^0-9]/g, ""))} keyboardType="number-pad" placeholder="0" maxLength={16} style={[input, priceInput]}/></View></> : <><Text style={{ flex: 1, color: C.ink, fontSize: 13, fontWeight: "700" }}>{option.name}</Text><Text style={optionPriceLabel}>{(option.price ?? 0) > 0 ? `+$${(option.price ?? 0).toLocaleString("zh-TW")}` : "免費"}</Text></>}</View>
+        <View style={optionActions}><FeedbackPressable accessibilityRole="button" accessibilityLabel="向上排序" disabled={index === 0} onPress={() => updateOptions((items) => moveOrderNoteItem(items, index, index - 1))} style={miniButton}><Text style={miniText}>↑</Text></FeedbackPressable>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel="向下排序" disabled={index === editing.options.length - 1} onPress={() => updateOptions((items) => moveOrderNoteItem(items, index, index + 1))} style={miniButton}><Text style={miniText}>↓</Text></FeedbackPressable>
-        {editingOptionId === option.id ? <><FeedbackPressable onPress={() => { const name = optionDraft.trim(); if (!name) return; updateOptions((items) => items.map((item) => item.id === option.id ? { ...item, name } : item)); setEditingOptionId(null); }} style={miniButton}><Text style={miniText}>存</Text></FeedbackPressable><FeedbackPressable onPress={() => setEditingOptionId(null)} style={miniButton}><Text style={miniText}>取消</Text></FeedbackPressable></> : <FeedbackPressable onPress={() => { setEditingOptionId(option.id); setOptionDraft(option.name); }} style={miniButton}><Text style={miniText}>編輯</Text></FeedbackPressable>}
-        <FeedbackPressable onPress={() => updateOptions((items) => items.filter((item) => item.id !== option.id))} style={[miniButton, { backgroundColor: "#FFF0ED" }]}><Text style={[miniText, { color: C.red }]}>刪除</Text></FeedbackPressable>
+        {editingOptionId === option.id ? <><FeedbackPressable onPress={() => saveOption(option.id)} style={miniButton}><Text style={miniText}>存</Text></FeedbackPressable><FeedbackPressable onPress={() => { setEditingOptionId(null); setError(""); }} style={miniButton}><Text style={miniText}>取消</Text></FeedbackPressable></> : <FeedbackPressable onPress={() => { setEditingOptionId(option.id); setOptionDraft(option.name); setOptionPriceDraft(String(option.price ?? 0)); setError(""); }} style={miniButton}><Text style={miniText}>編輯</Text></FeedbackPressable>}
+        <FeedbackPressable onPress={() => updateOptions((items) => items.filter((item) => item.id !== option.id))} style={[miniButton, { backgroundColor: "#FFF0ED" }]}><Text style={[miniText, { color: C.red }]}>刪除</Text></FeedbackPressable></View>
       </View>)}
     </View>
     {!!error && <Text accessibilityLiveRegion="polite" style={{ color: C.red, fontSize: 12, fontWeight: "700" }}>{error}</Text>}
@@ -101,7 +126,7 @@ export function OrderNoteManagement({ groups, enabled, onChange, onEnabledChange
     <Text style={hint}>群組與選項依此處順序顯示。每組可設為單選或多選並限制選取數量。</Text>
     <FeedbackPressable disabled={busy} onPress={() => beginEdit()} style={primaryButton}><Text style={primaryText}>＋ 新增備註群組</Text></FeedbackPressable>
     {groups.length === 0 && <Text style={[hint, { paddingVertical: 14 }]}>目前沒有備註群組。新增群組後，可設定餐具、出餐順序或其他常用文字。</Text>}
-    {groups.map((group, index) => <View key={group.id} style={groupCard}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 14, fontWeight: "900" }}>{group.name}</Text><Text style={hint}>{group.multi ? "多選" : "單選"}・{group.multi && group.maxSelect ? `限選 ${group.maxSelect} 項・` : ""}{group.options.length} 個純文字選項</Text><Text style={[hint, { color: C.ink, marginTop: 5 }]}>{group.options.map((option) => option.name).join("、")}</Text></View>
+    {groups.map((group, index) => <View key={group.id} style={groupCard}><View style={{ flex: 1 }}><Text style={{ color: C.ink, fontSize: 14, fontWeight: "900" }}>{group.name}</Text><Text style={hint}>{group.multi ? "多選" : "單選"}・{group.multi && group.maxSelect ? `限選 ${group.maxSelect} 項・` : ""}{group.options.length} 個選項</Text><Text style={[hint, { color: C.ink, marginTop: 5 }]}>{group.options.map((option) => `${option.name} ${(option.price ?? 0) > 0 ? `+$${(option.price ?? 0).toLocaleString("zh-TW")}` : "免費"}`).join("、")}</Text></View>
       <View style={{ gap: 5 }}><FeedbackPressable accessibilityLabel="備註群組向上排序" disabled={index === 0 || busy} onPress={() => changeGroupOrder(index, -1)} style={miniButton}><Text style={miniText}>↑</Text></FeedbackPressable><FeedbackPressable accessibilityLabel="備註群組向下排序" disabled={index === groups.length - 1 || busy} onPress={() => changeGroupOrder(index, 1)} style={miniButton}><Text style={miniText}>↓</Text></FeedbackPressable><FeedbackPressable onPress={() => beginEdit(group)} style={miniButton}><Text style={miniText}>編輯</Text></FeedbackPressable><FeedbackPressable disabled={busy} onPress={() => deleteGroup(group)} style={[miniButton, { backgroundColor: "#FFF0ED" }]}><Text style={[miniText, { color: C.red }]}>刪除</Text></FeedbackPressable></View>
     </View>)}
   </View>;
@@ -112,7 +137,13 @@ const hint = { color: C.muted, fontSize: 11, lineHeight: 17 };
 const input = { minHeight: 40, borderWidth: 1, borderColor: C.line, borderRadius: 9, paddingHorizontal: 10, color: C.ink, backgroundColor: "white" };
 const switchCard = { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, padding: 12, borderWidth: 1, borderColor: C.line, borderRadius: 11, backgroundColor: "#FFFCFA" };
 const groupCard = { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, padding: 11, borderWidth: 1, borderColor: C.line, borderRadius: 11, backgroundColor: "white" };
-const optionCard = { flexDirection: "row" as const, alignItems: "center" as const, gap: 5, padding: 7, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "white" };
+const optionCard = { gap: 7, padding: 7, borderWidth: 1, borderColor: C.line, borderRadius: 9, backgroundColor: "white" };
+const optionInfoRow = { flexDirection: "row" as const, alignItems: "center" as const, gap: 7 };
+const optionActions = { flexDirection: "row" as const, justifyContent: "flex-end" as const, gap: 5 };
+const optionPriceLabel = { color: C.orangeDark, fontSize: 12, fontWeight: "900" as const };
+const priceEntry = { flexDirection: "row" as const, alignItems: "center" as const, gap: 3 };
+const pricePrefix = { color: C.muted, fontWeight: "900" as const };
+const priceInput = { width: 78, minHeight: 40, textAlign: "right" as const, paddingHorizontal: 6 };
 const miniButton = { minWidth: 36, minHeight: 32, paddingHorizontal: 6, borderRadius: 7, alignItems: "center" as const, justifyContent: "center" as const, backgroundColor: "#F4F1ED" };
 const miniText = { color: C.ink, fontSize: 11, fontWeight: "900" as const };
 const primaryButton = { minHeight: 42, alignItems: "center" as const, justifyContent: "center" as const, borderRadius: 9, backgroundColor: C.orange, paddingHorizontal: 13 };

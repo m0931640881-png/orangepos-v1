@@ -2,7 +2,7 @@ export type Category = { id: string; name: string; color: string; sort: number }
 export type Option = { id: string; name: string; price: number };
 export type Addon = { id: string; name: string; price: number };
 export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; maxSelect?: number; options: Option[] };
-export type OrderNoteOption = { id: string; name: string };
+export type OrderNoteOption = { id: string; name: string; price?: number };
 export type OrderNoteGroup = { id: string; name: string; multi: boolean; maxSelect?: number; options: OrderNoteOption[] };
 export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean; printLabel?: boolean };
 export type ScanOrderAlertSoundMode = "voice1" | "voice2" | "doorbell" | "kitchen";
@@ -832,7 +832,11 @@ export function normalizePosState(state: PosState): PosState {
     const options = Array.isArray(source.options) ? source.options.slice(0, 500).flatMap((option): OrderNoteOption[] => {
       if (!option || typeof option !== "object") return [];
       const item = option as Record<string, unknown>;
-      return typeof item.id === "string" && item.id.trim() && typeof item.name === "string" && item.name.trim() ? [{ id: item.id.trim(), name: item.name.trim().slice(0, 120) }] : [];
+      return typeof item.id === "string" && item.id.trim() && typeof item.name === "string" && item.name.trim() ? [{
+        id: item.id.trim(),
+        name: item.name.trim().slice(0, 120),
+        ...(Number.isSafeInteger(item.price) && Number(item.price) > 0 ? { price: Number(item.price) } : {}),
+      }] : [];
     }) : [];
     const maxSelect = Number.isSafeInteger(source.maxSelect) && Number(source.maxSelect) > 0 ? Number(source.maxSelect) : undefined;
     return [{ id: source.id.trim(), name: source.name.trim().slice(0, 80), multi: source.multi === true, ...(maxSelect ? { maxSelect } : {}), options }];

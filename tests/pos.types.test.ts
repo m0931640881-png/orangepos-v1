@@ -334,4 +334,23 @@ describe("整單備註狀態正規化", () => {
   it("保留店家明確關閉結帳前視窗的設定", () => {
     expect(normalizePosState({ ...structuredClone(seedState), checkoutOrderNotesEnabled: false }).checkoutOrderNotesEnabled).toBe(false);
   });
+
+  it("保留非負整數選項價格，並將舊值、零值與無效值按免費處理", () => {
+    const normalized = normalizePosState({
+      ...structuredClone(seedState),
+      orderNoteGroups: [{
+        id: "price-test", name: "加料", multi: true,
+        options: [
+          { id: "paid", name: "加起司", price: 25 },
+          { id: "zero", name: "不加價", price: 0 },
+          { id: "negative", name: "負數", price: -1 },
+          { id: "fraction", name: "小數", price: 1.5 },
+          { id: "legacy", name: "舊資料" },
+        ],
+      }],
+    });
+    const options = normalized.orderNoteGroups?.[0]?.options ?? [];
+    expect(options[0]).toEqual({ id: "paid", name: "加起司", price: 25 });
+    expect(options.slice(1).map((option) => option.price ?? 0)).toEqual([0, 0, 0, 0]);
+  });
 });

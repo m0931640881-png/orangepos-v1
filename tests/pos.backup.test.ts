@@ -28,6 +28,20 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
+  it("round-trips priced order-note options and still accepts legacy free options", () => {
+    const state = structuredClone(seedState);
+    state.orderNoteGroups = [{
+      id: "extras", name: "常用備註", multi: true,
+      options: [{ id: "bag", name: "購物袋", price: 1 }, { id: "no-utensils", name: "免餐具" }],
+    }];
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.orderNoteGroups).toEqual(state.orderNoteGroups);
+
+    const legacy = createBackup();
+    legacy.state.orderNoteGroups = [{ id: "legacy", name: "舊群組", multi: false, options: [{ id: "free", name: "免餐具" }] }];
+    expect(parsePosBackup(JSON.stringify(legacy)).state.orderNoteGroups?.[0]?.options).toEqual([{ id: "free", name: "免餐具" }]);
+  });
+
   it("保存兩個內用免印開關，並讓舊備份預設維持關閉", () => {
     const state = structuredClone(seedState);
     expect(normalizePosState({ ...state, skipDineInPickupTicket: undefined, skipDineInProductLabels: undefined })).toMatchObject({
