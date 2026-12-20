@@ -26,11 +26,6 @@ function invalidateCachedChildren(parentUri: string): void {
 }
 
 async function isExistingDirectory(uri: string): Promise<boolean> {
-  const info = await FileSystem.getInfoAsync(uri);
-  if (!info.exists) return false;
-  if (info.isDirectory) return true;
-  // Some SAF document providers omit or misreport isDirectory for document URIs.
-  // A successful child listing is the fallback proof that this URI is a directory.
   try {
     await FileSystem.StorageAccessFramework.readDirectoryAsync(uri);
     return true;
@@ -51,8 +46,7 @@ async function directoryChild(parentUri: string, childName: string): Promise<str
   for (const childUri of children) {
     if (safDisplayName(childUri) !== childName) continue;
     if (await isExistingDirectory(childUri)) return childUri;
-    const info = await FileSystem.getInfoAsync(childUri);
-    if (info.exists) throw new Error(`共享資料夾中的「${childName}」同名項目不是資料夾，為避免建立重複目錄請先移除或更名。`);
+    throw new Error(`共享資料夾中的「${childName}」同名項目不是資料夾，為避免建立重複目錄請先移除或更名。`);
   }
   return null;
 }
@@ -142,6 +136,7 @@ export async function bindRemoteOrderDirectory(): Promise<string | null> {
   const orangePosUri = selectedName.toLocaleLowerCase() === "orangepos"
     ? result.directoryUri
     : await ensureDirectory(result.directoryUri, "OrangePOS");
+  await FileSystem.StorageAccessFramework.readDirectoryAsync(orangePosUri);
   invalidateCachedChildren(orangePosUri);
   initializedRoots.delete(orangePosUri);
   await initializeRemoteOrderRoot(orangePosUri);

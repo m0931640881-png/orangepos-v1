@@ -99,12 +99,25 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     addDirectory(mocks.rootUri, "incoming_menus");
     addDirectory(mocks.rootUri, "ready_orders");
     mocks.requestDirectoryPermissionsAsync.mockResolvedValue({ granted: true, directoryUri: downloadUri });
+    mocks.getInfoAsync.mockRejectedValue(new Error("Function not implemented for content:// URIs"));
     const { bindRemoteOrderDirectory } = await import("./remote-order-storage");
 
     await expect(bindRemoteOrderDirectory()).resolves.toBe(mocks.rootUri);
     expect(mocks.readDirectoryAsync).toHaveBeenCalledWith(downloadUri);
+    expect(mocks.readDirectoryAsync).toHaveBeenCalledWith(mocks.rootUri);
+    expect(mocks.getInfoAsync).not.toHaveBeenCalled();
     expect(mocks.makeDirectoryAsync).not.toHaveBeenCalled();
     expect(mocks.setItem).toHaveBeenCalledWith("orangepos_remote_order_directory_uri_v1", mocks.rootUri);
+  });
+
+  it("先以 SAF 驗證選取的 OrangePOS 根目錄可讀，再持久化授權", async () => {
+    mocks.requestDirectoryPermissionsAsync.mockResolvedValue({ granted: true, directoryUri: mocks.rootUri });
+    mocks.readDirectoryAsync.mockRejectedValueOnce(new Error("SAF directory read failed"));
+    const { bindRemoteOrderDirectory } = await import("./remote-order-storage");
+
+    await expect(bindRemoteOrderDirectory()).rejects.toThrow("SAF directory read failed");
+    expect(mocks.setItem).not.toHaveBeenCalled();
+    expect(mocks.getInfoAsync).not.toHaveBeenCalled();
   });
 
   it("先讀取既有精確名稱資料夾並快取，不呼叫 makeDirectoryAsync", async () => {

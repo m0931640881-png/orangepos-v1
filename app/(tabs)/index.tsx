@@ -1354,9 +1354,11 @@ export default function HomeScreen() {
         setRemoteOrderSyncNotice("未選擇資料夾；既有共享資料夾設定維持不變。");
         return;
       }
+      await persistRemoteOrderSyncEnabled(true);
       setRemoteOrderDirectoryUri(uri);
+      setRemoteOrderSyncEnabled(true);
       remoteMenuLastSignatureRef.current = "";
-      setRemoteOrderSyncNotice("共享資料夾已授權；菜單將背景匯出，incoming_orders 訂單會依設定自動掃描。");
+      setRemoteOrderSyncNotice("共享資料夾已授權；已啟用自動掃描 incoming_orders（每 2 秒），最新菜單會背景匯出至 menu_sync.json。");
     } catch (error) {
       setRemoteOrderSyncNotice(`共享資料夾設定失敗：${error instanceof Error ? error.message : String(error)}`);
     } finally { setRemoteOrderSyncBusy(false); }
