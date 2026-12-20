@@ -17,5 +17,5 @@ export async function sendEmployeeAttendanceEmail(payload: AttendanceReportEmail
   const query = new URLSearchParams({ subject: payload.subject, body: payload.body });
   const to = payload.recipients.map((email) => encodeURIComponent(email)).join(",");
   window.location.href = `mailto:${to}?${query.toString()}`;
-  return "所選期間的工時 Excel 已下載並嘗試開啟郵件草稿；請在郵件 App 手動附加該 Excel 並按寄出。";
+  return `工時 Excel 已送交瀏覽器下載：${payload.fileName}（實際下載位置依瀏覽器設定）；請在郵件 App 手動附加該 Excel 並按寄出。`;
 }

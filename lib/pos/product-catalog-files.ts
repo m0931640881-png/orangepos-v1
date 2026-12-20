@@ -2,7 +2,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
 import { Platform } from "react-native";
 import { getBrowserRuntime } from "./browser-runtime";
-import { requestLocalStorageDirectory, writeBinaryFileToLocalStorageDirectory } from "./usb-storage";
+import { writeFilesToBoundDirectoryOrLocal } from "./usb-storage";
 import type { Category, ModifierGroup, Product } from "./types";
 import { buildProductWorkbook, parseProductWorkbook } from "./product-catalog-spreadsheet";
 import { parseSharedMenuWorkbook } from "./shared-menu-spreadsheet";
@@ -31,12 +31,10 @@ export async function exportProductWorkbook(products: Product[], categories: Cat
     anchor.click();
     anchor.remove();
     browser.window.setTimeout(() => browser.URL.revokeObjectURL(url), 30_000);
-    return "商品 Excel 已下載至本機。";
+    return `商品 Excel 已送交瀏覽器下載：${fileName}（瀏覽器會依其下載設定選擇位置）`;
   }
-  const directoryUri = await requestLocalStorageDirectory();
-  if (!directoryUri) return "已取消，商品 Excel 未寫入。";
-  await writeBinaryFileToLocalStorageDirectory(directoryUri, fileName, bytes, PRODUCT_XLSX_MIME);
-  return `商品 Excel 已匯出至所選本機／USB 資料夾：${fileName}`;
+  const result = await writeFilesToBoundDirectoryOrLocal([{ fileName, content: bytes, mimeType: PRODUCT_XLSX_MIME }]);
+  return `商品 Excel ${result.notice}`;
 }
 
 export async function selectProductWorkbook(current?: Pick<FirebaseSharedMenu, "categories" | "products" | "groups">): Promise<{ fileName: string; rows: ReturnType<typeof parseProductWorkbook>; menu: FirebaseSharedMenu } | null> {

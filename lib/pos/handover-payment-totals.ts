@@ -8,19 +8,24 @@ export type HandoverPaymentTotal = { name: string; count: number; amount: number
  * reconciled to the order net while retaining their payment-method attribution.
  */
 export function summarizeHandoverPayments(
-  orders: readonly Pick<Order, "payments" | "received" | "change">[],
+  orders: readonly Pick<Order, "id" | "payments" | "received" | "change">[],
+  netAmountsByOrderId?: ReadonlyMap<string, number>,
 ): HandoverPaymentTotal[] {
   const totals = new Map<string, HandoverPaymentTotal>();
 
   for (const order of orders) {
+    const reportedNetAmount = netAmountsByOrderId?.get(order.id);
+    if (netAmountsByOrderId && (!Number.isFinite(reportedNetAmount) || reportedNetAmount! <= 0)) continue;
     const entries = (order.payments ?? [])
       .map((payment) => ({
         name: payment.method.trim() || "其他",
         amount: Number.isFinite(payment.amount) ? Math.max(0, Math.round(payment.amount)) : 0,
       }))
       .filter((payment) => payment.amount > 0);
-    const orderNet = Number.isFinite(order.received) && Number.isFinite(order.change)
-      ? Math.max(0, Math.round(order.received - order.change))
+    const orderNet = netAmountsByOrderId
+      ? Math.max(0, Math.round(reportedNetAmount!))
+      : Number.isFinite(order.received) && Number.isFinite(order.change)
+        ? Math.max(0, Math.round(order.received - order.change))
       : entries.reduce((sum, payment) => sum + payment.amount, 0);
 
     if (entries.length === 0) {
@@ -50,6 +55,7 @@ export function summarizeHandoverPayments(
     }
 
     for (const payment of entries) {
+      if (payment.amount <= 0) continue;
       const prior = totals.get(payment.name) ?? { name: payment.name, count: 0, amount: 0 };
       totals.set(payment.name, {
         ...prior,

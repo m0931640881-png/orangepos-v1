@@ -4,7 +4,10 @@ import type { MerchantProfile } from "@/lib/pos/types";
 import { useEffect, useState } from "react";
 import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
 import { Platform, StyleSheet, View } from "react-native";
+import Constants from "expo-constants";
 import { AppNumericInput } from "@/components/pos/AppNumericInput";
+import { getBootLaunchEnabled, openHomeAppSettings, setBootLaunchEnabled } from "../../modules/orangepos-boot/src";
+import { Switch } from "react-native";
 
 const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" };
 
@@ -32,6 +35,9 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
   const [localNotice, setLocalNotice] = useState("");
   const [usbBackupDirectoryBound, setUsbBackupDirectoryBound] = useState(false);
   const [usbDirectoryBusy, setUsbDirectoryBusy] = useState(false);
+  const [bootLaunchEnabled, setBootLaunchEnabledState] = useState(false);
+  const [bootLaunchBusy, setBootLaunchBusy] = useState(false);
+  const [bootSettingsNotice, setBootSettingsNotice] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -39,6 +45,16 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
       .then((uri) => { if (active) setUsbBackupDirectoryBound(Boolean(uri)); })
       .catch(() => { if (active) setUsbBackupDirectoryBound(false); });
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    try {
+      setBootLaunchEnabledState(getBootLaunchEnabled());
+    } catch {
+      // Expo Go or an older installed binary may not include the local native module yet.
+      setBootLaunchEnabledState(false);
+    }
   }, []);
 
   if (merchantProfile !== previousMerchantProfile) {
@@ -92,6 +108,30 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
     }
   };
 
+  const changeBootLaunchEnabled = (enabled: boolean) => {
+    if (Platform.OS !== "android" || bootLaunchBusy) return;
+    setBootLaunchBusy(true);
+    setBootSettingsNotice("");
+    try {
+      setBootLaunchEnabled(enabled);
+      setBootLaunchEnabledState(enabled);
+      setBootSettingsNotice(enabled ? "開機提示已啟用並保存於 Android 本機。" : "開機提示已關閉並保存於 Android 本機。");
+    } catch (error) {
+      setBootSettingsNotice(error instanceof Error ? error.message : "開機提示設定失敗；請使用包含此原生模組的 Android build。就緒前設定維持原狀。");
+    } finally {
+      setBootLaunchBusy(false);
+    }
+  };
+
+  const openDefaultHomeSettings = () => {
+    setBootSettingsNotice("");
+    try {
+      openHomeAppSettings();
+    } catch (error) {
+      setBootSettingsNotice(error instanceof Error ? error.message : "無法開啟 Android 預設主畫面設定頁。");
+    }
+  };
+
   return <View style={styles.root}>
     <View style={styles.section}>
       <View style={styles.sectionHeader}><View style={styles.icon}><Text style={styles.iconText}>店</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>商家基本資料</Text><Text style={styles.caption}>只保存在此裝置，並納入 USB 整機 JSON 備份。</Text></View></View>
@@ -107,6 +147,13 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
     </View>
 
     <View style={styles.section}>
+      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>開機</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>開機啟動與預設主畫面</Text><Text style={styles.caption}>預設關閉。Android 10 以上限制背景直接啟動畫面，重開機後改以通知提示開啟；通知權限或廠商省電政策可能影響提示。</Text></View></View>
+      <View style={styles.bootToggleRow}><View style={{ flex: 1 }}><Text style={styles.label}>開機自動進入點餐畫面（Android 10+ 以通知提示）</Text><Text style={styles.caption}>此開關保存在 Android 本機；Android 10 以上需由使用者點擊通知開啟，不會自動授予預設主畫面角色。</Text></View><Switch accessibilityLabel="開機自動進入點餐畫面" value={bootLaunchEnabled} disabled={Platform.OS !== "android" || bootLaunchBusy} onValueChange={changeBootLaunchEnabled} trackColor={{ false: C.line, true: C.orange }} thumbColor="white" /></View>
+      <FeedbackPressable disabled={Platform.OS !== "android"} onPress={openDefaultHomeSettings} style={[styles.secondaryButton, Platform.OS !== "android" && styles.disabled]}><Text style={styles.secondaryText}>設定預設主畫面（HOME Launcher）</Text></FeedbackPressable>
+      {!!bootSettingsNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{bootSettingsNotice}</Text>}
+    </View>
+
+    <View style={styles.section}>
       <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>USB</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>整機資料備份／換機還原</Text><Text style={styles.caption}>使用 Android SAF 本機／USB 資料夾，並同步到已授權的 OrangePOS 共享目錄；不使用雲端硬碟或系統分享。</Text></View></View>
       <Text style={styles.backupBindingStatus}>USB 自動備份資料夾：{usbBackupDirectoryBound ? "已綁定" : "未設定"}</Text>
       <FeedbackPressable disabled={busy || usbDirectoryBusy || Platform.OS !== "android"} onPress={() => void configureUsbBackupDirectory()} style={[styles.secondaryButton, (busy || usbDirectoryBusy || Platform.OS !== "android") && styles.disabled]}><Text style={styles.secondaryText}>{usbDirectoryBusy ? "正在設定資料夾…" : "設定 USB 自動備份資料夾"}</Text></FeedbackPressable>
@@ -117,7 +164,7 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
       <Text style={styles.warning}>每次只保留最新一組：OrangePOS_全機備份_YYYYMMDD.json 與 OrangePOS_營業報表明細_YYYYMMDD.csv（CSV 含 UTF-8 BOM，可用 Excel 開啟）。JSON 包含店舖資料、商品圖片、銷售單據與電子發票設定／發票快照、員工 PIN 憑證、打卡紀錄及設備設定；不包含本機主授權或二次模組授權。換機前請先以新申請碼完成新主機主授權；還原會先顯示店名與備份時間並要求 PIN 確認。亦支援讀取舊版 OrangePOS_FullBackup_YYYYMMDD_HHmm.json。</Text>
     </View>
 
-    <Text style={styles.caption}>版本：v1.0.56 · {Platform.OS === "android" ? "Android 本機文件存取" : "USB 備份功能僅支援 Android"}</Text>
+    <Text style={styles.caption}>版本：v{Constants.expoConfig?.version ?? "1.0.76"} · {Platform.OS === "android" ? "Android 本機文件存取" : "USB 備份功能僅支援 Android"}</Text>
   </View>;
 }
 
@@ -145,6 +192,7 @@ const styles = StyleSheet.create({
   secondaryButton: { minHeight: 42, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white", alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   secondaryText: { color: C.ink, fontSize: 12, fontWeight: "900", textAlign: "center" },
   backupBindingStatus: { color: C.ink, fontSize: 11, fontWeight: "800" },
+  bootToggleRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 4 },
   disabled: { opacity: 0.55 },
   notice: { color: C.green, fontSize: 11, fontWeight: "700", lineHeight: 16 },
   warning: { color: C.muted, fontSize: 10, lineHeight: 16, backgroundColor: "#FFF8EF", borderRadius: 9, padding: 9 },

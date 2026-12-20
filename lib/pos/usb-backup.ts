@@ -61,9 +61,7 @@ export async function createUsbPosBackupFileSet(state: PosState, sourceMachineCo
 
 export async function writeUsbPosBackupFileSet(files: readonly BackupTextFile[]): Promise<string> {
   const primaryResult = await writeBackupFilesToBoundDirectoryOrLocal([...files]);
-  let notice = primaryResult.destination === "usb"
-    ? `全機 JSON 與營業 CSV 已寫入 USB：${primaryResult.fileNames.join("、")}`
-    : primaryResult.notice;
+  let notice = `全機 JSON 與營業 CSV ${primaryResult.notice}`;
   try {
     const [remoteDirectoryUri, usbDirectoryUri] = await Promise.all([getRemoteOrderDirectoryUri(), getUsbBackupDirectoryUri()]);
     if (remoteDirectoryUri && remoteDirectoryUri !== usbDirectoryUri) {

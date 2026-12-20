@@ -65,6 +65,7 @@ async function routeRequest(request: HttpRequest, handlers: LanOrderServerHandle
   const url = parseUrl(request.path);
   if (request.method === "OPTIONS") return { status: 204, contentType: "text/plain; charset=utf-8", body: "" };
   if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/order")) {
+    if (!handlers.customerQrEnabled()) return jsonResponse(503, { ok: false, error: "客人 QR 點餐服務目前已停用。" });
     const state = handlers.getState();
     if (!state) return jsonResponse(503, { ok: false, error: "POS 本機資料尚未就緒，請稍後重試。" });
     const rawMode = url.searchParams.get("mode");
@@ -78,13 +79,16 @@ async function routeRequest(request: HttpRequest, handlers: LanOrderServerHandle
     return { status: 200, contentType: "text/html; charset=utf-8", body: buildCustomerOrderPage(state, { mode, tableName }) };
   }
   if (request.method === "GET" && url.pathname === "/api/menu") {
+    if (!handlers.customerQrEnabled()) return jsonResponse(503, { ok: false, error: "客人 QR 點餐服務目前已停用。" });
     const state = handlers.getState();
     return state ? jsonResponse(200, { ok: true, menu: buildMenuResponse(state) }) : jsonResponse(503, { ok: false, error: "POS 本機資料尚未就緒。" });
   }
   if (request.method === "GET" && url.pathname === "/api/lan/menu-sync") {
+    if (!handlers.lanDataTransferEnabled()) return jsonResponse(503, { ok: false, error: "同 Wi-Fi 資料傳輸目前已停用。" });
     return handlers.getState() ? jsonResponse(200, handlers.getMenuSync()) : jsonResponse(503, { ok: false, error: "POS 本機資料尚未就緒。" });
   }
   if (request.method === "POST" && (url.pathname === "/api/lan/incoming-order" || url.pathname === "/api/lan/incoming-menu")) {
+    if (!handlers.lanDataTransferEnabled()) return jsonResponse(503, { ok: false, error: "同 Wi-Fi 資料傳輸目前已停用。" });
     if (!hasLanPassword(request.headers)) return jsonResponse(401, { ok: false, error: "區網 API 密碼驗證失敗。" });
     if (!request.body) return jsonResponse(400, { ok: false, error: "送單內容不可為空。" });
     let payload: unknown;
@@ -103,6 +107,7 @@ async function routeRequest(request: HttpRequest, handlers: LanOrderServerHandle
     }
   }
   if (request.method === "POST" && url.pathname === "/api/orders") {
+    if (!handlers.customerQrEnabled()) return jsonResponse(503, { ok: false, error: "客人 QR 點餐服務目前已停用。" });
     if (!request.body) return jsonResponse(400, { ok: false, error: "送單內容不可為空。" });
     let payload: unknown;
     try { payload = JSON.parse(request.body); }

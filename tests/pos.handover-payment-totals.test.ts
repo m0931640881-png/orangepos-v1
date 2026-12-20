@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { summarizeHandoverPayments } from "../lib/pos/handover-payment-totals";
 import type { Order } from "../lib/pos/types";
 
-function order(overrides: Partial<Order>): Pick<Order, "payments" | "received" | "change"> {
+function order(overrides: Partial<Order>): Pick<Order, "id" | "payments" | "received" | "change"> {
   return {
+    id: "order-default",
     payments: [],
     received: 0,
     change: 0,
@@ -48,5 +49,14 @@ describe("交接班付款方式淨額彙總", () => {
     ]);
 
     expect(result).toEqual([{ name: "全支付", count: 1, amount: 980 }]);
+  });
+
+  it("依淨額映射排除完全反結帳訂單並從現金先扣除部分退貨", () => {
+    const result = summarizeHandoverPayments([
+      order({ id: "active", payments: [{ method: "現金", amount: 600 }], received: 600, change: 0 }),
+      order({ id: "reversed", payments: [{ method: "LINE Pay", amount: 500 }], received: 500, change: 0 }),
+    ], new Map([["active", 420], ["reversed", 0]]));
+
+    expect(result).toEqual([{ name: "現金", count: 1, amount: 420 }]);
   });
 });

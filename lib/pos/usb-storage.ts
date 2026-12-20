@@ -6,35 +6,33 @@ import { isDeviceLocalBackupTreeUri } from "./backup";
 import { safDisplayName } from "./remote-order-directory-utils";
 
 const UTF8 = LegacyFileSystem.EncodingType.UTF8;
+const BASE64 = LegacyFileSystem.EncodingType.Base64;
 export const USB_BACKUP_DIRECTORY_URI_KEY = "usb_backup_directory_uri";
-const isManagedBackupFileName = (name: string) =>
-  /^OrangePOS_全機備份_.*\.json$/u.test(name) || /^OrangePOS_營業報表明細_.*\.csv$/u.test(name);
 
 function isSafeFileName(fileName: string): boolean {
   return fileName.length > 0 && fileName.length <= 180 && !/[\\/\u0000-\u001f]/.test(fileName);
 }
 
-async function removeOldBackupFilesFromSafDirectory(directoryUri: string): Promise<void> {
-  const saf = LegacyFileSystem.StorageAccessFramework;
-  const children = await saf.readDirectoryAsync(directoryUri);
-  for (const uri of children) {
-    const name = safDisplayName(uri);
-    if (!isManagedBackupFileName(name)) continue;
-    const info = await LegacyFileSystem.getInfoAsync(uri);
-    if (info.exists && !info.isDirectory) await saf.deleteAsync(uri);
-  }
+function fileNameWithoutExtension(fileName: string): string {
+  const dot = fileName.lastIndexOf(".");
+  return dot > 0 ? fileName.slice(0, dot) : fileName;
 }
 
-async function removeOldBackupFilesFromLocalDirectory(directoryUri: string): Promise<void> {
-  try {
-    const children = await LegacyFileSystem.readDirectoryAsync(directoryUri);
-    for (const name of children) {
-      if (!isManagedBackupFileName(name)) continue;
-      await LegacyFileSystem.deleteAsync(`${directoryUri.replace(/\/$/, "")}/${name}`, { idempotent: true });
-    }
-  } catch (error) {
-    console.warn("OrangePOS 本機備份舊檔清理略過：", error);
+function localPath(directoryUri: string, fileName: string): string {
+  return `${directoryUri.replace(/\/+$/, "")}/${fileName}`;
+}
+
+async function uniqueLocalFileName(directoryUri: string, fileName: string): Promise<string> {
+  const original = await LegacyFileSystem.getInfoAsync(localPath(directoryUri, fileName));
+  if (!original.exists) return fileName;
+  const dot = fileName.lastIndexOf(".");
+  const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+  const extension = dot > 0 ? fileName.slice(dot) : "";
+  for (let suffix = 2; suffix <= 1000; suffix += 1) {
+    const candidate = `${stem} (${suffix})${extension}`;
+    if (!(await LegacyFileSystem.getInfoAsync(localPath(directoryUri, candidate))).exists) return candidate;
   }
+  throw new Error(`App 文件區已有多個同名檔案，無法安全覆寫：${fileName}`);
 }
 
 export type BackupTextFile = {
@@ -46,8 +44,13 @@ export type BackupTextFile = {
 export type BackupWriteResult = {
   destination: "usb" | "local";
   fileNames: string[];
+  filePaths: string[];
+  files: { fileName: string; uri: string }[];
   notice: string;
 };
+
+export type BackupBinaryFile = { fileName: string; content: Uint8Array; mimeType: string };
+type ExportFile = BackupTextFile | BackupBinaryFile;
 
 export async function requestLocalStorageDirectory(): Promise<string | null> {
   if (Platform.OS !== "android") throw new Error("純 USB／本機文件存取僅支援 Android SAF。未使用雲端或系統分享 fallback。");
@@ -98,56 +101,17 @@ export async function writeTextFileToLocalStorageDirectory(
   fileName: string,
   content: string,
   mimeType: string,
-): Promise<void> {
+): Promise<{ fileName: string; uri: string }> {
   if (!isDeviceLocalBackupTreeUri(directoryUri)) throw new Error("只允許寫入 Android 本機儲存、SD 卡或 USB 資料夾；雲端與網路位置不支援。");
   if (!isSafeFileName(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
   const saf = LegacyFileSystem.StorageAccessFramework;
   if (typeof saf.createFileAsync !== "function" || typeof LegacyFileSystem.writeAsStringAsync !== "function") {
     throw new Error("Android SAF 文件寫入不可用；檔案未寫入。");
   }
-  const uri = await saf.createFileAsync(directoryUri, fileName, mimeType);
+  // SAF createFileAsync expects a base name; the MIME provider appends the matching extension.
+  const uri = await saf.createFileAsync(directoryUri, fileNameWithoutExtension(fileName), mimeType);
   await LegacyFileSystem.writeAsStringAsync(uri, content, { encoding: UTF8 });
-}
-
-/** Use the saved SAF grant; ask for a folder only on first use, then fall back to app documents on any USB failure. */
-export async function writeBackupFilesToBoundDirectoryOrLocal(
-  files: BackupTextFile[],
-): Promise<BackupWriteResult> {
-  if (!files.length) throw new Error("沒有可寫入的備份檔案。");
-  for (const file of files) {
-    if (!isSafeFileName(file.fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
-  }
-
-  const fileNames = files.map((file) => file.fileName);
-  try {
-    let directoryUri = await getUsbBackupDirectoryUri();
-    if (!directoryUri) {
-      directoryUri = await bindUsbBackupDirectory();
-      if (!directoryUri) throw new Error("未選擇 USB 備份資料夾。");
-    }
-    await removeOldBackupFilesFromSafDirectory(directoryUri);
-    for (const file of files) {
-      await writeTextFileToLocalStorageDirectory(directoryUri, file.fileName, file.content, file.mimeType);
-    }
-    return {
-      destination: "usb",
-      fileNames,
-      notice: `備份已寫入 USB：${fileNames.join("、")}`,
-    };
-  } catch {
-    const documentDirectory = LegacyFileSystem.documentDirectory;
-    if (!documentDirectory) throw new Error("USB 寫入失敗，且本機文件目錄不可用；備份未保存。");
-    await removeOldBackupFilesFromLocalDirectory(documentDirectory);
-    for (const file of files) {
-      const localUri = `${documentDirectory.replace(/\/$/, "")}/${file.fileName}`;
-      await LegacyFileSystem.writeAsStringAsync(localUri, file.content, { encoding: UTF8 });
-    }
-    return {
-      destination: "local",
-      fileNames,
-      notice: `USB 寫入失敗（請確認隨身碟已插入或重新綁定資料夾），已先備份至本機：${fileNames.join("、")}`,
-    };
-  }
+  return { fileName: safDisplayName(uri) || fileName, uri };
 }
 
 export async function writeBinaryFileToLocalStorageDirectory(
@@ -155,13 +119,84 @@ export async function writeBinaryFileToLocalStorageDirectory(
   fileName: string,
   bytes: Uint8Array,
   mimeType: string,
-): Promise<void> {
+): Promise<{ fileName: string; uri: string }> {
   if (!isDeviceLocalBackupTreeUri(directoryUri)) throw new Error("只允許寫入 Android 本機儲存、SD 卡或 USB 資料夾；雲端與網路位置不支援。");
   if (!isSafeFileName(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
   const saf = LegacyFileSystem.StorageAccessFramework;
   if (typeof saf.createFileAsync !== "function" || typeof saf.writeAsStringAsync !== "function") {
     throw new Error("Android SAF 文件寫入不可用；檔案未寫入。請確認 SAF 權限。");
   }
-  const uri = await saf.createFileAsync(directoryUri, fileName, mimeType);
+  // SAF createFileAsync expects a base name; the MIME provider appends the matching extension.
+  const uri = await saf.createFileAsync(directoryUri, fileNameWithoutExtension(fileName), mimeType);
   await saf.writeAsStringAsync(uri, encodeBase64Bytes(bytes), { encoding: LegacyFileSystem.EncodingType.Base64 });
+  return { fileName: safDisplayName(uri) || fileName, uri };
+}
+
+async function writeFileToLocalDocuments(file: BackupTextFile | BackupBinaryFile): Promise<{ fileName: string; uri: string }> {
+  const directoryUri = LegacyFileSystem.documentDirectory;
+  if (!directoryUri) throw new Error("App 文件區不可用；檔案未保存。");
+  const fileName = await uniqueLocalFileName(directoryUri, file.fileName);
+  const uri = localPath(directoryUri, fileName);
+  if (typeof file.content === "string") {
+    await LegacyFileSystem.writeAsStringAsync(uri, file.content, { encoding: UTF8 });
+  } else {
+    await LegacyFileSystem.writeAsStringAsync(uri, encodeBase64Bytes(file.content), { encoding: BASE64 });
+  }
+  return { fileName, uri };
+}
+
+export async function writeBinaryFileToAppDocuments(fileName: string, bytes: Uint8Array, mimeType: string): Promise<{ fileName: string; uri: string }> {
+  if (!isSafeFileName(fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
+  return writeFileToLocalDocuments({ fileName, content: bytes, mimeType });
+}
+
+/** Reuse an already-bound SAF folder; on first Android use bind one, then safely fall back to App Documents. */
+export async function writeFilesToBoundDirectoryOrLocal(files: readonly ExportFile[]): Promise<BackupWriteResult> {
+  if (!files.length) throw new Error("沒有可寫入的匯出檔案。");
+  for (const file of files) if (!isSafeFileName(file.fileName)) throw new Error("檔名包含不支援的字元，檔案未寫入。");
+
+  let safFailure: unknown;
+  if (Platform.OS === "android") {
+    try {
+      let directoryUri = await getUsbBackupDirectoryUri();
+      if (!directoryUri) directoryUri = await bindUsbBackupDirectory();
+      if (directoryUri) {
+        const stored: { fileName: string; uri: string }[] = [];
+        for (const file of files) {
+          stored.push(typeof file.content === "string"
+            ? await writeTextFileToLocalStorageDirectory(directoryUri, file.fileName, file.content, file.mimeType)
+            : await writeBinaryFileToLocalStorageDirectory(directoryUri, file.fileName, file.content, file.mimeType));
+        }
+        return {
+          destination: "usb",
+          fileNames: stored.map((file) => file.fileName),
+          filePaths: stored.map((file) => file.uri),
+          files: stored,
+          notice: `已保存至 SAF 資料夾：${stored.map((file) => `${file.fileName}（${file.uri}）`).join("、")}`,
+        };
+      }
+    } catch (error) {
+      safFailure = error;
+    }
+  }
+
+  try {
+    const stored: { fileName: string; uri: string }[] = [];
+    for (const file of files) stored.push(await writeFileToLocalDocuments(file));
+    const detail = safFailure instanceof Error ? `；SAF 寫入未完成：${safFailure.message}` : "";
+    return {
+      destination: "local",
+      fileNames: stored.map((file) => file.fileName),
+      filePaths: stored.map((file) => file.uri),
+      files: stored,
+      notice: `已保存至 App Documents：${stored.map((file) => `${file.fileName}（${file.uri}）`).join("、")}${detail}`,
+    };
+  } catch (localError) {
+    if (safFailure instanceof Error) throw new Error(`SAF 與 App Documents 均無法保存檔案（${safFailure.message}；${localError instanceof Error ? localError.message : String(localError)}）。`);
+    throw localError;
+  }
+}
+
+export async function writeBackupFilesToBoundDirectoryOrLocal(files: BackupTextFile[]): Promise<BackupWriteResult> {
+  return writeFilesToBoundDirectoryOrLocal(files);
 }

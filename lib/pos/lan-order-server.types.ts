@@ -2,6 +2,8 @@ import type { Order, PosState } from "./types";
 
 export type LanOrderServerHandlers = {
   getState: () => PosState | null;
+  customerQrEnabled: () => boolean;
+  lanDataTransferEnabled: () => boolean;
   submitOrder: (payload: unknown) => Promise<Order>;
   getMenuSync: () => unknown;
   submitLanOrder: (payload: unknown) => Promise<{ orderId: string; heldOrderId: string }>;

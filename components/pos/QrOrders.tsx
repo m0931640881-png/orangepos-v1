@@ -4,10 +4,11 @@ import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
 import { StyleSheet, Switch, View } from "react-native";
 import { getOrderStatus } from "@/lib/pos/orders";
 import { lineTotal, money } from "@/lib/pos/types";
-import type { Order } from "@/lib/pos/types";
+import type { Order, ScanOrderMode } from "@/lib/pos/types";
 
 type Props = {
   orders: Order[];
+  scanOrderMode: ScanOrderMode;
   onAccept: (orderId: string) => Promise<void>;
   onUpdateFulfillment?: (orderId: string, status: import("@/lib/pos/types").PeerFulfillmentStatus) => Promise<void>;
   cloudScanPermission: boolean;
@@ -22,12 +23,16 @@ function orderTime(value: string) {
 }
 
 function orderPlace(order: Order) {
-  return [order.mode, order.tableName, order.pickupNumber ? `牌號 ${order.pickupNumber}` : undefined]
+  const kind = order.sourceType === "remote" || order.remoteOrderId
+    ? "遠端掃碼"
+    : order.mode === "內用" ? `內用${order.tableName ? `（${order.tableName}）` : "（未指定桌號）"}`
+      : order.mode === "外帶" ? "外帶" : "電話訂購";
+  return [kind, order.pickupNumber ? `牌號 ${order.pickupNumber}` : undefined]
     .filter(Boolean)
     .join(" · ");
 }
 
-export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermission, cloudScanEnabled, storeOpen, onToggleCloudScan }: Props) {
+export function QrOrders({ orders, scanOrderMode, onAccept, onUpdateFulfillment, cloudScanPermission, cloudScanEnabled, storeOpen, onToggleCloudScan }: Props) {
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
   const [error, setError] = useState("");
@@ -35,7 +40,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermi
   const notifiedRef = useRef(new Set<string>());
 
   useEffect(() => {
-    const pending = orders.filter((order) => (order.p2pPayment || order.firebaseOnlineOrderId) && getOrderStatus(order) === "待接單");
+    const pending = orders.filter((order) => getOrderStatus(order) === "待接單");
     const fresh = pending.filter((order) => !notifiedRef.current.has(order.id));
     fresh.forEach((order) => notifiedRef.current.add(order.id));
     if (!pending.length) return;
@@ -62,7 +67,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermi
   return <View style={styles.container}>
     <View style={styles.intro}>
       <Text style={styles.title}>掃碼訂單作業區</Text>
-      <Text style={styles.copy}>同 Wi‑Fi QR 與遠端顧客送出的未收款訂單集中在這裡。確認接單後會保存至掛單區並依打印機設定送出廚房單與叫號單；取回掛單時才載入收銀車，結帳與報表留存在店家本機。</Text>
+      <Text style={styles.copy}>{scanOrderMode === "automatic" ? "自動模式：收到同 Wi‑Fi、SAF 或客人 QR 新單後會直接保存至掛單區，並依打印機設定列印廚房單／叫號單及語音提醒。" : "手動模式：同 Wi‑Fi、SAF 與客人 QR 新單集中於此；標示來源並提醒店員，確認接單後直接載入主購物車，可結帳或掛單。"} 結帳與報表留存在店家本機。</Text>
       <View style={styles.cloudToggle}>
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={styles.cloudToggleTitle}>開放掃碼點餐</Text>
@@ -80,7 +85,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermi
       const status = getOrderStatus(order);
       const accepted = status === "已接單";
       const isBusy = busyOrderId === order.id;
-      return <View key={order.id} style={[styles.card, (order.firebaseOnlineOrderId || order.p2pPayment) && getOrderStatus(order) === "待接單" && flash && styles.alertCard]}>
+      return <View key={order.id} style={[styles.card, getOrderStatus(order) === "待接單" && flash && styles.alertCard]}>
         <View style={styles.cardHeader}>
           <View style={styles.orderIdentity}>
             <Text style={styles.orderNumber}>#{order.number}</Text>
@@ -91,7 +96,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermi
           </View>
         </View>
         <Text style={styles.place}>{orderPlace(order)}</Text>
-        <Text style={styles.source}>{order.firebaseOnlineOrderId ? "Cloudflare D1 遠端掃碼點餐" : order.p2pPayment ? "舊版遠端點餐" : "同 Wi‑Fi 掃碼點餐"}</Text>
+        <Text style={styles.source}>{order.sourceType === "remote" || order.remoteOrderId ? "遠端掃碼／小助手傳入" : order.firebaseOnlineOrderId ? "遠端掃碼點餐" : order.p2pPayment ? "舊版遠端點餐" : "客人同 Wi‑Fi QR 點餐"}</Text>
         {order.p2pPayment && <View style={styles.peerDetails}>
           {!!order.customerName && <Text style={styles.peerDetail}>取餐人：{order.customerName}</Text>}
           {!!order.phoneNumber && <Text style={styles.peerDetail}>電話：{order.phoneNumber}</Text>}
@@ -120,7 +125,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermi
           onPress={() => void loadOrder(order.id)}
           style={[styles.action, busyOrderId !== null && styles.disabled]}
         >
-          <Text style={styles.actionText}>{isBusy ? "處理中…" : accepted ? "↻　恢復收銀車" : "✓　接單並轉入掛單"}</Text>
+          <Text style={styles.actionText}>{isBusy ? "處理中…" : accepted ? "↻　恢復收銀車" : scanOrderMode === "automatic" ? "✓　接單並轉入掛單" : "✓　確認接單並載入購物車"}</Text>
         </FeedbackPressable>
         {order.p2pPayment && onUpdateFulfillment ? <View style={styles.fulfillmentBox}>
           <Text style={styles.fulfillmentStatus}>履約：{order.fulfillmentStatus ?? "待接單"}</Text>

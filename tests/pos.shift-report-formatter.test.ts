@@ -64,10 +64,10 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       "12,320",
       "LINE Pay",
       "桌邊掃碼",
-      "10,300",
     ]) {
       expect(decoded).toContain(text);
     }
+    expect(decoded).not.toContain("錢箱現金盤點");
   });
 
   it("帳務聯只含帳務欄位並有簽名欄，商品統計聯依分類排序且每張獨立切紙", () => {
@@ -91,7 +91,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(account).toContain("營業總覽");
     expect(account).toContain("付款方式明細");
     expect(account).toContain("訂單來源統計");
-    expect(account).toContain("錢箱現金盤點");
+    expect(account).not.toContain("錢箱現金盤點");
     expect(account).toContain("交班人員簽名：");
     expect(account).not.toContain("烏龍茶");
     expect(Array.from(accountBytes.slice(-7))).toEqual([0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00]);
@@ -115,25 +115,23 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(Array.from(productBytes.slice(-7))).toEqual([0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00]);
   });
 
-  it("商品統計聯的 × 數量起始位置與帳務聯店主人員姓名對齊", () => {
+  it("商品行與總數依中英文字寬及倍寬字級貼齊相同右邊界", () => {
     const report: ShiftSettlementReport = {
       ...createShiftReportSample(),
       handoverStaff: "店主",
       productSales: [
-        { name: "短名", quantity: 1 },
-        { name: "這是一個較長的商品名稱", quantity: 2 },
+        { name: "Tea 紅茶", quantity: 1 },
+        { name: "較長商品Tea", quantity: 234 },
       ],
+      totalProductQuantity: 235,
     };
-    const decoded = decodeBig5(buildShiftReport(report, { reportPart: "products" }));
-    const accountData = decodeBig5(buildShiftReport(report, { reportPart: "accounts" }));
-    const staffLine = accountData.split("\n").find((line) => line.includes("交班人員") && line.includes("店主"));
-    expect(staffLine).toBeTruthy();
-    const expectedStart = displayWidth(visibleText(staffLine!.slice(0, staffLine!.indexOf("店主"))));
-    const productLines = decoded.split("\n").filter((line) => line.includes("× "));
-    expect(productLines).toHaveLength(2);
-    for (const line of productLines) {
-      const visible = visibleText(line);
-      expect(displayWidth(visible.slice(0, visible.indexOf("× ")))).toBe(expectedStart);
+    for (const [fontSize, expectedEdge] of [["normal", 32], ["doubleWidth", 16]] as const) {
+      const decoded = decodeBig5(buildShiftReport(report, { reportPart: "products", fontSize }));
+      const productLines = decoded.split("\n").filter((line) => line.includes("× "));
+      expect(productLines).toHaveLength(2);
+      expect(pairValueRightEdge(decoded, "Tea 紅茶", "× 1")).toBe(expectedEdge);
+      expect(pairValueRightEdge(decoded, "較長商品Tea", "× 234")).toBe(expectedEdge);
+      expect(pairValueRightEdge(decoded, "商品總銷售數", "235 份")).toBe(expectedEdge);
     }
   });
 
@@ -157,6 +155,18 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(totalLine).toBeTruthy();
     expect(visibleText(totalLine!)).toContain("4份");
     expect(visibleText(totalLine!)).not.toContain("4 份");
+  });
+
+  it("淨數量為零的商品列與商品總數不列印", () => {
+    const report: ShiftSettlementReport = {
+      ...createShiftReportSample(),
+      productSales: [{ name: "已全數退貨商品", quantity: 0, categoryId: "returned", categoryName: "退貨分類", categorySort: 1 }],
+      totalProductQuantity: 0,
+    };
+    const decoded = decodeBig5(buildShiftReport(report, { reportPart: "products" }));
+    expect(decoded).not.toContain("已全數退貨商品");
+    expect(decoded).not.toContain("退貨分類");
+    expect(decoded).not.toContain("商品總銷售數");
   });
 
   it("full 日結維持舊商品數量排序、商品名稱與無分隔線總數行", () => {
@@ -198,7 +208,6 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
         ["銷售總額", "$12,850"],
         ["折扣與折讓", "-$350"],
         ["商品總銷售數", "36份"],
-        ["錢箱應有現金", "$10,300"],
       ]) {
         expect(pairValueRightEdge(decoded, label, value)).toBe(32);
       }
@@ -245,7 +254,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     );
   });
 
-  it("金額欄右貼齊，付款與錢箱細項用標準字，淨額及應有現金保持標準比例粗體", () => {
+  it("帳務金額欄右貼齊，付款細項使用標準字、淨額維持標準比例粗體", () => {
     const decoded = decodeBig5(buildShiftReport(createShiftReportSample()));
     const lines = decoded.split("\n");
     for (const amount of [
@@ -255,8 +264,6 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       "$7,500",
       "$3,120",
       "$1,700",
-      "$3,000",
-      "$10,300",
     ]) {
       const line = lines.find((candidate) => candidate.includes(amount));
       expect(line, `missing ${amount}`).toBeTruthy();
@@ -264,12 +271,10 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
       expect(visible.endsWith(amount)).toBe(true);
       expect(displayWidth(visible)).toBeLessThanOrEqual(42);
     }
-    for (const value of ["$7,500", "$3,120", "$1,700", "$3,000"]) {
+    for (const value of ["$7,500", "$3,120", "$1,700"]) {
       const line = lines.find((candidate) => candidate.includes(value))!;
       expect(line).not.toContain("\x1d!\x00\x1bE\x01");
     }
-    expect(lines.find((line) => line.includes("$10,300"))).toContain("\x1d!\x00");
-    expect(lines.find((line) => line.includes("$10,300"))).toContain("\x1bE\x01");
     expect(lines.find((line) => line.includes("$12,320"))).toContain("\x1d!\x00");
     expect(lines.find((line) => line.includes("$12,320"))).toContain("\x1bE\x01");
     expect(lines.find((line) => line.includes("-$350"))).toContain(
@@ -286,13 +291,12 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     );
   });
 
-  it("列印錢箱實點金額與現金短溢差額", () => {
+  it("完全不輸出錢箱現金盤點區塊或其明細", () => {
     const report = { ...createShiftReportSample(), cashCounted: 10_250, cashDifference: -50 };
     const decoded = decodeBig5(buildShiftReport(report));
-    expect(decoded).toContain("實際點鈔金額");
-    expect(decoded).toContain("$10,250");
-    expect(decoded).toContain("現金短溢差額");
-    expect(decoded).toContain("-$50");
+    for (const text of ["錢箱現金盤點", "開班備用金", "現金銷售收入", "現金退款／支出", "實際點鈔金額", "現金短溢差額", "$10,250", "-$50"]) {
+      expect(decoded).not.toContain(text);
+    }
   });
 
   it("依動態付款方式與訂單來源陣列逐項列印", () => {
@@ -349,7 +353,7 @@ describe("交接班報表 Big5 ESC/POS formatter", () => {
     expect(decoded).toContain("[ 付款方式明細 ]");
     expect(decoded).toContain("[ 當日銷售商品數量統計 ]");
     expect(decoded).toContain("[ 訂單來源統計 ]");
-    expect(decoded).toContain("[ 錢箱現金盤點 ]");
+    expect(decoded).not.toContain("錢箱現金盤點");
     expect(decoded.endsWith("\x1bd\x05\x1dV\x42\x00")).toBe(true);
   });
 

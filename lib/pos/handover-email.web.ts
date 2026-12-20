@@ -16,9 +16,9 @@ export async function sendHandoverEmail(report: HandoverReport, recipients: stri
         title: getHandoverEmailSubject(report),
         text: `收件地址：${recipients.join("、")}\n\n${getHandoverEmailBody(report)}`,
       });
-      return "已開啟系統分享並附上 Excel；選擇郵件 App 後核對收件地址，再按寄出。";
+      return `已開啟系統分享並附上 Excel：${fileName}；請選擇郵件 App 後核對收件地址，再按寄出。`;
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") return "已取消系統分享；交班已記錄，Excel 未寄出。";
+      if (error instanceof Error && error.name === "AbortError") return `已取消系統分享；交班已記錄，Excel ${fileName} 未寄出。`;
       // Browser restrictions such as a missing transient user activation can reject file sharing.
       // Continue to the download + mailto fallback so a saved handover is still usable.
     }
@@ -39,5 +39,5 @@ export async function sendHandoverEmail(report: HandoverReport, recipients: stri
   });
   const to = recipients.map((email) => encodeURIComponent(email)).join(",");
   window.location.href = `mailto:${to}?${query.toString()}`;
-  return "Excel 已下載並嘗試開啟預填收件人的郵件草稿；請確認郵件 App 已開啟，手動附加 Excel 並按寄出。";
+  return `Excel 已送交瀏覽器下載：${fileName}（下載位置依瀏覽器設定），並嘗試開啟郵件草稿；請確認郵件 App 已開啟，手動附加 Excel 並按寄出。`;
 }

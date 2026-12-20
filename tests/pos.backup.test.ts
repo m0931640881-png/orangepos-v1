@@ -28,6 +28,33 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
+  it("backs up normalized defaults and current operational preferences without dropping audit events", () => {
+    const state = structuredClone(seedState);
+    state.heldOrderReceiptOnly = false;
+    state.scanOrderVisualReminderEnabled = false;
+    state.lanDataTransferEnabled = true;
+    state.scanOrderMode = "automatic";
+    state.auditEvents = [{
+      id: "attendance-adjust-1",
+      occurredAt: new Date().toISOString(),
+      employeeId: "manager-1",
+      employeeName: "店長",
+      role: "manager",
+      action: "attendance.adjust",
+      summary: "修正員工下班時間",
+    }];
+
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+
+    expect(parsed.state).toMatchObject({
+      heldOrderReceiptOnly: false,
+      scanOrderVisualReminderEnabled: false,
+      lanDataTransferEnabled: true,
+      scanOrderMode: "automatic",
+      auditEvents: state.auditEvents,
+    });
+  });
+
   it("round-trips priced order-note options and still accepts legacy free options", () => {
     const state = structuredClone(seedState);
     state.orderNoteGroups = [{

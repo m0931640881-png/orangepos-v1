@@ -27,6 +27,7 @@ describe("USB full backup format", () => {
 
   it("accepts only valid full-backup names and timestamps", () => {
     expect(getFullBackupTimestamp("OrangePOS_全機備份_20261208.json")).toBe("20261208_2359");
+    expect(getFullBackupTimestamp("OrangePOS_全機備份_20261208 (2).json")).toBe("20261208_2359");
     expect(getFullBackupTimestamp("OrangePOS_FullBackup_20261208_1357.json")).toBe("20261208_1357");
     expect(getFullBackupTimestamp("OrangePOS_Backup_20261208_1357.json")).toBeNull();
     expect(getFullBackupTimestamp("OrangePOS_全機備份_20261308.json")).toBeNull();
@@ -43,6 +44,10 @@ describe("USB full backup format", () => {
       { name: "OrangePOS_FullBackup_20261308_1357.json", uri: "invalid" },
     ]);
     expect(selected?.uri).toBe("new-format-latest");
+    expect(selectLatestFullBackupEntry([
+      { name: "OrangePOS_全機備份_20261209.json", uri: "original-copy" },
+      { name: "OrangePOS_全機備份_20261209 (2).json", uri: "newest-copy" },
+    ])?.uri).toBe("newest-copy");
     expect(selectLatestFullBackupEntry([])).toBeNull();
   });
 

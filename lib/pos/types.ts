@@ -6,6 +6,7 @@ export type OrderNoteOption = { id: string; name: string; price?: number };
 export type OrderNoteGroup = { id: string; name: string; multi: boolean; maxSelect?: number; options: OrderNoteOption[] };
 export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean; printLabel?: boolean };
 export type ScanOrderAlertSoundMode = "voice1" | "voice2" | "doorbell" | "kitchen";
+export type ScanOrderMode = "automatic" | "manual";
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number; displayText?: string };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[]; gifted?: boolean; baseUnitPrice?: number };
 export type HeldOrder = { id: string; heldAt: string; mode: DiningMode; tableName?: string; phoneNumber?: string; customerName?: string; pickupTime?: string; sourceType?: "dine_in" | "takeout" | "remote"; carrierId?: string; remoteOrderId?: string; mergedOrderIds?: string[]; readyNotifiedAt?: string; note: string; lines: CartLine[] };
@@ -469,6 +470,10 @@ export type PosState = {
   scanOrderAlertSoundEnabled?: boolean;
   /** Persistent local preference; red/green scan-order visual alerts default to enabled. */
   scanOrderVisualReminderEnabled?: boolean;
+  /** Persistent local preference; the LAN helper/sub-POS endpoints on port 8899 default to disabled. */
+  lanDataTransferEnabled?: boolean;
+  /** Persistent local preference; manual acceptance is the safe default for legacy state. */
+  scanOrderMode?: ScanOrderMode;
   /** Persisted voice/tone selection for incoming scan orders. */
   scanOrderAlertSoundMode?: ScanOrderAlertSoundMode;
   /** Local checkout-only preference; false preserves pickup tickets for dine-in by default. */
@@ -892,6 +897,8 @@ export function normalizePosState(state: PosState): PosState {
     heldOrderReceiptOnly: legacy.heldOrderReceiptOnly !== false,
     scanOrderAlertSoundEnabled: legacy.scanOrderAlertSoundEnabled !== false,
     scanOrderVisualReminderEnabled: legacy.scanOrderVisualReminderEnabled !== false,
+    lanDataTransferEnabled: legacy.lanDataTransferEnabled === true,
+    scanOrderMode: legacy.scanOrderMode === "automatic" ? "automatic" : "manual",
     scanOrderAlertSoundMode: typeof legacy.scanOrderAlertSoundMode === "string" && ["voice1", "voice2", "doorbell", "kitchen"].includes(legacy.scanOrderAlertSoundMode) ? legacy.scanOrderAlertSoundMode as ScanOrderAlertSoundMode : "voice1",
     skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
     skipDineInProductLabels: legacy.skipDineInProductLabels === true,
@@ -932,6 +939,8 @@ export const emptyPosState: PosState = {
   heldOrderReceiptOnly: true,
   scanOrderAlertSoundEnabled: true,
   scanOrderVisualReminderEnabled: true,
+  lanDataTransferEnabled: false,
+  scanOrderMode: "manual",
   scanOrderAlertSoundMode: "voice1",
   skipDineInPickupTicket: false,
   skipDineInProductLabels: false,

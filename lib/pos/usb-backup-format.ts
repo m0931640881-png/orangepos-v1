@@ -6,7 +6,7 @@ export const FULL_BACKUP_PREFIX = "OrangePOS_全機備份_";
 export const LEGACY_FULL_BACKUP_PREFIX = "OrangePOS_FullBackup_";
 const FORMAT = "orangepos-usb-backup";
 const FORMAT_VERSION = 1;
-const BACKUP_FILE_PATTERN = /^OrangePOS_全機備份_(\d{8})\.json$/u;
+const BACKUP_FILE_PATTERN = /^OrangePOS_全機備份_(\d{8})(?: \(\d+\))?\.json$/u;
 const LEGACY_BACKUP_FILE_PATTERN = /^OrangePOS_FullBackup_(\d{8})_(\d{4})\.json$/;
 
 const credentialSchema = z.object({
@@ -56,10 +56,11 @@ export function getFullBackupTimestamp(fileName: string): string | null {
 }
 
 export function selectLatestFullBackupEntry(entries: readonly UsbBackupDirectoryEntry[]): UsbBackupDirectoryEntry | null {
+  const duplicateOrdinal = (name: string) => Number(/ \((\d+)\)\.json$/u.exec(name)?.[1] ?? 1);
   return entries
     .filter((entry) => getFullBackupTimestamp(entry.name) !== null)
     .slice()
-    .sort((left, right) => (getFullBackupTimestamp(right.name) ?? "").localeCompare(getFullBackupTimestamp(left.name) ?? ""))[0] ?? null;
+    .sort((left, right) => (getFullBackupTimestamp(right.name) ?? "").localeCompare(getFullBackupTimestamp(left.name) ?? "") || duplicateOrdinal(right.name) - duplicateOrdinal(left.name))[0] ?? null;
 }
 
 export function parseUsbPosBackup(text: string): UsbPosBackup {

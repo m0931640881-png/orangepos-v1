@@ -39,7 +39,7 @@ const auditEventSchema = z.object({
   employeeId: id,
   employeeName: z.string().min(1).max(200),
   role: employeeRoleSchema,
-  action: z.enum(["employee.create", "employee.disable", "employee.restore", "employee.role.change", "price.change", "order.checkout", "order.void", "order.return", "refund.record", "qr.reject", "handover.record", "settings.change", "backup.restore", "cash-drawer.command", "order.fulfillment"]),
+  action: z.enum(["employee.create", "employee.disable", "employee.restore", "employee.role.change", "price.change", "order.checkout", "order.void", "order.return", "refund.record", "qr.reject", "handover.record", "settings.change", "backup.restore", "cash-drawer.command", "order.fulfillment", "attendance.adjust"]),
   summary: z.string().max(2000),
   targetType: z.string().max(100).optional(),
   targetId: z.string().max(200).optional(),
@@ -368,6 +368,8 @@ const stateSchema = z.object({
   attendanceRecords: z.array(z.object({ id, employeeId: id, clockIn: z.string().datetime(), clockOut: z.string().datetime().optional(), managerEntered: z.boolean().optional(), managerNote: z.string().max(500).optional() }).strict()).max(1000000).optional(),
   auditEvents: z.array(auditEventSchema).max(1000000).optional(),
   activeQrOrderId: id.optional(),
+  lanDataTransferEnabled: z.boolean().optional(),
+  scanOrderMode: z.enum(["automatic", "manual"]).optional(),
   heldOrders: z.array(z.object({
     id,
     heldAt: z.string().datetime(),
@@ -400,7 +402,9 @@ const stateSchema = z.object({
   pendingPrinterJobs: z.array(pendingPrinterJobSchema).max(1000).optional(),
   autoPrintReceipt: z.boolean().optional(),
   pickupTicketAutoPrint: z.boolean().optional(),
+  heldOrderReceiptOnly: z.boolean().optional(),
   scanOrderAlertSoundEnabled: z.boolean().optional(),
+  scanOrderVisualReminderEnabled: z.boolean().optional(),
   scanOrderAlertSoundMode: z.enum(["voice1", "voice2", "doorbell", "kitchen"]).optional(),
   skipDineInPickupTicket: z.boolean().optional(),
   skipDineInProductLabels: z.boolean().optional(),
@@ -583,7 +587,13 @@ export function serializePosBackup(state: PosState, images: Record<string, strin
     images,
   };
   const checked = backupSchema.safeParse(backup);
-  if (!checked.success) throw new Error("目前本機資料不符合備份格式，請先修復資料後再匯出。");
+  if (!checked.success) {
+    const details = checked.error.issues.slice(0, 5).map((issue) => {
+      const field = issue.path.map(String).join(".") || "備份資料";
+      return `${field}：${issue.message}`;
+    }).join("；");
+    throw new Error(`目前本機資料不符合備份格式，請先修復資料後再匯出。${details ? `（${details}）` : ""}`);
+  }
   const json = JSON.stringify(checked.data, null, 2);
   if (json.length > MAX_BACKUP_CHARACTERS) throw new Error("備份檔超過 64 MB，請減少商品圖片或訂單資料後再匯出。");
   return json;

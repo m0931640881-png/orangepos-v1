@@ -5,21 +5,27 @@ import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
 import { StyleSheet, Switch, View } from "react-native";
 import { LAN_ORDER_PORT } from "@/lib/pos/lan-order-server.types";
 import { exportQrLabels } from "@/lib/pos/qr-label-export";
+import type { ScanOrderMode } from "@/lib/pos/types";
 
 export type QrOrderingStatus = "stopped" | "starting" | "running" | "background-stopped" | "error";
 
 type Props = {
   supported: boolean;
   status: QrOrderingStatus;
+  qrServiceEnabled: boolean;
   ipAddress: string;
   error: string;
   tables: string[];
   pendingCount: number;
   scanOrderVisualReminderEnabled: boolean;
+  lanDataTransferEnabled: boolean;
+  scanOrderMode: ScanOrderMode;
   onRefreshIp: () => void;
   onStart: () => void;
   onStop: () => void;
   onToggleScanOrderVisualReminder: (enabled: boolean) => Promise<void>;
+  onToggleLanDataTransfer: (enabled: boolean) => Promise<void>;
+  onToggleScanOrderMode: (mode: ScanOrderMode) => Promise<void>;
 };
 
 function qrUrl(ipAddress: string) {
@@ -33,14 +39,18 @@ function QrCard({ title, subtitle, url }: { title: string; subtitle: string; url
   </View>;
 }
 
-export function QrOrderingPanel({ supported, status, ipAddress, error, tables, pendingCount, scanOrderVisualReminderEnabled, onRefreshIp, onStart, onStop, onToggleScanOrderVisualReminder }: Props) {
+export function QrOrderingPanel({ supported, status, qrServiceEnabled, ipAddress, error, tables, pendingCount, scanOrderVisualReminderEnabled, lanDataTransferEnabled, scanOrderMode, onRefreshIp, onStart, onStop, onToggleScanOrderVisualReminder, onToggleLanDataTransfer, onToggleScanOrderMode }: Props) {
   const [exportingLabels, setExportingLabels] = useState(false);
   const [exportMessage, setExportMessage] = useState("");
   const [exportError, setExportError] = useState("");
   const [reminderBusy, setReminderBusy] = useState(false);
   const [reminderError, setReminderError] = useState("");
-  const running = status === "running";
-  const qrLabels = ipAddress ? [{
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferError, setTransferError] = useState("");
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeError, setModeError] = useState("");
+  const running = qrServiceEnabled && status === "running";
+  const qrLabels = qrServiceEnabled && ipAddress ? [{
     title: "內用／外帶點餐",
     subtitle: tables.length ? "掃描後選內用或外帶；內用需先選桌號，送單後至櫃檯結帳" : "目前尚未設定桌號；顧客可選外帶，內用需先在 POS 建立桌號",
     url: qrUrl(ipAddress),
@@ -61,16 +71,36 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
       setExportingLabels(false);
     }
   };
-  const statusText = status === "running" ? "運作中 · 背景接單通知已啟動"
+  const statusText = !qrServiceEnabled ? "客人 QR 點餐服務已停止"
+    : status === "running" ? "運作中 · 背景接單通知已啟動"
     : status === "starting" ? "正在啟動本機服務…"
       : status === "background-stopped" ? "背景服務已停止，請回到前景確認並重新啟動"
         : status === "error" ? "服務尚未啟動"
           : "服務已停止";
   return <View style={styles.container}>
     <View style={styles.noticeCard}>
-      <Text style={styles.title}>同 Wi‑Fi 自助掃碼點餐</Text>
-      <Text style={styles.copy}>顧客手機必須連接同一店內 Wi‑Fi。訂單只送至這台平板本機 POS，不經付費雲端、不支援遠端下單，也不會自動傳 LINE 通知。</Text>
+      <Text style={styles.title}>客人手機同 Wi‑Fi QR 點餐</Text>
+      <Text style={styles.copy}>這是提供客人掃描的下單頁面，與下方「同 Wi‑Fi 資料傳輸（小助手／副機）」為不同功能；客人訂單會進入本機 POS 待接單列表。</Text>
       <Text style={styles.copy}>Android 自訂建置啟動服務後會顯示持續通知，切換到其他 App 時仍可接單。不要在系統設定中強制停止 App；Wi‑Fi 中斷、裝置重啟或白牌平板省電策略仍可能中止服務，請回到 POS 確認狀態並重新啟動。</Text>
+    </View>
+    <View style={styles.transferCard}>
+      <View style={styles.transferHeading}>
+        <View style={styles.transferCopy}>
+          <Text style={styles.cardTitle}>同 Wi‑Fi 資料傳輸（區域網路雙機／小助手同步）</Text>
+          <Text style={styles.copy}>獨立接收同一 Wi‑Fi 內橘點小助手或副機送來的訂單與同步菜單；不代表客人手機 QR 點餐已開啟。</Text>
+        </View>
+        <Switch accessibilityRole="switch" accessibilityLabel="啟用同 Wi-Fi 資料傳輸" value={lanDataTransferEnabled} disabled={!supported || transferBusy} onValueChange={(enabled) => {
+          setTransferBusy(true);
+          setTransferError("");
+          void onToggleLanDataTransfer(enabled).catch((cause) => setTransferError(cause instanceof Error ? cause.message : "同 Wi‑Fi 資料傳輸設定失敗。")).finally(() => setTransferBusy(false));
+        }}/>
+      </View>
+      <View style={styles.transferStatusRow}>
+        <View style={[styles.statusDot, lanDataTransferEnabled && status === "running" ? styles.statusDotOn : null]}/>
+        <Text style={[styles.status, lanDataTransferEnabled && status === "running" && styles.statusRunning]}>{lanDataTransferEnabled ? status === "running" ? "資料接收服務運作中" : status === "starting" ? "正在啟動資料接收服務…" : status === "error" ? "資料接收服務啟動失敗" : "已啟用，等待登入並啟動服務" : "資料傳輸已停用"}</Text>
+      </View>
+      <Text selectable style={styles.ipText}>接收伺服器：{ipAddress || "連上店內 Wi‑Fi 後讀取本機 IP"}　·　Port {LAN_ORDER_PORT}</Text>
+      {!!transferError && <Text accessibilityLiveRegion="assertive" style={styles.error}>{transferError}</Text>}
     </View>
     <View style={styles.reminderCard}>
       <View style={styles.reminderCopy}>
@@ -96,8 +126,22 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
       {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
       {pendingCount > 0 && <Text style={styles.pending}>POS 目前有 {pendingCount} 筆掃碼訂單等待接單；請至獨立「掃碼訂單」區處理。已接單但尚未人工收款的訂單也會留在該區。</Text>}
     </View>
+    <View style={styles.modeCard}>
+      <View style={styles.reminderCopy}>
+        <Text style={styles.cardTitle}>掃碼接單模式</Text>
+        <Text style={styles.copy}>{scanOrderMode === "automatic" ? "自動接單：新訂單直接保存到掛單區，並依打印機設定送出廚房單／叫號單及語音提醒。" : "手動接單：新單亮紅燈並提醒；確認後載入主購物車，可直接結帳或再掛單。"}</Text>
+        {!!modeError && <Text accessibilityLiveRegion="assertive" style={styles.error}>{modeError}</Text>}
+      </View>
+      <View style={styles.modeButtons}>
+        {([{ value: "automatic", label: "自動接單" }, { value: "manual", label: "手動接單" }] as const).map((option) => <FeedbackPressable key={option.value} accessibilityRole="button" accessibilityState={{ selected: scanOrderMode === option.value }} disabled={modeBusy || scanOrderMode === option.value} onPress={() => {
+          setModeBusy(true);
+          setModeError("");
+          void onToggleScanOrderMode(option.value).catch((cause) => setModeError(cause instanceof Error ? cause.message : "掃碼接單模式保存失敗。")).finally(() => setModeBusy(false));
+        }} style={[styles.modeButton, scanOrderMode === option.value && styles.modeButtonSelected, modeBusy && styles.disabled]}><Text style={[styles.modeButtonText, scanOrderMode === option.value && styles.modeButtonTextSelected]}>{option.label}</Text></FeedbackPressable>)}
+      </View>
+    </View>
     <View style={styles.warning}><Text style={styles.warningText}>建議在路由器為收銀平板設定 DHCP 保留，避免 IP 改變後舊 QR 失效；店內 Wi‑Fi 需允許裝置彼此連線，訪客隔離／AP Isolation 可能阻擋送單。更換 IP 後請重新讀取並更新 QR 標籤。</Text></View>
-    {ipAddress ? <>
+    {qrServiceEnabled && ipAddress ? <>
       {!running && <Text style={styles.offlineNotice}>目前服務已停止，掃描下方標籤暫時無法送單。</Text>}
       <Text style={styles.sectionTitle}>通用點餐 QR 標籤</Text>
       <FeedbackPressable disabled={exportingLabels || qrLabels.length === 0} onPress={handleExportLabels} style={[styles.exportButton, exportingLabels && styles.disabled]}>
@@ -107,7 +151,7 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
       {!!exportMessage && <Text accessibilityLiveRegion="polite" style={styles.exportMessage}>{exportMessage}</Text>}
       {!!exportError && <Text accessibilityLiveRegion="assertive" style={styles.error}>{exportError}</Text>}
       <QrCard title="內用／外帶點餐" subtitle={tables.length ? "內用先選桌號，外帶直接點餐" : "尚未建立桌號；請先到 POS 桌號管理新增"} url={qrUrl(ipAddress)}/>
-    </> : <Text style={styles.empty}>讀取到有效的店內 Wi‑Fi IPv4 後，這裡會產生可列印或截圖保存的 QR 標籤。</Text>}
+    </> : <Text style={styles.empty}>{!qrServiceEnabled ? "客人手機 QR 點餐尚未開通或目前停用；同 Wi‑Fi 資料傳輸開關與 SAF 遠端共享資料夾設定不受影響。" : "讀取到有效的店內 Wi‑Fi IPv4 後，這裡會產生可列印或截圖保存的 QR 標籤。"}</Text>}
   </View>;
 }
 
@@ -117,6 +161,18 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, fontWeight: "900", color: "#302A26" },
   copy: { fontSize: 12, color: "#716A64", lineHeight: 18 },
   serviceCard: { padding: 14, borderRadius: 14, borderWidth: 1, borderColor: "#E7E1D9", backgroundColor: "white", gap: 9 },
+  transferCard: { padding: 14, borderRadius: 14, borderWidth: 1, borderColor: "#D8E5F0", backgroundColor: "#F7FBFF", gap: 9 },
+  transferHeading: { flexDirection: "row", alignItems: "center", gap: 12 },
+  transferCopy: { flex: 1, minWidth: 0, gap: 5 },
+  transferStatusRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  statusDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: "#AAA39B" },
+  statusDotOn: { backgroundColor: "#278052" },
+  modeCard: { padding: 14, borderRadius: 14, borderWidth: 1, borderColor: "#E7E1D9", backgroundColor: "white", gap: 10 },
+  modeButtons: { flexDirection: "row", gap: 8 },
+  modeButton: { flex: 1, minHeight: 42, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: "#E7E1D9", alignItems: "center", justifyContent: "center", backgroundColor: "white" },
+  modeButtonSelected: { borderColor: "#F15A24", backgroundColor: "#FFF0E8" },
+  modeButtonText: { color: "#5E5852", fontSize: 12, fontWeight: "800" },
+  modeButtonTextSelected: { color: "#CE4B1D", fontWeight: "900" },
   cardTitle: { color: "#302A26", fontSize: 14, fontWeight: "900" },
   status: { fontSize: 12, fontWeight: "800", color: "#887F77", marginTop: 4 },
   statusRunning: { color: "#278052" },

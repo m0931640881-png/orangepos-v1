@@ -41,14 +41,21 @@ export function buildHandoverProductSales(
   salesOrderIds: ReadonlySet<string>,
   categories: readonly Category[],
   products: readonly Product[],
+  options: {
+    excludedOrderIds?: ReadonlySet<string>;
+    returnedQuantitiesByLine?: ReadonlyMap<string, number>;
+  } = {},
 ): HandoverProductSale[] {
   const categoryById = new Map(categories.map((category, index) => [category.id, { category, fallbackSort: index }]));
   const productById = new Map(products.map((product) => [product.id, product]));
   const totals = new Map<string, HandoverProductSale>();
 
   for (const order of orders) {
-    if (!salesOrderIds.has(order.id)) continue;
+    if (!salesOrderIds.has(order.id) || options.excludedOrderIds?.has(order.id)) continue;
     for (const line of order.lines) {
+      const returnedQuantity = options.returnedQuantitiesByLine?.get(JSON.stringify([order.id, line.id])) ?? 0;
+      const quantity = Math.max(0, line.quantity - returnedQuantity);
+      if (quantity <= 0) continue;
       const product = productById.get(line.productId);
       const categoryEntry = product ? categoryById.get(product.categoryId) : undefined;
       const category = categoryEntry?.category;
@@ -56,7 +63,6 @@ export function buildHandoverProductSales(
       const productName = line.name.replace(/^\[贈\]\s*/u, "").trim() || line.name;
       const key = JSON.stringify([line.productId, productName, category?.id ?? "", gifted]);
       const prior = totals.get(key);
-      const quantity = line.quantity;
       const totalAmount = Math.round(lineUnitTotal(line) * quantity);
       totals.set(key, {
         productId: line.productId,

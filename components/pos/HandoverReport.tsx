@@ -17,7 +17,6 @@ import { buildHandoverProductSales, getRecentHandoverDateKeys, localDateKey, pru
 import { summarizeHandoverPayments } from "@/lib/pos/handover-payment-totals";
 import { sendHandoverReportPair } from "@/lib/pos/handover-print";
 import { buildInvoiceHandoverReminderLines, getEffectiveInvoiceRemainingCount, type EInvoiceReminderSettings } from "@/lib/pos/einvoice-reminders";
-import { AppNumericInput } from "@/components/pos/AppNumericInput";
 import { DateTimeWheelInput } from "@/components/pos/DateTimeWheelInput";
 
 const C = {
@@ -121,6 +120,68 @@ function shiftTimeLabel(value: string): string {
   return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function effectiveSalesByOrder(report: ReturnType<typeof buildCurrentShiftReport>): Map<string, number> {
+  const totals = new Map<string, { amount: number; hasSale: boolean }>();
+  for (const event of report.events) {
+    const entry = totals.get(event.orderId) ?? { amount: 0, hasSale: false };
+    entry.amount += event.amount;
+    entry.hasSale ||= event.kind === "銷售";
+    totals.set(event.orderId, entry);
+  }
+  return new Map([...totals]
+    .filter(([, entry]) => entry.hasSale && entry.amount > 0)
+    .map(([orderId, entry]) => [orderId, Math.round(entry.amount)]));
+}
+
+function orderSourceTotals(report: ReturnType<typeof buildCurrentShiftReport>): { name: string; count: number; amount: number }[] {
+  const byOrder = new Map<string, { name: string; amount: number; hasSale: boolean }>();
+  for (const event of report.events) {
+    const entry = byOrder.get(event.orderId) ?? {
+      name: event.source === "qr" ? "桌邊掃碼" : "現場點餐",
+      amount: 0,
+      hasSale: false,
+    };
+    entry.amount += event.amount;
+    entry.hasSale ||= event.kind === "銷售";
+    byOrder.set(event.orderId, entry);
+  }
+  const totals = new Map<string, { count: number; amount: number }>();
+  for (const entry of byOrder.values()) {
+    if (!entry.hasSale || entry.amount <= 0) continue;
+    const total = totals.get(entry.name) ?? { count: 0, amount: 0 };
+    totals.set(entry.name, { count: total.count + 1, amount: total.amount + entry.amount });
+  }
+  return [...totals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) }));
+}
+
+function buildNetProductSales(
+  report: ReturnType<typeof buildCurrentShiftReport>,
+  orders: Order[],
+  categories: Category[] = [],
+  products: Product[] = [],
+) {
+  const salesOrderIds = new Set(report.events.filter((event) => event.kind === "銷售").map((event) => event.orderId));
+  const excludedOrderIds = new Set(report.events.filter((event) => event.kind === "反結帳").map((event) => event.orderId));
+  const returnedQuantitiesByLine = new Map<string, number>();
+  const startMs = Date.parse(report.startAt);
+  const endMs = Date.parse(report.endAt);
+  for (const order of orders) {
+    if (!salesOrderIds.has(order.id)) continue;
+    const returnEvents = report.events.filter((event) => event.orderId === order.id && event.kind === "品項退貨");
+    if (returnEvents.length && !(order.itemReturns?.length)) {
+      excludedOrderIds.add(order.id);
+      continue;
+    }
+    for (const returned of order.itemReturns ?? []) {
+      const timestamp = Date.parse(returned.returnedAt);
+      if (!Number.isFinite(timestamp) || timestamp < startMs || timestamp >= endMs || returned.quantity <= 0) continue;
+      const key = JSON.stringify([order.id, returned.lineId]);
+      returnedQuantitiesByLine.set(key, (returnedQuantitiesByLine.get(key) ?? 0) + returned.quantity);
+    }
+  }
+  return buildHandoverProductSales(orders, salesOrderIds, categories, products, { excludedOrderIds, returnedQuantitiesByLine });
+}
+
 function liveShiftPrintData(
   report: ReturnType<typeof buildCurrentShiftReport>,
   orders: Order[],
@@ -129,31 +190,20 @@ function liveShiftPrintData(
   employeeName?: string,
   closedAt = new Date(),
   attendanceDetails: HandoverAttendanceDetail[] = [],
-  openingCash: number | null = null,
-  cashRefunds: number | null = null,
-  cashCounted: number | null = null,
   categories: Category[] = [],
   products: Product[] = [],
 ): ShiftSettlementReport {
-  const salesEvents = report.events.filter((event) => event.kind === "銷售");
-  const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
+  const netSalesByOrder = effectiveSalesByOrder(report);
+  const salesOrderIds = new Set(netSalesByOrder.keys());
   const shiftOrders = orders.filter((order) => salesOrderIds.has(order.id));
-  const sourceTotals = new Map<string, { count: number; amount: number }>();
-  for (const event of salesEvents) {
-    const name = event.source === "qr" ? "桌邊掃碼" : "現場點餐";
-    const entry = sourceTotals.get(name) ?? { count: 0, amount: 0 };
-    sourceTotals.set(name, { count: entry.count + 1, amount: entry.amount + event.amount });
-  }
   const sameDayHandovers = handoverRecords.filter((record) => {
     const date = new Date(record.recordedAt);
     return date.getFullYear() === closedAt.getFullYear() && date.getMonth() === closedAt.getMonth() && date.getDate() === closedAt.getDate();
   }).length;
   const dayCode = `${closedAt.getFullYear()}${String(closedAt.getMonth() + 1).padStart(2, "0")}${String(closedAt.getDate()).padStart(2, "0")}`;
   const refundEvents = report.events.filter((event) => event.kind !== "銷售");
-  const payments = summarizeHandoverPayments(shiftOrders);
-  const cashSales = payments.filter((payment) => payment.name.includes("現金")).reduce((sum, payment) => sum + payment.amount, 0);
-  const expectedCash = openingCash == null ? null : Math.round(openingCash + cashSales - (cashRefunds ?? 0));
-  const categorizedProductSales = buildHandoverProductSales(orders, salesOrderIds, categories, products);
+  const payments = summarizeHandoverPayments(shiftOrders, netSalesByOrder);
+  const categorizedProductSales = buildNetProductSales(report, orders, categories, products);
   return {
     storeName: merchantProfile?.businessName?.trim() || "橘點 POS",
     shiftNumber: `SH-${dayCode}-${String(sameDayHandovers + 1).padStart(2, "0")}`,
@@ -169,14 +219,14 @@ function liveShiftPrintData(
     paymentMethods: payments,
     productSales: categorizedProductSales.map((item) => ({ ...item, name: item.productName })),
     totalProductQuantity: categorizedProductSales.reduce((sum, item) => sum + item.quantity, 0),
-    orderSources: [...sourceTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) })),
+    orderSources: orderSourceTotals(report),
     attendanceDetails,
-    openingCash,
-    cashSales: payments.length ? cashSales : null,
-    cashRefunds,
-    expectedCash,
-    cashCounted,
-    cashDifference: cashCounted == null || expectedCash == null ? null : Math.round(cashCounted - expectedCash),
+    openingCash: null,
+    cashSales: null,
+    cashRefunds: null,
+    expectedCash: null,
+    cashCounted: null,
+    cashDifference: null,
   };
 }
 
@@ -186,19 +236,14 @@ function dailySettlementPrintData(
   merchantProfile?: MerchantProfile,
   attendanceDetails: HandoverAttendanceDetail[] = [],
 ): ShiftSettlementReport {
-  const salesEvents = report.events.filter((event) => event.kind === "銷售");
-  const salesOrderIds = new Set(salesEvents.map((event) => event.orderId));
+  const netSalesByOrder = effectiveSalesByOrder(report);
+  const salesOrderIds = new Set(netSalesByOrder.keys());
   const dailyOrders = orders.filter((order) => salesOrderIds.has(order.id));
-  const sourceTotals = new Map<string, { count: number; amount: number }>();
-  for (const event of salesEvents) {
-    const name = event.source === "qr" ? "桌邊掃碼" : "現場點餐";
-    const entry = sourceTotals.get(name) ?? { count: 0, amount: 0 };
-    sourceTotals.set(name, { count: entry.count + 1, amount: entry.amount + event.amount });
-  }
   const start = new Date(report.startAt);
   const lastMinute = new Date(Date.parse(report.endAt) - 60_000);
   const dayCode = `${start.getFullYear()}${String(start.getMonth() + 1).padStart(2, "0")}${String(start.getDate()).padStart(2, "0")}`;
-  const payments = summarizeHandoverPayments(dailyOrders);
+  const payments = summarizeHandoverPayments(dailyOrders, netSalesByOrder);
+  const productSales = buildNetProductSales(report, orders).map((item) => ({ name: item.productName, quantity: item.quantity }));
   return {
     storeName: merchantProfile?.businessName?.trim() || "橘點 POS",
     reportTitle: "【日結算報表】",
@@ -213,9 +258,9 @@ function dailySettlementPrintData(
     reversalAmount: Math.round(report.reversalAmount + report.itemReturnAmount),
     netRevenue: Math.round(report.netRevenue),
     paymentMethods: payments,
-    productSales: report.productSales.map((item) => ({ name: item.productName, quantity: item.quantity })),
-    totalProductQuantity: report.productQuantity,
-    orderSources: [...sourceTotals].map(([name, value]) => ({ name, count: value.count, amount: Math.round(value.amount) })),
+    productSales,
+    totalProductQuantity: productSales.reduce((sum, item) => sum + item.quantity, 0),
+    orderSources: orderSourceTotals(report),
     attendanceDetails,
     openingCash: null,
     cashSales: payments.filter((payment) => payment.name.includes("現金")).reduce((sum, payment) => sum + payment.amount, 0),
@@ -245,7 +290,7 @@ function makeSettlementSnapshot(report: ShiftSettlementReport): HandoverSettleme
     productSales: (report.productSales ?? []).map((item) => ({
       productId: item.productId ?? item.name,
       productName: item.productName ?? item.name,
-      quantity: Math.max(1, Math.trunc(item.quantity)),
+      quantity: Math.max(0, Math.trunc(item.quantity)),
       totalAmount: integerAmount(item.totalAmount),
       ...(item.categoryId ? { categoryId: item.categoryId } : {}),
       ...(item.categoryName ? { categoryName: item.categoryName } : {}),
@@ -288,7 +333,7 @@ function MetricCard({ label, value, detail, tone = "default" }: { label: string;
   );
 }
 
-export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, categories = [], products = [], employees, attendanceRecords, handoverBackupMode, onHandoverBackupModeChange, onRecordHandover, onHandoverBackup, onEmailGroupsChange, onHandoverComplete, onPruneHandoverHistory, openingCashAmount, onSaveOpeningCash, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "", einvoiceAuthorized, einvoiceSettings }: Props) {
+export function HandoverReport({ handoverRecords, emailGroups, printerProfiles = [], merchantProfile, currentEmployeeName, categories = [], products = [], employees, attendanceRecords, handoverBackupMode, onHandoverBackupModeChange, onRecordHandover, onHandoverBackup, onEmailGroupsChange, onHandoverComplete, onPruneHandoverHistory, onUsbBackup, usbBackupBusy = false, usbBackupNotice = "", einvoiceAuthorized, einvoiceSettings }: Props) {
   const { width } = useWindowDimensions();
   const [period, setPeriod] = useState<RevenuePeriod>("day");
   const [anchor, setAnchor] = useState(() => new Date());
@@ -305,9 +350,6 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   const [csvNotice, setCsvNotice] = useState("");
   const [handoverChoiceOpen, setHandoverChoiceOpen] = useState(false);
   const [attendanceDraft, setAttendanceDraft] = useState<HandoverAttendanceDetail[]>([]);
-  const [openingCashDraft, setOpeningCashDraft] = useState(String(openingCashAmount));
-  const [cashRefundDraft, setCashRefundDraft] = useState("0");
-  const [cashCountedDraft, setCashCountedDraft] = useState("");
   const [historyDate, setHistoryDate] = useState(() => localDateKey(new Date()) ?? "");
   const recordGuard = useRef(false);
   const historyPruneRequested = useRef(false);
@@ -358,19 +400,6 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
   }, [orderQueryRanges, queryRetry]);
   const report = useMemo(() => buildHandoverReport(reportOrders, period, anchor, handoverRecords), [reportOrders, period, anchor, handoverRecords]);
   const shiftReport = useMemo(() => buildCurrentShiftReport(reportOrders, new Date(), handoverRecords), [reportOrders, handoverRecords]);
-  const shiftCashSales = useMemo(() => {
-    const saleOrderIds = new Set(shiftReport.events.filter((event) => event.kind === "銷售").map((event) => event.orderId));
-    return reportOrders.filter((order) => saleOrderIds.has(order.id)).reduce((sum, order) => sum + (order.payments ?? []).filter((payment) => payment.method.includes("現金")).reduce((paymentSum, payment) => paymentSum + payment.amount, 0), 0);
-  }, [reportOrders, shiftReport.events]);
-  const openingCashValue = Number(openingCashDraft);
-  const cashRefundValue = Number(cashRefundDraft);
-  const cashCountedValue = cashCountedDraft.trim() ? Number(cashCountedDraft) : null;
-  const expectedCashValue = Number.isFinite(openingCashValue) && Number.isFinite(cashRefundValue)
-    ? Math.round(openingCashValue + shiftCashSales - cashRefundValue)
-    : 0;
-  const cashDifferenceValue = cashCountedValue !== null && Number.isFinite(cashCountedValue)
-    ? Math.round(cashCountedValue - expectedCashValue)
-    : null;
   const autoShiftAttendance = useMemo(
     () => buildHandoverAttendanceDetails(attendanceRecords, employees, shiftReport.startAt, shiftReport.endAt),
     [attendanceRecords, employees, shiftReport.startAt, shiftReport.endAt],
@@ -390,7 +419,6 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     [attendanceRecords, employees, handoverRecords, report.startAt, report.endAt],
   );
   useEffect(() => setAttendanceDraft(autoShiftAttendance), [autoShiftAttendance]);
-  useEffect(() => setOpeningCashDraft(String(openingCashAmount)), [openingCashAmount]);
   const queryUnavailable = orderQueryLoading || Boolean(orderQueryError);
   const displayedMoney = (amount: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : money(amount);
   const displayedCount = (count: number) => queryUnavailable ? (orderQueryLoading ? "載入中…" : "不可用") : count.toLocaleString("zh-TW");
@@ -489,7 +517,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         }
         if (part !== "accounts") {
           rows.push(["[ 商品銷售數量統計 ]", ""]);
-          const itemRows = [...(settlement.productSales ?? [])].sort((left, right) => {
+          const itemRows = [...(settlement.productSales ?? [])].filter((item) => Number.isFinite(item.quantity) && Math.trunc(item.quantity) > 0).sort((left, right) => {
             const leftSort = left.categoryId ? left.categorySort ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
             const rightSort = right.categoryId ? right.categorySort ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
             return leftSort - rightSort || (left.categoryName ?? "").localeCompare(right.categoryName ?? "", "zh-TW") || left.name.localeCompare(right.name, "zh-TW");
@@ -503,16 +531,12 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
             }
             rows.push([`${item.gifted ? "[贈] " : ""}${item.name}`, `x ${item.quantity}`]);
           }
-          rows.push([`商品總銷售數：${settlement.totalProductQuantity ?? itemRows.reduce((sum, item) => sum + item.quantity, 0)} 份`, ""]);
+          const totalQuantity = Math.max(0, Math.trunc(settlement.totalProductQuantity ?? itemRows.reduce((sum, item) => sum + Math.trunc(item.quantity), 0)));
+          if (totalQuantity > 0) rows.push([`商品總銷售數：${totalQuantity} 份`, ""]);
         }
         if (part !== "products") {
           rows.push(["[ 訂單來源統計 ]", ""]);
           rows.push(...settlement.orderSources.map((item) => [`${item.name} (${item.count ?? 0}單)`, money(item.amount ?? 0)] as [string, string]));
-          rows.push(["[ 錢箱現金盤點 ]", ""]);
-          rows.push(["開班備用金", settlement.openingCash == null ? "—" : money(settlement.openingCash)]);
-          rows.push(["＋ 現金銷售收入", settlement.cashSales == null ? "—" : money(settlement.cashSales)]);
-          rows.push(["－ 現金退款／支出", settlement.cashRefunds == null ? "—" : money(settlement.cashRefunds)]);
-          rows.push(["錢箱應有現金", settlement.expectedCash == null ? "—" : money(settlement.expectedCash)]);
           rows.push(["交班人員簽名：________________", ""]);
           if (part === "accounts" && settlement.invoiceReminderLines?.length) {
             rows.push(["--------------------------------", ""]);
@@ -555,7 +579,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     setPrinting(true);
     setNotice("");
     try {
-      const settlement = liveShiftPrintData(shiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, new Date(), attendanceDraft, openingCashValue, cashRefundValue, cashCountedValue, categories, products);
+      const settlement = liveShiftPrintData(shiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, new Date(), attendanceDraft, categories, products);
       setNotice(await printSettlementReport(settlement, "both"));
     } catch (error) {
       setNotice(`交接班報表列印失敗：${error instanceof Error ? error.toString() : String(error)}`);
@@ -628,13 +652,9 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
     try {
       const recordedDate = new Date();
       const closingShiftReport = buildCurrentShiftReport(reportOrders, recordedDate, handoverRecords);
-      if (!Number.isFinite(openingCashValue) || openingCashValue < 0 || !Number.isFinite(cashRefundValue) || cashRefundValue < 0) {
-        throw new Error("開班備用金與現金退款／支出必須是 0 或以上的有效金額。");
-      }
-      if (openingCashValue !== openingCashAmount) await onSaveOpeningCash(openingCashValue);
       const workDate = `${recordedDate.getFullYear()}-${String(recordedDate.getMonth() + 1).padStart(2, "0")}-${String(recordedDate.getDate()).padStart(2, "0")}`;
       const attendanceDetails = sanitizeHandoverAttendanceDetails(attendanceDraft.map((detail) => ({ ...detail, workDate: detail.workDate || workDate })));
-      const shiftPrintData = liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate, attendanceDetails, openingCashValue, cashRefundValue, cashCountedValue, categories, products);
+      const shiftPrintData = liveShiftPrintData(closingShiftReport, reportOrders, handoverRecords, merchantProfile, currentEmployeeName, recordedDate, attendanceDetails, categories, products);
       const settlementSnapshot = makeSettlementSnapshot(shiftPrintData);
       const record: HandoverRecord = {
         id: `handover-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
@@ -648,10 +668,6 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
         productQuantity: settlementSnapshot.totalProductQuantity,
         settlementSnapshot,
         attendanceDetails,
-        openingCash: openingCashValue,
-        cashRefunds: cashRefundValue,
-        ...(cashCountedValue === null || !Number.isFinite(cashCountedValue) ? {} : { cashCounted: cashCountedValue }),
-        ...(cashDifferenceValue === null ? {} : { cashDifference: cashDifferenceValue }),
       };
       const emailReport = buildHandoverReport(reportOrders, period, anchor, [...handoverRecords, record]);
       emailReport.shiftQrSalesAmount = closingShiftReport.qrSalesAmount;
@@ -783,19 +799,6 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
           <Text style={[styles.shiftBreakdownItem, styles.shiftTotal]}>合計 {displayedMoney(shiftReport.salesAmount)}</Text>
         </View>
         <Text style={styles.shiftNetLine}>本班淨營收：{displayedMoney(shiftReport.netRevenue)}</Text>
-        <View style={styles.cashCountEditor}>
-          <Text style={styles.productSalesTitle}>交接班現金盤點</Text>
-          <Text style={styles.attendanceHint}>應有現金＝開班備用金＋本班現金銷售－現金退款／支出</Text>
-          <Text style={styles.sectionCaption}>開班備用金（保存為本機下次預設）</Text>
-          <AppNumericInput accessibilityLabel="開班備用金" value={openingCashDraft} onChangeText={setOpeningCashDraft} onBlur={() => { const value = Number(openingCashDraft); if (Number.isFinite(value) && value >= 0) void onSaveOpeningCash(value).catch((error) => setNotice(`開班備用金保存失敗：${error instanceof Error ? error.message : "未知錯誤"}`)); }} keyboardType="decimal-pad" placeholder="3000" style={styles.cashInput}/>
-          <Text style={styles.cashSummaryLine}>本班現金銷售收入：{money(shiftCashSales)}</Text>
-          <Text style={styles.sectionCaption}>現金退款／支出</Text>
-          <AppNumericInput accessibilityLabel="現金退款或支出" value={cashRefundDraft} onChangeText={setCashRefundDraft} keyboardType="decimal-pad" placeholder="0" style={styles.cashInput}/>
-          <Text style={styles.cashSummaryLine}>錢箱應有現金：{money(expectedCashValue)}</Text>
-          <Text style={styles.sectionCaption}>錢箱實際點鈔金額</Text>
-          <AppNumericInput accessibilityLabel="錢箱實際點鈔金額" value={cashCountedDraft} onChangeText={setCashCountedDraft} keyboardType="decimal-pad" placeholder="交班點鈔金額" style={styles.cashInput}/>
-          <Text style={[styles.cashDifferenceLine, cashDifferenceValue !== null && cashDifferenceValue < 0 && { color: C.danger }]}>現金短溢差額：{cashDifferenceValue === null ? "尚未輸入實點金額" : `${cashDifferenceValue >= 0 ? "+" : "-"}${money(Math.abs(cashDifferenceValue))}`}</Text>
-        </View>
         <View style={styles.attendanceEditor}>
           <View style={styles.attendanceHeading}>
             <View style={{ flex: 1 }}>
@@ -978,10 +981,6 @@ const styles = StyleSheet.create({
   shiftTotal: { color: C.green, fontWeight: "900" },
   shiftNetLine: { color: C.green, fontSize: 12, fontWeight: "900", marginTop: 2 },
   attendanceEditor: { marginTop: 8, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: C.line, backgroundColor: "#FFFEFC", gap: 7 },
-  cashCountEditor: { marginTop: 8, padding: 10, borderRadius: 9, borderWidth: 1, borderColor: "#F4B79A", backgroundColor: "#FFF9F5", gap: 5 },
-  cashInput: { minHeight: 38, borderWidth: 1, borderColor: C.line, borderRadius: 7, backgroundColor: "white", paddingHorizontal: 9, color: C.ink, fontSize: 12 },
-  cashSummaryLine: { color: C.ink, fontSize: 11, fontWeight: "800", paddingVertical: 2 },
-  cashDifferenceLine: { color: C.green, fontSize: 12, fontWeight: "900", paddingVertical: 3 },
   attendanceHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
   attendanceHint: { color: C.muted, fontSize: 9, lineHeight: 14, marginTop: 2 },
   attendanceAddButton: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: C.pale },

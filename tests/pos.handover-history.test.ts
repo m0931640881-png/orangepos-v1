@@ -57,4 +57,20 @@ describe("交班歷史與商品快照", () => {
     expect(sales[2].categoryId).toBeUndefined();
     expect(sales.reduce((sum, sale) => sum + sale.quantity, 0)).toBe(4);
   });
+
+  it("分類商品統計扣除退貨並不保留零數量列或反結帳訂單", () => {
+    const sales = buildHandoverProductSales([order], new Set([order.id]), categories, products, {
+      returnedQuantitiesByLine: new Map([
+        [JSON.stringify([order.id, "line-1"]), 1],
+        [JSON.stringify([order.id, "line-2"]), 1],
+        [JSON.stringify([order.id, "line-3"]), 1],
+      ]),
+    });
+    expect(sales).toEqual([
+      expect.objectContaining({ productId: "drink", productName: "紅茶", quantity: 1 }),
+    ]);
+    expect(buildHandoverProductSales([order], new Set([order.id]), categories, products, {
+      excludedOrderIds: new Set([order.id]),
+    })).toEqual([]);
+  });
 });

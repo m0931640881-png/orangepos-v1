@@ -147,11 +147,6 @@ function formatNegativeMoney(value: number | null | undefined): string {
   return `-${formatMoney(Math.abs(value))}`;
 }
 
-function formatSignedMoney(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${value >= 0 ? "+" : "-"}${formatMoney(Math.abs(value))}`;
-}
-
 function formatText(value: string | undefined): string {
   return value === undefined || value.length === 0 ? "—" : value;
 }
@@ -229,10 +224,6 @@ export function buildShiftReport(
     append(normalPair(label, value, reportColumns, edgeForFont(rightEdge)), { size: fontSize });
   const emphasized = (label: string, value: string, rightEdge = 32) =>
     append(normalPair(label, value, reportColumns, edgeForFont(rightEdge)), { size: fontSize, bold: true });
-  const staffRightEdge = edgeForFont(32);
-  const staffValue = truncateText(formatText(report.handoverStaff), Math.max(0, staffRightEdge - 2));
-  const productQuantityColumn = Math.max(0, staffRightEdge - textWidth(staffValue));
-
   // Printer reset followed immediately by the Big5-selection command.
   const output = [
     `${ESC}@\x1c&`,
@@ -253,7 +244,7 @@ export function buildShiftReport(
 
   const appendProductStatistics = () => {
     section(reportPart === "full" ? "當日銷售商品數量統計" : "商品銷售數量統計");
-    const products = [...(report.productSales ?? [])].sort((left, right) => reportPart === "full"
+    const products = [...(report.productSales ?? [])].filter((product) => Number.isFinite(product.quantity) && Math.trunc(product.quantity) > 0).sort((left, right) => reportPart === "full"
       ? right.quantity - left.quantity
       : (left.categoryId ? left.categorySort ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER) - (right.categoryId ? right.categorySort ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
         || (left.categoryName ?? "").localeCompare(right.categoryName ?? "", "zh-TW")
@@ -274,8 +265,7 @@ export function buildShiftReport(
       const gifted = product.gifted || /^\[贈\]/u.test(product.name);
       const name = product.name.replace(/^\[贈\]\s*/u, "");
       const label = `${gifted ? "[贈] " : ""}${name}`;
-      const quantity = truncateText(`× ${Math.trunc(product.quantity)}`, Math.max(0, reportColumns - productQuantityColumn));
-      append(`${padRight(label, productQuantityColumn)}${quantity}`, { size: fontSize });
+      pair(label, `× ${Math.trunc(product.quantity)}`, 32);
     };
     if (reportPart === "full") {
       products.forEach(appendProductRow);
@@ -285,10 +275,12 @@ export function buildShiftReport(
         group.products.forEach(appendProductRow);
       }
     }
-    const totalProductQuantity = report.totalProductQuantity ?? products.reduce((sum, product) => sum + product.quantity, 0);
+    const totalProductQuantity = Math.max(0, Math.trunc(report.totalProductQuantity ?? products.reduce((sum, product) => sum + Math.trunc(product.quantity), 0)));
     if (reportPart !== "full") append(padRight("-".repeat(columns), columns), { size: "standard" });
-    if (reportPart === "full") pair("商品總銷售數", `${Math.trunc(totalProductQuantity)}份`);
-    else emphasized("商品總銷售數", `${Math.trunc(totalProductQuantity)} 份`);
+    if (totalProductQuantity > 0) {
+      if (reportPart === "full") pair("商品總銷售數", `${totalProductQuantity}份`);
+      else emphasized("商品總銷售數", `${totalProductQuantity} 份`);
+    }
   };
 
   if (reportPart !== "products") {
@@ -321,14 +313,6 @@ export function buildShiftReport(
         formatMoney(source.amount),
       );
     }
-
-    section("錢箱現金盤點");
-    pair("開班備用金", formatMoney(report.openingCash));
-    pair("＋ 現金銷售收入", formatMoney(report.cashSales));
-    pair("－ 現金退款／支出", formatMoney(report.cashRefunds));
-    emphasized("錢箱應有現金", formatMoney(report.expectedCash));
-    pair("實際點鈔金額", formatMoney(report.cashCounted));
-    emphasized("現金短溢差額", formatSignedMoney(report.cashDifference));
 
     if (reportPart === "full") {
       section("當班人員出勤紀錄");
