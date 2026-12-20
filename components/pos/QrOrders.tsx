@@ -62,7 +62,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermi
   return <View style={styles.container}>
     <View style={styles.intro}>
       <Text style={styles.title}>掃碼訂單作業區</Text>
-      <Text style={styles.copy}>同 Wi‑Fi QR 與遠端顧客送出的未收款訂單集中在這裡。遠端單保存至本機並觸發廚房單後會立即清除 D1 暫存；員工選取後才載入既有收銀車，結帳與報表留存在店家本機。</Text>
+      <Text style={styles.copy}>同 Wi‑Fi QR 與遠端顧客送出的未收款訂單集中在這裡。確認接單後會保存至掛單區並依打印機設定送出廚房單與叫號單；取回掛單時才載入收銀車，結帳與報表留存在店家本機。</Text>
       <View style={styles.cloudToggle}>
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={styles.cloudToggleTitle}>開放掃碼點餐</Text>
@@ -120,7 +120,7 @@ export function QrOrders({ orders, onAccept, onUpdateFulfillment, cloudScanPermi
           onPress={() => void loadOrder(order.id)}
           style={[styles.action, busyOrderId !== null && styles.disabled]}
         >
-          <Text style={styles.actionText}>{isBusy ? "載入中…" : accepted ? "↻　恢復收銀車" : "✓　確認接單並載入收銀"}</Text>
+          <Text style={styles.actionText}>{isBusy ? "處理中…" : accepted ? "↻　恢復收銀車" : "✓　接單並轉入掛單"}</Text>
         </FeedbackPressable>
         {order.p2pPayment && onUpdateFulfillment ? <View style={styles.fulfillmentBox}>
           <Text style={styles.fulfillmentStatus}>履約：{order.fulfillmentStatus ?? "待接單"}</Text>

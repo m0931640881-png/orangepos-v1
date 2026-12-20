@@ -2,7 +2,7 @@ import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useState } from "react";
 import QRCode from "react-native-qrcode-svg";
 import { AdaptiveText as Text } from "@/components/pos/AdaptiveTypography";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, Switch, View } from "react-native";
 import { LAN_ORDER_PORT } from "@/lib/pos/lan-order-server.types";
 import { exportQrLabels } from "@/lib/pos/qr-label-export";
 
@@ -15,9 +15,11 @@ type Props = {
   error: string;
   tables: string[];
   pendingCount: number;
+  scanOrderVisualReminderEnabled: boolean;
   onRefreshIp: () => void;
   onStart: () => void;
   onStop: () => void;
+  onToggleScanOrderVisualReminder: (enabled: boolean) => Promise<void>;
 };
 
 function qrUrl(ipAddress: string) {
@@ -31,10 +33,12 @@ function QrCard({ title, subtitle, url }: { title: string; subtitle: string; url
   </View>;
 }
 
-export function QrOrderingPanel({ supported, status, ipAddress, error, tables, pendingCount, onRefreshIp, onStart, onStop }: Props) {
+export function QrOrderingPanel({ supported, status, ipAddress, error, tables, pendingCount, scanOrderVisualReminderEnabled, onRefreshIp, onStart, onStop, onToggleScanOrderVisualReminder }: Props) {
   const [exportingLabels, setExportingLabels] = useState(false);
   const [exportMessage, setExportMessage] = useState("");
   const [exportError, setExportError] = useState("");
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderError, setReminderError] = useState("");
   const running = status === "running";
   const qrLabels = ipAddress ? [{
     title: "內用／外帶點餐",
@@ -67,6 +71,18 @@ export function QrOrderingPanel({ supported, status, ipAddress, error, tables, p
       <Text style={styles.title}>同 Wi‑Fi 自助掃碼點餐</Text>
       <Text style={styles.copy}>顧客手機必須連接同一店內 Wi‑Fi。訂單只送至這台平板本機 POS，不經付費雲端、不支援遠端下單，也不會自動傳 LINE 通知。</Text>
       <Text style={styles.copy}>Android 自訂建置啟動服務後會顯示持續通知，切換到其他 App 時仍可接單。不要在系統設定中強制停止 App；Wi‑Fi 中斷、裝置重啟或白牌平板省電策略仍可能中止服務，請回到 POS 確認狀態並重新啟動。</Text>
+    </View>
+    <View style={styles.reminderCard}>
+      <View style={styles.reminderCopy}>
+        <Text style={styles.cardTitle}>掃碼新單視覺提醒</Text>
+        <Text style={styles.copy}>開啟後，新待接單以紅燈提醒；新菜單同步與加點更新以綠燈提醒。此設定不影響提示音。</Text>
+        {!!reminderError && <Text accessibilityLiveRegion="assertive" style={styles.error}>{reminderError}</Text>}
+      </View>
+      <Switch accessibilityRole="switch" accessibilityLabel="掃碼新單視覺提醒（新訂單紅燈／新菜單綠燈）" value={scanOrderVisualReminderEnabled} disabled={reminderBusy} onValueChange={(enabled) => {
+        setReminderBusy(true);
+        setReminderError("");
+        void onToggleScanOrderVisualReminder(enabled).catch((cause) => setReminderError(cause instanceof Error ? cause.message : "視覺提醒設定保存失敗。")).finally(() => setReminderBusy(false));
+      }}/>
     </View>
     {!supported && <View style={styles.warning}><Text style={styles.warningText}>只有含原生 TCP 與 Android 前景服務模組的 Android 自訂建置支援背景接單；Web Preview、Expo Go 與 iOS 不支援，也不會向第三方查詢 IP。</Text></View>}
     <View style={styles.serviceCard}>
@@ -124,7 +140,9 @@ const styles = StyleSheet.create({
   exportHint: { color: "#716A64", fontSize: 11, lineHeight: 16 },
   exportMessage: { color: "#278052", fontSize: 12, fontWeight: "800", lineHeight: 18 },
   qrCard: { flexDirection: "row", alignItems: "center", gap: 12, padding: 10, borderRadius: 13, backgroundColor: "white", borderWidth: 1, borderColor: "#E7E1D9" },
-  qrArt: { width: 154, minHeight: 154, alignItems: "center", justifyContent: "center", backgroundColor: "white" },
+  reminderCard: { minHeight: 72, flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: "#E7E1D9", backgroundColor: "white" },
+  reminderCopy: { flex: 1, minWidth: 0, gap: 4 },
+  qrArt: { width: 154, height: 154, flexShrink: 0, alignItems: "center", justifyContent: "center", backgroundColor: "white", overflow: "visible" },
   qrInfo: { flex: 1, minWidth: 0, gap: 5 },
   qrTitle: { color: "#302A26", fontSize: 14, fontWeight: "900" },
   qrSubtitle: { color: "#716A64", fontSize: 11, lineHeight: 16 },

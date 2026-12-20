@@ -467,6 +467,8 @@ export type PosState = {
   heldOrderReceiptOnly?: boolean;
   /** Persistent local preference; new QR/incoming order alert sound defaults to enabled. */
   scanOrderAlertSoundEnabled?: boolean;
+  /** Persistent local preference; red/green scan-order visual alerts default to enabled. */
+  scanOrderVisualReminderEnabled?: boolean;
   /** Persisted voice/tone selection for incoming scan orders. */
   scanOrderAlertSoundMode?: ScanOrderAlertSoundMode;
   /** Local checkout-only preference; false preserves pickup tickets for dine-in by default. */
@@ -825,8 +827,13 @@ export function normalizePosState(state: PosState): PosState {
     return Number.isSafeInteger(saved) && Number(saved) >= 1
       ? Number(saved) : state.orders.filter((order) => order.mode === mode).length + 1;
   };
+  const heldQrOrderIds = new Set((Array.isArray(legacy.heldOrders) ? legacy.heldOrders : []).flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const heldOrder = entry as Record<string, unknown>;
+    return typeof heldOrder.id === "string" ? [heldOrder.id] : [];
+  }));
   const activeQrOrder = state.orders.find((order) => order.id === state.activeQrOrderId && order.source === "qr" && order.status === "已接單")
-    ?? state.orders.find((order) => order.source === "qr" && order.status === "已接單");
+    ?? state.orders.find((order) => order.source === "qr" && order.status === "已接單" && !heldQrOrderIds.has(order.id));
   const orderNoteGroups = Array.isArray(legacy.orderNoteGroups) ? legacy.orderNoteGroups.slice(0, 200).flatMap((entry): OrderNoteGroup[] => {
     if (!entry || typeof entry !== "object") return [];
     const source = entry as Record<string, unknown>;
@@ -884,6 +891,7 @@ export function normalizePosState(state: PosState): PosState {
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
     heldOrderReceiptOnly: legacy.heldOrderReceiptOnly !== false,
     scanOrderAlertSoundEnabled: legacy.scanOrderAlertSoundEnabled !== false,
+    scanOrderVisualReminderEnabled: legacy.scanOrderVisualReminderEnabled !== false,
     scanOrderAlertSoundMode: typeof legacy.scanOrderAlertSoundMode === "string" && ["voice1", "voice2", "doorbell", "kitchen"].includes(legacy.scanOrderAlertSoundMode) ? legacy.scanOrderAlertSoundMode as ScanOrderAlertSoundMode : "voice1",
     skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
     skipDineInProductLabels: legacy.skipDineInProductLabels === true,
@@ -923,6 +931,7 @@ export const emptyPosState: PosState = {
   pickupTicketAutoPrint: true,
   heldOrderReceiptOnly: true,
   scanOrderAlertSoundEnabled: true,
+  scanOrderVisualReminderEnabled: true,
   scanOrderAlertSoundMode: "voice1",
   skipDineInPickupTicket: false,
   skipDineInProductLabels: false,
