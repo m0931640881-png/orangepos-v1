@@ -1,16 +1,15 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
 import { ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from "react-native";
-import { getEmployeeCredential, verifyOwnerPin } from "@/lib/pos/credentials";
-import { authorizeEmployeeLogin, findEmployeeByLoginNumber } from "@/lib/pos/employee-access";
-import { isEngineerMasterCode } from "@/lib/pos/engineer-access";
-import { hasPendingActivationSession, markInitialSetupDone, readInitialSetupDone } from "@/lib/pos/license";
+import { getEmployeeCredential, verifyEmployeePin } from "@/lib/pos/credentials";
+import { authorizeEmployeeLogin } from "@/lib/pos/employee-access";
+import { markInitialSetupDone, readInitialSetupDone } from "@/lib/pos/license";
 import { EmployeeSelfClockInPanel } from "@/components/pos/EmployeeSelfClockInPanel";
 import type { AttendanceRecord, Employee } from "@/lib/pos/types";
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", cream: "#F6F2EB", paper: "#FFFDF9", ink: "#292724", muted: "#8A8580", line: "#E2DED7", pale: "#FFF0E8" };
-type NumericInputTarget = "employeeNumber" | "password" | "passwordConfirm";
+type NumericInputTarget = "password" | "passwordConfirm";
 
 type Props = {
   employees: Employee[];
@@ -25,22 +24,20 @@ type Props = {
 export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", onLogin, onClockIn, onCreateFirstEmployee, onSetOwnerPassword }: Props) {
   const { width } = useWindowDimensions();
   const activeEmployees = employees.filter((item) => item.active !== false);
-  const [employeeNumber, setEmployeeNumber] = useState("");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
-  const [activeNumericInput, setActiveNumericInput] = useState<NumericInputTarget>("employeeNumber");
+  const [activeNumericInput, setActiveNumericInput] = useState<NumericInputTarget>("password");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [setupDone, setSetupDone] = useState<boolean | null>(null);
   const [ownerCredentialState, setOwnerCredentialState] = useState<"loading" | "present" | "missing" | "error">("loading");
-  const pendingActivation = setupDone === false && hasPendingActivationSession();
-  const initialSetup = setupDone !== true && !pendingActivation;
-  const pendingLoginHandled = useRef(false);
+  const initialSetup = setupDone !== true;
   const showSelfClockIn = setupDone === true && employees.length > 0;
   const wideLayout = width >= 760 && showSelfClockIn;
   const owner = employees.find((item) => item.role === "owner") ?? employees[0];
-  const loginCandidate = findEmployeeByLoginNumber(activeEmployees, employeeNumber);
+  const selectedEmployee = activeEmployees.find((item) => item.id === selectedEmployeeId) ?? activeEmployees[0];
 
   useEffect(() => {
     let active = true;
@@ -51,16 +48,6 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     });
     return () => { active = false; };
   }, []);
-
-  useEffect(() => {
-    if (!pendingActivation || pendingLoginHandled.current) return;
-    pendingLoginHandled.current = true;
-    const sessionEmployee = employees.find((item) => item.role === "owner" && item.active !== false)
-      ?? employees.find((item) => item.active !== false)
-      ?? employees.find((item) => item.role === "owner")
-      ?? employees[0];
-    onLogin(sessionEmployee?.id ?? "temporary-local-owner");
-  }, [pendingActivation, employees, onLogin]);
 
   useEffect(() => {
     let active = true;
@@ -76,29 +63,21 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
 
   const ownerSetup = !initialSetup && !!owner && ownerCredentialState === "missing";
   useEffect(() => {
-    setActiveNumericInput(initialSetup || ownerSetup ? "password" : "employeeNumber");
+    setActiveNumericInput("password");
+    setPassword("");
   }, [initialSetup, ownerSetup]);
+  useEffect(() => {
+    if (!activeEmployees.some((item) => item.id === selectedEmployeeId)) setSelectedEmployeeId(activeEmployees[0]?.id ?? "");
+  }, [activeEmployees, selectedEmployeeId]);
 
   if (setupDone === null) return <View style={styles.root}><View style={styles.card}><Text style={styles.title}>橘點 POS 初始化</Text><Text style={styles.subtitle}>{error || "正在讀取首次設定狀態…"}</Text>{!!error && <FeedbackPressable onPress={() => { setError(""); void readInitialSetupDone().then(setSetupDone).catch((cause) => setError(cause instanceof Error ? cause.message : "無法讀取首次初始化狀態。")); }} style={styles.button}><Text style={styles.buttonText}>重新讀取</Text></FeedbackPressable>}</View></View>;
-  if (pendingActivation) return <View style={styles.root}><View style={styles.card}><Text style={styles.title}>OrangePOS</Text><Text style={styles.subtitle}>授權完成，正在開啟點餐畫面…</Text></View></View>;
-
   const applyNumericKey = (key: string) => {
     const backspace = key === "刪除";
     const clear = key === "清除";
     const update = (value: string, limit: number) =>
       clear ? "" : backspace ? value.slice(0, -1) : `${value}${key}`.slice(0, limit);
 
-    if (activeNumericInput === "employeeNumber") {
-      const next = update(employeeNumber, 12);
-      setEmployeeNumber(next);
-      setPassword("");
-      setError("");
-      if (!backspace && !clear) {
-        const candidate = findEmployeeByLoginNumber(activeEmployees, next);
-        if (candidate?.role === "owner" || candidate?.role === "manager")
-          setActiveNumericInput("password");
-      }
-    } else if (activeNumericInput === "password") {
+    if (activeNumericInput === "password") {
       setPassword(update(password, initialSetup || ownerSetup ? 4 : 8));
       setError("");
     } else {
@@ -126,31 +105,21 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
   );
   const login = async () => {
     setError("");
-    const entered = employeeNumber.trim();
-    if (isEngineerMasterCode(password) || isEngineerMasterCode(entered)) {
-      const privilegedEmployee = employees.find((item) => item.role === "owner")
-        ?? employees.find((item) => item.employeeNumber === "0000")
-        ?? activeEmployees[0];
-      if (!privilegedEmployee) { setError("目前沒有可用的店主帳號。"); return; }
-      onLogin(privilegedEmployee.id);
-      return;
-    }
-    if (!entered) { setError("請輸入員工工號。"); return; }
-    const employee = findEmployeeByLoginNumber(activeEmployees, entered);
-    if (!employee) { setError("找不到此工號，請確認輸入或請管理者新增員工。"); return; }
-    if ((employee.role === "owner" || employee.role === "manager") && !/^\d{4}$/.test(password)) { setError("店主與店長登入需輸入 4 位數 PIN。"); return; }
+    const employee = selectedEmployee;
+    if (!employee) { setError("目前沒有可登入的人員，請先設定店主帳號或新增員工。"); return; }
+    if (!/^\d{4}$/.test(password)) { setError("請輸入 4 位數個人 PIN。"); return; }
     setBusy(true);
     try {
-      if (!(await authorizeEmployeeLogin(employee, password, verifyOwnerPin))) {
+      if (!(await authorizeEmployeeLogin(employee, password, verifyEmployeePin))) {
         setPassword("");
         setActiveNumericInput("password");
-        setError("PIN 不正確或尚未設定；PIN 欄位已清空，請重新輸入或聯絡店主。");
+        setError("PIN 不正確或尚未設定；PIN 欄位已清空，請重新輸入或聯絡店主設定 PIN。");
         return;
       }
       onLogin(employee.id);
     } catch (e) {
       setPassword("");
-      if (employee.role === "owner" || employee.role === "manager") setActiveNumericInput("password");
+      setActiveNumericInput("password");
       setError(e instanceof Error ? e.message : "驗證失敗，請稍後再試。");
     } finally {
       setBusy(false);
@@ -183,12 +152,12 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
     }
   };
 
-  const title = initialSetup ? "首次初始化：建立店長資料" : ownerSetup ? "店主安全設定" : "員工工號登入";
+  const title = initialSetup ? "首次初始化：建立店主資料" : ownerSetup ? "店主安全設定" : "人員 PIN 登入";
   const subtitle = initialSetup
       ? "請建立您自己的店主姓名及 4 位數 PIN。此步驟由獨立初始化旗標控管，不受系統預設員工資料影響。"
     : ownerSetup
       ? `為「${owner?.name ?? "店主"}」設定四位數店主 PIN，供店主登入及其他員工敏感操作授權使用。`
-    : "店主工號 0000 與店長工號登入需輸入四位 PIN；一般員工只輸入工號。敏感操作仍需店主 PIN，店主登入後免逐項授權。";
+    : "選擇店主或員工姓名，再用 App 內建數字鍵盤輸入自己的四位數 PIN 登入。";
 
   return <View style={styles.root}><StatusBar hidden /><ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled"><View style={[styles.gateLayout, wideLayout && styles.gateLayoutWide]}><View style={[styles.card, wideLayout && styles.cardWide]}>
     <View style={styles.brandMark}><Text style={styles.brandMarkText}>橘</Text></View>
@@ -204,13 +173,18 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
       <Text style={styles.securityWarning}>安全提醒：4 位數字僅有 10,000 種組合，請限制裝置實體存取；本機 PIN 無法防範已解鎖裝置上的高權限修改。</Text>
     </>}
     {!initialSetup && !ownerSetup && <>
-      <Text style={styles.label}>員工工號</Text>
-      {numericField("employeeNumber", "員工工號", employeeNumber)}
-      {(loginCandidate?.role === "owner" || loginCandidate?.role === "manager") && <><Text style={styles.label}>{loginCandidate.role === "owner" ? "店主 PIN" : "店長 PIN"}</Text>{numericField("password", `${loginCandidate.role === "owner" ? "店主" : "店長"} PIN`, password, true)}</>}
+      <Text style={styles.label}>選擇登入人員</Text>
+      <View style={styles.employeeChoices}>{activeEmployees.map((item) => {
+        const selected = item.id === selectedEmployee?.id;
+        const roleLabel = item.role === "owner" ? "店主" : item.role === "manager" ? "店長" : item.role === "viewer" ? "唯讀" : "員工";
+        return <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setSelectedEmployeeId(item.id); setPassword(""); setError(""); setActiveNumericInput("password"); }} style={[styles.employeeChoice, selected && styles.employeeChoiceActive]}><Text style={[styles.employeeChoiceName, selected && styles.employeeChoiceNameActive]}>{item.name}</Text><Text style={[styles.employeeChoiceRole, selected && styles.employeeChoiceNameActive]}>{roleLabel}</Text></FeedbackPressable>;
+      })}</View>
+      <Text style={styles.label}>{selectedEmployee?.role === "owner" ? "店主 PIN" : selectedEmployee?.role === "manager" ? "店長 PIN" : "員工 PIN"}</Text>
+      {numericField("password", `${selectedEmployee?.name ?? "人員"} PIN`, password, true)}
     </>}
     <View style={styles.keypad}>
       <Text style={styles.keypadHint}>
-        觸控數字鍵盤（不叫出系統鍵盤）· 正在輸入{activeNumericInput === "employeeNumber" ? "工號" : activeNumericInput === "passwordConfirm" ? "確認 PIN" : "PIN"}
+        觸控數字鍵盤（不叫出系統鍵盤）· 正在輸入{activeNumericInput === "passwordConfirm" ? "確認 PIN" : "PIN"}
       </Text>
       {[["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["清除", "0", "刪除"]].map((row, rowIndex) => (
         <View key={rowIndex} style={styles.keypadRow}>
@@ -230,9 +204,9 @@ export function EmployeeAccessGate({ employees, attendanceRecords, notice = "", 
       ))}
     </View>
     {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
-    {ownerCredentialState === "error" && !initialSetup && <Text accessibilityLiveRegion="polite" style={styles.error}>無法安全讀取店主 PIN 憑證；為保護原 PIN，已停用店主 PIN 重設。一般員工仍可依工號登入，請檢查本機安全儲存後再試。</Text>}
-    <FeedbackPressable accessibilityRole="button" onPress={() => void (initialSetup || ownerSetup ? saveOwnerPassword() : login())} disabled={busy || (loginCandidate?.role === "owner" && (ownerCredentialState === "loading" || ownerCredentialState === "error"))} style={[styles.button, busy && { opacity: 0.65 }]}><Text style={styles.buttonText}>{busy ? "處理中…" : initialSetup ? "確認完成設定" : ownerSetup ? "設定店主 PIN" : "以工號登入"}</Text></FeedbackPressable>
-    {!initialSetup && !ownerSetup && <Text style={styles.localOnly}>店主與店長登入需 PIN；員工打卡名冊不顯示他們的工號。一般員工登入只驗工號，敏感操作須店主 PIN，驗證後立即執行。</Text>}
+    {ownerCredentialState === "error" && !initialSetup && <Text accessibilityLiveRegion="polite" style={styles.error}>無法安全讀取店主 PIN 憑證；為保護原 PIN，請檢查本機安全儲存後再試。</Text>}
+    <FeedbackPressable accessibilityRole="button" onPress={() => void (initialSetup || ownerSetup ? saveOwnerPassword() : login())} disabled={busy || (selectedEmployee?.role === "owner" && (ownerCredentialState === "loading" || ownerCredentialState === "error"))} style={[styles.button, busy && { opacity: 0.65 }]}><Text style={styles.buttonText}>{busy ? "處理中…" : initialSetup ? "確認完成設定" : ownerSetup ? "設定店主 PIN" : "使用 PIN 登入"}</Text></FeedbackPressable>
+    {!initialSetup && !ownerSetup && <Text style={styles.localOnly}>登入需使用所選人員的個人 PIN。尚未設定 PIN 的舊員工帳號，請先由店主或具管理權限者設定。</Text>}
     {(initialSetup || ownerSetup) && <Text style={styles.localOnly}>店主 PIN 為 4 位數字，用於店主登入及其他員工敏感操作授權。4 位 PIN 僅 10,000 種組合，請限制裝置實體存取。</Text>}
   </View>{showSelfClockIn && <EmployeeSelfClockInPanel employees={employees} attendanceRecords={attendanceRecords} onClockIn={onClockIn} wide={wideLayout}/>}</View></ScrollView></View>;
 }
@@ -251,6 +225,12 @@ const styles = StyleSheet.create({
   label: { color: C.ink, fontSize: 12, fontWeight: "800", marginTop: 3 },
   input: { minHeight: 48, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: "white", paddingHorizontal: 12, color: C.ink, fontSize: 16 },
   inputActive: { borderColor: C.orange, borderWidth: 2 },
+  employeeChoices: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  employeeChoice: { minWidth: 92, minHeight: 44, flexGrow: 1, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: "white", alignItems: "center", justifyContent: "center", paddingHorizontal: 10, paddingVertical: 5 },
+  employeeChoiceActive: { borderColor: C.orange, backgroundColor: C.pale },
+  employeeChoiceName: { color: C.ink, fontSize: 13, fontWeight: "800" },
+  employeeChoiceRole: { color: C.muted, fontSize: 10, fontWeight: "700" },
+  employeeChoiceNameActive: { color: C.orangeDark, fontWeight: "900" },
   inputValue: { color: C.ink, fontSize: 18, letterSpacing: 2, paddingVertical: 11 },
   inputPlaceholder: { color: C.muted, fontSize: 14, paddingVertical: 13 },
   keypad: { gap: 7, marginTop: 4 },

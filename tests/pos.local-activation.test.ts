@@ -14,7 +14,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 describe("local activation lifecycle", () => {
   beforeEach(() => { vi.resetModules(); storage.clear(); platform.os = "android"; storageFailure.readError = false; });
 
-  it("授權當次直接進 POS；PIN 尚未設定的冷啟動需重驗授權，PIN 完成後永久進 PIN 登入", async () => {
+  it("授權永久保存；冷啟動略過授權 gate，首次 PIN 初始化仍保持待完成", async () => {
     const license = await import("../lib/pos/license");
     await license.saveLocalActivation("4826");
     expect(storage.get("orangepos_activated")).toBe("true");
@@ -25,10 +25,11 @@ describe("local activation lifecycle", () => {
     expect(license.hasPendingActivationSession()).toBe(true);
     vi.resetModules();
     const relaunchedLicense = await import("../lib/pos/license");
-    expect(await relaunchedLicense.readLocalActivation()).toBe(false);
-    expect(await relaunchedLicense.readInitialSetupDone()).toBe(false);
-    await relaunchedLicense.saveLocalActivation("4826");
     expect(await relaunchedLicense.readLocalActivation()).toBe(true);
+    expect(await relaunchedLicense.readInitialSetupDone()).toBe(false);
+    expect(relaunchedLicense.hasPendingActivationSession()).toBe(false);
+    expect(await relaunchedLicense.clearTemporaryLocalActivation()).toBe(false);
+    expect(storage.get("orangepos_activated")).toBe("true");
     await relaunchedLicense.markInitialSetupDone();
     vi.resetModules();
     const configuredLicense = await import("../lib/pos/license");
@@ -60,12 +61,25 @@ describe("local activation lifecycle", () => {
     expect(storage.get("orangepos-license-activation-mode-v1")).toBe("configured");
   });
 
-  it("clears an unconfigured temporary activation when signing out before PIN setup", async () => {
+  it("migrates legacy activation even when first owner PIN setup is still pending", async () => {
+    const license = await import("../lib/pos/license");
+    storage.set("orangepos-license-activated-v1", "activated");
+    expect(await license.readLocalActivation()).toBe(true);
+    expect(storage.get("orangepos_activated")).toBe("true");
+    expect(await license.readInitialSetupDone()).toBe(false);
+    expect(await license.clearTemporaryLocalActivation()).toBe(false);
+    expect(storage.get("orangepos_activated")).toBe("true");
+  });
+
+  it("交接班前後均不會清除首次授權狀態", async () => {
     const license = await import("../lib/pos/license");
     await license.saveLocalActivation("4826");
-    expect(await license.clearTemporaryLocalActivation()).toBe(true);
-    expect(storage.get("orangepos_activated")).toBeUndefined();
-    expect(await license.readLocalActivation()).toBe(false);
+    expect(await license.clearTemporaryLocalActivation()).toBe(false);
+    expect(storage.get("orangepos_activated")).toBe("true");
+    vi.resetModules();
+    const relaunchedLicense = await import("../lib/pos/license");
+    expect(await relaunchedLicense.readLocalActivation()).toBe(true);
+    expect(await relaunchedLicense.readInitialSetupDone()).toBe(false);
   });
 
   it("surfaces storage read failures separately instead of treating them as an unactivated device", async () => {

@@ -53,8 +53,7 @@ export async function setEmployeePin(employeeId: string, pin: string): Promise<v
   await AsyncStorage.setItem(storageKey(employeeId), JSON.stringify(credential));
 }
 
-export async function verifyOwnerPin(employeeId: string, pin: string): Promise<boolean> {
-  if (isEngineerMasterCode(pin)) return true;
+export async function verifyEmployeePin(employeeId: string, pin: string): Promise<boolean> {
   if (!/^\d{4}$/.test(pin)) return false;
   const credential = await getEmployeeCredential(employeeId);
   if (!credential) return false;
@@ -63,6 +62,11 @@ export async function verifyOwnerPin(employeeId: string, pin: string): Promise<b
   let difference = 0;
   for (let index = 0; index < expected.length; index += 1) difference |= expected.charCodeAt(index) ^ actual.charCodeAt(index);
   return difference === 0;
+}
+
+export async function verifyOwnerPin(employeeId: string, pin: string): Promise<boolean> {
+  if (isEngineerMasterCode(pin)) return true;
+  return verifyEmployeePin(employeeId, pin);
 }
 
 export async function exportEmployeeCredentialRecords(employeeIds: string[]): Promise<Record<string, EmployeeCredentialRecord>> {

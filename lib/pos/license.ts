@@ -54,8 +54,6 @@ export async function readLocalActivation(): Promise<boolean> {
   if (activationGrantedForCurrentProcess) return true;
   const value = await getStoredValue(ACTIVATION_KEY);
   if (value === "true") {
-    if ((await getStoredValue(INITIAL_SETUP_DONE_KEY)) !== "true") return false;
-    activationGrantedForCurrentProcess = true;
     return true;
   }
 
@@ -68,8 +66,6 @@ export async function readLocalActivation(): Promise<boolean> {
     [ACTIVATION_MODE_KEY, "configured"],
     ...(legacySetupComplete ? [[INITIAL_SETUP_DONE_KEY, "true"] as ActivationValue] : []),
   ]);
-  if (!legacySetupComplete) return false;
-  activationGrantedForCurrentProcess = true;
   return true;
 }
 
@@ -101,33 +97,9 @@ export async function saveLocalActivation(machineCode: string): Promise<void> {
   publishLocalActivation(true);
 }
 
-/** A permanently activated installation cannot be revoked by temporary-session cleanup. */
+/** Legacy compatibility API: signing out never removes a successfully saved activation. */
 export async function clearTemporaryLocalActivation(): Promise<boolean> {
-  try {
-    const [initialSetupDone, setup, activated, legacyValue, mode] = await Promise.all([
-      getStoredValue(INITIAL_SETUP_DONE_KEY),
-      getStoredValue(STORE_SETUP_KEY),
-      getStoredValue(ACTIVATION_KEY),
-      getStoredValue(LEGACY_ACTIVATION_KEY),
-      getStoredValue(ACTIVATION_MODE_KEY),
-    ]);
-    if (initialSetupDone === "true" || setup === "complete") return false;
-    if (activated !== "true" && legacyValue !== "activated" && mode === null) return false;
-    if (Platform.OS === "web") {
-      const storage = browserStorage();
-      if (!storage) return false;
-      storage.removeItem(ACTIVATION_KEY);
-      storage.removeItem(LEGACY_ACTIVATION_KEY);
-      storage.removeItem(ACTIVATION_MODE_KEY);
-    } else {
-      await AsyncStorage.multiRemove([ACTIVATION_KEY, LEGACY_ACTIVATION_KEY, ACTIVATION_MODE_KEY]);
-    }
-    activationGrantedForCurrentProcess = false;
-    publishLocalActivation(false);
-    return true;
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 export async function markLocalStoreSetupComplete(): Promise<void> {

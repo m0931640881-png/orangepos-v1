@@ -36,19 +36,19 @@ describe("employee number login", () => {
     expect(findEmployeeByLoginNumber(employees, "OWNER-1")).toBeUndefined();
     expect(findEmployeeByLoginNumber(employees, "0003")).toBeUndefined();
   });
-  it("requires a four-digit PIN for owner and manager, but not for ordinary employees", async () => {
+  it("requires the selected employee's own four-digit PIN for every role", async () => {
     const verifier = async (_id: string, pin: string) => pin === "2580";
-    expect(await authorizeEmployeeLogin(employees[0], "", verifier)).toBe(false);
-    expect(await authorizeEmployeeLogin(employees[0], "2580", verifier)).toBe(true);
-    expect(await authorizeEmployeeLogin(employees[1], "2580", verifier)).toBe(true);
-    expect(await authorizeEmployeeLogin(employees[2], "", verifier)).toBe(true);
-    expect(await authorizeEmployeeLogin(employees[3], "", verifier)).toBe(true);
+    for (const employee of employees.slice(0, 4)) {
+      expect(await authorizeEmployeeLogin(employee, "", verifier)).toBe(false);
+      expect(await authorizeEmployeeLogin(employee, "25a0", verifier)).toBe(false);
+      expect(await authorizeEmployeeLogin(employee, "2580", verifier)).toBe(true);
+    }
   });
-  it("rejects a missing, malformed, or incorrect administrator PIN", async () => {
+  it("rejects a missing, malformed, or incorrect employee PIN", async () => {
     const verifier = async (_id: string, pin: string) => pin === "2580";
-    expect(await authorizeEmployeeLogin(employees[1], "", verifier)).toBe(false);
-    expect(await authorizeEmployeeLogin(employees[1], "25a0", verifier)).toBe(false);
-    expect(await authorizeEmployeeLogin(employees[1], "0000", verifier)).toBe(false);
+    expect(await authorizeEmployeeLogin(employees[2], "", verifier)).toBe(false);
+    expect(await authorizeEmployeeLogin(employees[2], "25a0", verifier)).toBe(false);
+    expect(await authorizeEmployeeLogin(employees[2], "0000", verifier)).toBe(false);
   });
   it("includes both owner and manager for clock-in while excluding inactive staff", () => {
     expect(getAttendanceRoster(employees).map((employee) => employee.id)).toEqual(["owner-1", "manager-1", "cashier-1", "viewer-1"]);

@@ -58,25 +58,28 @@ describe("Android 啟動錯誤保護", () => {
     expect(storeGate).toContain("subscribeLocalActivation");
   });
 
-  it("授權成功後本次直入 POS；PIN 未設定的冷啟動重驗授權，PIN 完成後進 PIN gate", () => {
+  it("一次授權永久保存；首次進入需設定店主 PIN，完成後進員工 PIN gate", () => {
     expect(licenseGate).toContain("await saveLocalActivation(machineCode)");
     expect(licenseGate).toContain("輸入本機授權碼以啟用 OrangePOS。");
     expect(licenseGate).not.toContain("PIN 設定");
     expect(licenseGate).toContain("if (active === true) return <>{children}</>");
-    expect(employeeGate).toContain("hasPendingActivationSession()");
-    expect(employeeGate).toContain("授權完成，正在開啟點餐畫面…");
-    expect(employeeGate).toContain("const initialSetup = setupDone !== true && !pendingActivation");
+    expect(employeeGate).not.toContain("hasPendingActivationSession");
+    expect(employeeGate).toContain("const initialSetup = setupDone !== true");
     expect(employeeGate).toContain("await markInitialSetupDone()");
     expect(employeeGate).toContain("readInitialSetupDone()");
     expect(employeeGate).toContain("const ownerSetup = !initialSetup && !!owner && ownerCredentialState === \"missing\"");
+    expect(employeeGate).toContain("activeEmployees.map");
+    expect(employeeGate).toContain("verifyEmployeePin");
+    expect(employeeGate).not.toContain("isEngineerMasterCode");
+    expect(employeeGate).toContain("觸控數字鍵盤（不叫出系統鍵盤）");
     expect(posEntry).toContain("if ((!loggedInEmployeeId || (data !== null && !currentEmployee)) && !temporaryLocalSession)");
   });
 
   it("交接班只清除當前登入 session，不刪授權狀態、員工名冊或 PIN 憑證", () => {
     const handover = posEntry.match(/const handleHandoverComplete = \(\) => \{([\s\S]*?)\n  \};/)?.[1] ?? "";
     expect(handover).toContain("hasLocalSessionRef.current = false");
-    expect(handover).toContain("await clearTemporaryLocalActivation()");
     expect(handover).toContain("setLoggedInEmployeeId(null)");
+    expect(handover).not.toContain("clearTemporaryLocalActivation");
     expect(handover).not.toMatch(/AsyncStorage\.(?:clear|removeItem)|removeEmployeeCredential|setEmployeePin/);
   });
 });

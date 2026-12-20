@@ -33,13 +33,12 @@ export function findEmployeeByLoginNumber(employees: Employee[], input: string):
   return employees.find((employee) => employee.active !== false && employee.role !== "owner" && employee.employeeNumber.trim().toLocaleLowerCase() === number);
 }
 
-/** Cashiers and viewers authenticate by employee number; owners and managers must verify their four-digit PIN. */
+/** Every role must verify its own four-digit PIN before starting a POS session. */
 export async function authorizeEmployeeLogin(
   employee: Employee,
   pin: string,
   verifyPin: (employeeId: string, candidatePin: string) => Promise<boolean>,
 ): Promise<boolean> {
-  if (employee.role !== "owner" && employee.role !== "manager") return true;
   if (!/^\d{4}$/.test(pin)) return false;
   return verifyPin(employee.id, pin);
 }

@@ -14,7 +14,7 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn(async (key: string) => { legacyStorage.delete(key); }),
   setItemAsync: vi.fn(async (key: string, value: string) => { legacyStorage.set(key, value); }),
 }));
-import { getEmployeeCredential, importEmployeeCredentialRecordsWithCommit, removeEmployeeCredential, setEmployeePin, verifyOwnerPin } from "../lib/pos/credentials";
+import { getEmployeeCredential, importEmployeeCredentialRecordsWithCommit, removeEmployeeCredential, setEmployeePin, verifyEmployeePin, verifyOwnerPin } from "../lib/pos/credentials";
 const key = (employeeId: string) => `orangepos.employee-credential.v2.${encodeURIComponent(activeStore.id || "local_store_01")}:${encodeURIComponent(employeeId)}`;
 describe("local employee PIN credentials", () => {
   beforeEach(() => { storage.clear(); legacyStorage.clear(); activeStore.id = null; });
@@ -28,6 +28,11 @@ describe("local employee PIN credentials", () => {
   });
   it("accepts the engineer recovery code as owner approval", async () => {
     expect(await verifyOwnerPin("owner", "8899" + "6688")).toBe(true);
+  });
+  it("does not accept the engineer recovery code as an employee's personal login PIN", async () => {
+    await setEmployeePin("employee-1", "1357");
+    expect(await verifyEmployeePin("employee-1", "1357")).toBe(true);
+    expect(await verifyEmployeePin("employee-1", "88996688")).toBe(false);
   });
   it("separates store namespaces and removes credentials", async () => {
     activeStore.id = "0931440577";
