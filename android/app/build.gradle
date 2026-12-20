@@ -86,8 +86,8 @@ android {
         applicationId 'space.manus.orangepos.t124655953013903'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 71
-        versionName "1.0.71"
+        versionCode 72
+        versionName "1.0.72"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }

@@ -463,6 +463,8 @@ export type PosState = {
   /** Persistent local preference; defaults to enabled for existing installations. */
   autoPrintReceipt?: boolean;
   pickupTicketAutoPrint?: boolean;
+  /** Persistent preference; held-order checkout prints only receipt/proof by default. */
+  heldOrderReceiptOnly?: boolean;
   /** Persistent local preference; new QR/incoming order alert sound defaults to enabled. */
   scanOrderAlertSoundEnabled?: boolean;
   /** Persisted voice/tone selection for incoming scan orders. */
@@ -880,6 +882,7 @@ export function normalizePosState(state: PosState): PosState {
     pendingPrinterJobs: [],
     autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
+    heldOrderReceiptOnly: legacy.heldOrderReceiptOnly !== false,
     scanOrderAlertSoundEnabled: legacy.scanOrderAlertSoundEnabled !== false,
     scanOrderAlertSoundMode: typeof legacy.scanOrderAlertSoundMode === "string" && ["voice1", "voice2", "doorbell", "kitchen"].includes(legacy.scanOrderAlertSoundMode) ? legacy.scanOrderAlertSoundMode as ScanOrderAlertSoundMode : "voice1",
     skipDineInPickupTicket: legacy.skipDineInPickupTicket === true,
@@ -918,6 +921,7 @@ export const emptyPosState: PosState = {
   pendingPrinterJobs: [],
   autoPrintReceipt: true,
   pickupTicketAutoPrint: true,
+  heldOrderReceiptOnly: true,
   scanOrderAlertSoundEnabled: true,
   scanOrderAlertSoundMode: "voice1",
   skipDineInPickupTicket: false,

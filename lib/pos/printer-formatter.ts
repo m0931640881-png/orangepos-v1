@@ -608,7 +608,10 @@ function formatEscPos(job: PrinterBatchJob): string {
     }
     if (visibility.receipt.paymentSummary) {
       if (job.order.p2pOrder) line("線上訂單", "left", "standard");
-      else if (job.order.precheckout) line("付款：尚未結帳", "left", "standard");
+      else if (job.order.precheckout) {
+        line("", "left", "standard");
+        line("付款：尚未結帳", "center", "doubleWidthHeight", true);
+      }
       else summaryLine(`實收：${Math.round(job.order.received) * (job.isReversal ? -1 : 1)}`, `找零：${Math.round(job.order.change) * (job.isReversal ? -1 : 1)}`, "paymentSummary");
     }
     if (visibility.receipt.note && note) {

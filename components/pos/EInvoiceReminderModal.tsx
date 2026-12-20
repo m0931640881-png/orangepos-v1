@@ -42,7 +42,7 @@ export function EInvoiceReminderModal({ visible, provider, cause, remainingCount
         </FeedbackPressable>
         <View style={styles.actions}>
           <FeedbackPressable accessibilityRole="button" onPress={onDismissToday} style={styles.secondaryButton}>
-            <Text style={styles.secondaryText}>今日不再提醒</Text>
+            <Text style={styles.secondaryText}>知道了／關閉</Text>
           </FeedbackPressable>
           <FeedbackPressable accessibilityRole="button" onPress={onCompleted} style={styles.completeButton}>
             <Text style={styles.completeText}>我已完成取號／增配（暫停提醒）</Text>

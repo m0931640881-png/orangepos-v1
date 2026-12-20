@@ -58,6 +58,8 @@ type Props = {
   skipDineInPickupTicket?: boolean;
   skipDineInProductLabels?: boolean;
   autoOpenCashDrawer?: boolean;
+  heldOrderReceiptOnly?: boolean;
+  onSaveHeldOrderReceiptOnly: (enabled: boolean) => Promise<void>;
   onSaveAutoOpenCashDrawer: (enabled: boolean) => Promise<void>;
   onSaveDineInPrintSettings: (skipPickupTicket: boolean, skipProductLabels: boolean) => Promise<void>;
   onSavePickupTicketSettings: (enabled: boolean, printerId: string) => Promise<void>;
@@ -278,6 +280,8 @@ export function PrinterManagement({
   skipDineInPickupTicket: skipDineInPickupTicketProp,
   skipDineInProductLabels: skipDineInProductLabelsProp,
   autoOpenCashDrawer: autoOpenCashDrawerProp,
+  heldOrderReceiptOnly,
+  onSaveHeldOrderReceiptOnly,
   onSaveAutoOpenCashDrawer,
   onSaveDineInPrintSettings,
   onSavePickupTicketSettings,
@@ -1254,6 +1258,10 @@ export function PrinterManagement({
             trackColor={{ false: C.line, true: "#F7B69E" }}
             thumbColor={pickupTicketEnabled ? C.orange : "#F4F3F1"}
           />
+        </View>
+        <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>掛單取單收銀時僅列印收據（不印叫號單與廚房單）</Text>
+          <Switch accessibilityRole="switch" accessibilityLabel="掛單取單收銀時僅列印收據（不印叫號單與廚房單）" value={heldOrderReceiptOnly !== false} disabled={busy} onValueChange={(enabled) => void onSaveHeldOrderReceiptOnly(enabled)} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={heldOrderReceiptOnly !== false ? C.orange : "#F4F3F1"} />
         </View>
         <View style={{ minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <Text style={{ flex: 1, color: C.ink, fontSize: 11, fontWeight: "800" }}>內用不出牌號（內用免印叫號單）</Text>
