@@ -68,11 +68,23 @@ jobs:
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease
 
+      - name: Name APK with version and Taiwan timestamp
+        shell: bash
+        run: |
+          set -euo pipefail
+          timestamp="$(TZ=Asia/Taipei date +'%Y%m%d-%H%M')"
+          apk_name="OrangePOS-v1.0.71-${timestamp}.apk"
+          apk_path="android/app/build/outputs/apk/release/${apk_name}"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk_path"
+          echo "APK_PATH=$apk_path" >> "$GITHUB_ENV"
+          echo "APK_NAME=$apk_name" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=OrangePOS-v1.0.71-${timestamp}" >> "$GITHUB_ENV"
+
       - name: Verify APK bundle and signature
         shell: bash
         run: |
           set -euo pipefail
-          apk=android/app/build/outputs/apk/release/app-release.apk
+          apk="$APK_PATH"
           test -s "$apk"
           bundle_bytes=$(unzip -p "$apk" assets/index.android.bundle | wc -c)
           test "$bundle_bytes" -gt 1000000
@@ -83,8 +95,8 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: OrangePOS-v1.0.52-release
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
           retention-days: 90
 
@@ -98,7 +110,7 @@ jobs:
               per_page: 100,
             });
             const apkArtifacts = artifacts
-              .filter((artifact) => !artifact.expired && /^OrangePOS-v.+-release$/.test(artifact.name))
+              .filter((artifact) => !artifact.expired && /^OrangePOS-v\d+\.\d+\.\d+-\d{8}-\d{4}$/.test(artifact.name))
               .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
             const obsolete = apkArtifacts.slice(3);
             for (const artifact of obsolete) {
