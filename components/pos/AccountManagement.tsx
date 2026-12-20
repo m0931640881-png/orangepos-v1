@@ -13,6 +13,10 @@ const blankProfile: MerchantProfile = { businessName: "", contactName: "", phone
 
 type Props = {
   merchantProfile?: MerchantProfile;
+  storeId?: string | null;
+  menuSyncBusy: boolean;
+  menuSyncNotice: string;
+  onManualMenuSync: () => Promise<void>;
   busy: boolean;
   notice: string;
   onSaveMerchant: (profile: MerchantProfile) => Promise<void>;
@@ -25,7 +29,7 @@ type Props = {
 
 const C = { orange: "#F15A24", orangeDark: "#CE4B1D", ink: "#292724", muted: "#8A8580", line: "#E2DED7", green: "#3B8D65", pale: "#FFF0E8" };
 
-export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchant, onUsbBackup, onScanUsbRestore, onManualUsbRestore, ownerConfigured, onConfigureOwner }: Props) {
+export function AccountManagement({ merchantProfile, storeId, menuSyncBusy, menuSyncNotice, onManualMenuSync, busy, notice, onSaveMerchant, onUsbBackup, onScanUsbRestore, onManualUsbRestore, ownerConfigured, onConfigureOwner }: Props) {
   const [draft, setDraft] = useState<MerchantProfile>(merchantProfile ?? blankProfile);
   const [previousMerchantProfile, setPreviousMerchantProfile] = useState(merchantProfile);
   const [saving, setSaving] = useState(false);
@@ -144,6 +148,13 @@ export function AccountManagement({ merchantProfile, busy, notice, onSaveMerchan
       <FeedbackPressable disabled={saving} onPress={() => void saveProfile()} style={[styles.primaryButton, saving && styles.disabled]}><Text style={styles.primaryText}>{saving ? "保存中…" : "保存商家資料"}</Text></FeedbackPressable>
       {!ownerConfigured && <View style={styles.ownerSetup}><Text style={styles.title}>店主登入</Text><Field label="店主姓名" value={ownerName} onChange={setOwnerName} placeholder="店主姓名" /><Field label="店主 PIN（4 位數）" value={ownerPin} onChange={(value) => setOwnerPin(value.replace(/\D/g, "").slice(0, 4))} placeholder="4 位數 PIN" keyboardType="numeric" secureTextEntry maxLength={4} /><FeedbackPressable disabled={ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)} onPress={() => void configureOwner()} style={[styles.primaryButton, (ownerSaving || !ownerName.trim() || !/^\d{4}$/.test(ownerPin)) && styles.disabled]}><Text style={styles.primaryText}>{ownerSaving ? "保存中…" : "保存店主登入"}</Text></FeedbackPressable></View>}
       {!!localNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{localNotice}</Text>}
+    </View>
+
+    <View style={styles.section}>
+      <View style={styles.sectionHeader}><View style={[styles.icon, styles.backupIcon]}><Text style={[styles.iconText, { color: C.green }]}>ID</Text></View><View style={{ flex: 1 }}><Text style={styles.title}>總部／小助手菜單同步</Text><Text style={styles.caption}>此 storeId 由目前商家登入資料保存，主機、總部與小助手需使用相同識別碼。</Text></View></View>
+      <Text selectable style={styles.backupBindingStatus}>目前 storeId：{storeId?.trim() || "尚未登入雲端商家帳號"}</Text>
+      <FeedbackPressable disabled={!storeId || menuSyncBusy} onPress={() => void onManualMenuSync()} style={[styles.secondaryButton, (!storeId || menuSyncBusy) && styles.disabled]}><Text style={styles.secondaryText}>{menuSyncBusy ? "正在比較並同步菜單…" : "手動同步菜單"}</Text></FeedbackPressable>
+      {!!menuSyncNotice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{menuSyncNotice}</Text>}
     </View>
 
     <View style={styles.section}>

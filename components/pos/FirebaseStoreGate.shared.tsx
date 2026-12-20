@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
 import { Alert, Modal, Platform, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { createLocalStoreRegistration, bindVerifiedStoreDevice, connectStorePresence, firebaseConnectionErrorMessage, listenFirebaseConnectivity, listenStoreMenu, readStoreAccountStatus, removeStoreMenu, setFirebaseCustomerOrdering, setStoreOpen, syncStoreRegistration, writeStoreMenu, verifyStoreAccount, type FirebaseSharedMenu, type FirebaseStoreRecord } from "@/lib/pos/firebase-realtime";
-import { clearCloudflareAccessToken } from "@/lib/pos/cloudflare-session";
+import { clearCloudflareAccessToken, readCloudflareAccessToken } from "@/lib/pos/cloudflare-session";
 import { getOrCreateDeviceId } from "@/lib/pos/device-id";
 import { withTimeout } from "@/lib/pos/timeout";
 import { clearLocalFirebaseStoreInfo, clearPendingMenuSync, clearPendingStoreLogin, queueStoreRegistration, readLocalFirebaseStoreInfo, readPendingMenuSync, readPendingStoreLogin, readPendingStoreRegistrations, readStoreMenuCache, removePendingStoreRegistration, removeStoreMenuCache, saveLocalFirebaseStoreInfo, savePendingMenuSync, savePendingStoreLogin, saveStoreMenuCache, type LocalFirebaseStoreInfo, type PendingStoreLogin, type PendingStoreRegistration } from "@/lib/pos/firebase-store-session";
@@ -14,6 +14,7 @@ import { getMachineCode } from "@/lib/pos/machine-code";
 import type { PosState } from "@/lib/pos/types";
 import { isExternalRoute } from "@/lib/pos/browser-route";
 import { AppNumericInput } from "@/components/pos/AppNumericInput";
+import { postProductionMenu } from "@/lib/pos/production-cloud-sync";
 
 const LOGIN_KEY = "orangepos-firebase-store-session";
 const DB_URL = "https://orange-pos-1b2e5-default-rtdb.firebaseio.com";
@@ -152,6 +153,9 @@ export function FirebaseStoreGate({ children }: { children: ReactNode }) {
       if (!isSessionRevisionCurrent(revision)) return;
       await pendingWrite;
       await saveLocalState(state, { shouldCommit: () => isSessionRevisionCurrent(revision) });
+      void readCloudflareAccessToken().then((token) => postProductionMenu(storeId, localMenu, { token })).catch((error) => {
+        console.warn("正式網域菜單背景同步失敗；本機菜單與既有同步佇列維持不變：", error);
+      });
       await saveStoreMenuCache(storeId, localMenu);
       if (!cloudRef.current || !sessionVerified) {
         setNotice("菜單已保存本機；目前離線，恢復連線後會自動同步。");
