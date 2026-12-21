@@ -17,6 +17,7 @@ import { buildHandoverProductSales, getRecentHandoverDateKeys, localDateKey, pru
 import { summarizeHandoverPayments } from "@/lib/pos/handover-payment-totals";
 import { sendHandoverReportPair } from "@/lib/pos/handover-print";
 import { buildInvoiceHandoverReminderLines, getEffectiveInvoiceRemainingCount, type EInvoiceReminderSettings } from "@/lib/pos/einvoice-reminders";
+import { exportDailyReportSync } from "@/lib/pos/daily-report-sync";
 import { DateTimeWheelInput } from "@/components/pos/DateTimeWheelInput";
 
 const C = {
@@ -705,6 +706,7 @@ export function HandoverReport({ handoverRecords, emailGroups, printerProfiles =
       }
       setHandoverChoiceOpen(false);
       void printSettlementReport(shiftPrintData, "both").catch((error) => setNotice(`交班已保存；背景列印失敗：${error instanceof Error ? error.message : "未知錯誤"}`));
+      void exportDailyReportSync(recordedDate).catch((error) => console.warn("交班已完成；daily_report_sync.json 背景匯出失敗：", error));
       onHandoverComplete?.();
       const invalidResult = invalid.length ? `忽略格式不正確的 Email：${invalid.join("、")}。` : "";
       if (invalidResult) setNotice(invalidResult);
