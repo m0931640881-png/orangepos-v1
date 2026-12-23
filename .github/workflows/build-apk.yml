@@ -73,12 +73,12 @@ jobs:
         run: |
           set -euo pipefail
           timestamp="$(TZ=Asia/Taipei date +'%Y%m%d-%H%M')"
-          apk_name="OrangePOS-v1.0.79-${timestamp}.apk"
+          apk_name="OrangePOS-v1.0.80-${timestamp}.apk"
           apk_path="android/app/build/outputs/apk/release/${apk_name}"
           cp android/app/build/outputs/apk/release/app-release.apk "$apk_path"
           echo "APK_PATH=$apk_path" >> "$GITHUB_ENV"
           echo "APK_NAME=$apk_name" >> "$GITHUB_ENV"
-          echo "ARTIFACT_NAME=OrangePOS-v1.0.79-${timestamp}" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=OrangePOS-v1.0.80-${timestamp}" >> "$GITHUB_ENV"
 
       - name: Verify APK bundle and signature
         shell: bash

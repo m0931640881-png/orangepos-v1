@@ -370,7 +370,7 @@ export type PrinterProfile = {
   temporaryDelegateToId?: string;
 };
 
-export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "unitPrice" | "quantity" | "choices" | "gifted" | "baseUnitPrice"> & { categoryName?: string };
+export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "unitPrice" | "quantity" | "choices" | "gifted" | "baseUnitPrice"> & { categoryName?: string; note?: string };
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;

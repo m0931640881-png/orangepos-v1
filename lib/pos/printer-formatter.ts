@@ -16,6 +16,7 @@ import { Converter } from "opencc-js";
 import { buildCode39Segments } from "./einvoice-print";
 import { buildInvoiceBarcodeString, formatTaiwanInvoicePeriod } from "./einvoice-proof";
 import QRCode from "qrcode";
+import type { PrintTemplateField, PrintTicketTemplate } from "./print-template-cache";
 
 const toSimplifiedChinese = Converter({ from: "tw", to: "cn" });
 
@@ -443,12 +444,12 @@ export function formatPickupTicketPayload(job: PrinterBatchJob): string {
     ...wrapped(`時間：${formatTime(job.order.createdAt)}`, "center", fontSize),
     line("-".repeat(columns), "center", "standard"),
     ...wrapped("請留意叫號取餐，謝謝光臨！", "center", fontSize),
-    "\x1b2\x1bd\x04\x1dV\x42\x00",
+    "\x1b2\x1bd\x06\x1dV\x42\x00",
   ];
   return body.join("");
 }
 
-function formatEscPos(job: PrinterBatchJob): string {
+function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplate): string {
   if (job.ticketType === "pickup-ticket") return formatPickupTicketPayload(job);
   const profile = job.profile;
   const columns = profile.paperWidth === 58 ? 32 : 42;
@@ -532,19 +533,11 @@ function formatEscPos(job: PrinterBatchJob): string {
   }
 
   if (isReceipt) {
-    if (visibility.receipt.storeName) {
-      rowLine("receipt", "storeName", title, titleSize, "center");
-    }
-    if (visibility.receipt.orderContext) rowLine("receipt", "orderContext", formatReceiptContext(job), "doubleHeight", "center");
-    if (visibility.receipt.source) rowLine("receipt", "source", `訂單來源：${sourceLabel}`);
-    if (visibility.receipt.time) line(`時間：${formatTime(job.order.createdAt)}`, "left", "standard");
-    const invoiceReceipt = job.order.invoiceReceipt;
-    if (visibility.receipt.phone && (job.order.mode === "電話" || job.order.p2pOrder) && phone) rowLine("receipt", "phone", `電話：${phone}`);
-    if (job.order.p2pOrder && job.order.customerName) line(`取餐人：${cleanText(job.order.customerName)}`);
-    if (job.order.p2pOrder && job.order.pickupTime) line(`預計取餐：${cleanText(job.order.pickupTime)}`);
-    if (job.order.p2pOrder && job.order.paymentInfo) line(`付款方式：${cleanText(job.order.paymentInfo)}`);
-    if (visibility.receipt.divider) dividerLine();
-
+    const fields = receiptTemplate?.fields;
+    const rows = receiptTemplate?.rows.length
+      ? receiptTemplate.rows
+      : ["storeName", "orderContext", "source", "time", "phone", "customerName", "pickupTime", "paymentInfo", "divider", "items", "divider", "amountDue", "totalQuantity", "received", "change", "paymentStatus", "note", "invoiceNumber", "carrierCode", "donationCode", "buyerTaxId", "footerFreeText"];
+    const templateVisible = (field: PrintTemplateField) => fields?.[field] !== false;
     const columnPreset = fontSizes.receipt.header;
     const columnPositions = columnOffsets[columnPreset];
     const receiptInsetCells = Math.max(1, Math.round(columns * 5 / (profile.paperWidth === 58 ? 58 : 80)));
@@ -554,8 +547,7 @@ function formatEscPos(job: PrinterBatchJob): string {
       Math.floor(columns / horizontalScale(size)) - 1,
       Math.round((columnPositions.itemName + margin + 2) * horizontalScale(columnPreset) / horizontalScale(size)),
     ));
-    const customizationSize = fontSizes.receipt.choices;
-    const summaryLeftPhysical = customizationStart(customizationSize) * horizontalScale(customizationSize);
+    const summaryLeftPhysical = customizationStart(fontSizes.receipt.choices) * horizontalScale(fontSizes.receipt.choices);
     const summaryLine = (left: string, right: string, key: "amountSummary" | "paymentSummary") => {
       const rightText = cleanText(right);
       const delimiterAt = rightText.lastIndexOf("：");
@@ -568,76 +560,149 @@ function formatEscPos(job: PrinterBatchJob): string {
         const valueStart = Math.min(summaryColumns - 1, Math.floor(quantityValuePhysicalStart / scale));
         const rightStart = Math.max(0, valueStart - displayWidth(rightPrefix));
         const leftCapacity = Math.max(0, rightStart - leftStart - 1);
-        return {
-          size,
-          leftStart,
-          rightStart,
-          leftCapacity,
-          rightCapacity: Math.max(1, summaryColumns - rightStart),
-          fits: leftCapacity >= displayWidth(cleanText(left)),
-        };
+        return { size, leftStart, rightStart, leftCapacity, rightCapacity: Math.max(1, summaryColumns - rightStart), fits: leftCapacity >= displayWidth(cleanText(left)) };
       };
-      let layout = layoutFor(fontSizes.receipt[key]);
-      if (!layout.fits && horizontalScale(layout.size) > 1) layout = layoutFor("doubleHeight");
+      const layout = layoutFor("doubleHeight");
       const fittedLeft = fitColumns(cleanText(left), layout.leftCapacity);
       const fittedRight = fitColumns(rightText, layout.rightCapacity);
       const text = `${" ".repeat(layout.leftStart)}${fittedLeft}${" ".repeat(Math.max(1, layout.rightStart - layout.leftStart - displayWidth(fittedLeft)))}${fittedRight}`;
-      lines.push(lineSpacingCommand(layout.size), `${ESC}a\x00`, scaledLine(text, layout.size, fontWeights.receipt[key] === "bold"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+      lines.push(lineSpacingCommand(layout.size), `${ESC}a\x00`, scaledLine(text, layout.size, true), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
     };
-    if (visibility.receipt.header) {
-      const size = fontSizes.receipt.header;
-      rowLine("receipt", "header", positionedRow("商品名稱", "數量", "小計", size)[0] ?? "", size, "left", undefined, 0, true);
-    }
-    if (visibility.receipt.divider) dividerLine();
-
-    for (const item of groupReceiptLinesByCategory(job.lines)) {
-      if (!visibility.receipt.items) continue;
-      const amount = Math.round(receiptLineTotal(item)) * (job.isReversal ? -1 : 1);
-      const configuredSize = fontSizes.receipt.items ?? itemSize;
-      const categoryPrefix = job.profile.showCategoryPrefix && item.categoryName?.trim()
-        ? `[${cleanText(item.categoryName)}] `
-        : "";
-      const itemName = `${categoryPrefix}${item.name}`;
-      const choiceSize = fontSizes.receipt.choices;
-      const choiceStart = customizationStart(choiceSize);
-      const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(choiceSize)) - choiceStart);
-      const choiceRows = visibility.receipt.choices ? formatChoiceRows(item.choices, true, choiceWidth) : [];
-      for (const row of positionedRow(itemName, String(item.quantity), String(amount), configuredSize))
-        rowLine("receipt", "items", row, configuredSize, "left", undefined, 0, true, choiceRows.length > 0);
-      for (const row of choiceRows)
-        rowLine("receipt", "choices", `${" ".repeat(choiceStart)}${row.replace(/^ {2}/, "")}`, choiceSize, "left", undefined, 0, true);
-    }
-
-    if (visibility.receipt.divider) dividerLine();
-    const totalCount = job.lines.reduce((sum, item) => sum + item.quantity, 0);
-    if (visibility.receipt.amountSummary) {
-      if ((job.order.discountAmount ?? 0) > 0) {
+    const renderItems = () => {
+      if (!visibility.receipt.items || !templateVisible("items")) return;
+      if (visibility.receipt.header) {
+        const size = fontSizes.receipt.header;
+        rowLine("receipt", "header", positionedRow("商品名稱", "數量", "小計", size)[0] ?? "", size, "left", undefined, 0, true);
+        if (visibility.receipt.divider) dividerLine();
+      }
+      for (const item of groupReceiptLinesByCategory(job.lines)) {
+        const amount = Math.round(receiptLineTotal(item)) * (job.isReversal ? -1 : 1);
+        const configuredSize = fontSizes.receipt.items;
+        const categoryPrefix = job.profile.showCategoryPrefix && item.categoryName?.trim() ? `[${cleanText(item.categoryName)}] ` : "";
+        const choiceSize = fontSizes.receipt.choices;
+        const choiceStart = customizationStart(choiceSize);
+        const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(choiceSize)) - choiceStart);
+        const choiceRows = visibility.receipt.choices && templateVisible("choices") ? formatChoiceRows(item.choices, true, choiceWidth) : [];
+        for (const row of positionedRow(`${categoryPrefix}${item.name}`, String(item.quantity), String(amount), configuredSize))
+          rowLine("receipt", "items", row, configuredSize, "left", undefined, 0, true, choiceRows.length > 0);
+        for (const row of choiceRows)
+          rowLine("receipt", "choices", `${" ".repeat(choiceStart)}${row.replace(/^ {2}/, "")}`, choiceSize, "left", undefined, 0, true);
+        if (item.note?.trim() && templateVisible("note") && visibility.receipt.note) {
+          const size = fontSizes.receipt.note;
+          const noteStart = customizationStart(size);
+          const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - noteStart);
+          for (const noteRow of wrapColumns(`備註：${cleanText(item.note)}`, noteColumns)) rowLine("receipt", "note", `${" ".repeat(noteStart)}${noteRow}`, size, "left", undefined, 0, true);
+        }
+      }
+    };
+    let amountSummaryRendered = false;
+    let paymentSummaryRendered = false;
+    const renderAmountSummary = () => {
+      if (amountSummaryRendered) return;
+      amountSummaryRendered = true;
+      if (!visibility.receipt.amountSummary) return;
+      const showAmount = templateVisible("amountDue") && rows.includes("amountDue");
+      const showQuantity = templateVisible("totalQuantity") && rows.includes("totalQuantity");
+      if (!showAmount && !showQuantity) return;
+      if (showAmount && (job.order.discountAmount ?? 0) > 0) {
         const discountLine = `原價 ${Math.round(job.order.subtotal ?? (job.order.totalAmount + (job.order.discountAmount ?? 0)))} 折讓 -${Math.round(job.order.discountAmount ?? 0)}`;
         rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : width), "standard");
       }
-      summaryLine(`應收：${Math.round(job.order.totalAmount) * (job.isReversal ? -1 : 1)}`, `總數：${totalCount}`, "amountSummary");
-    }
-    if (visibility.receipt.paymentSummary) {
+      summaryLine(showAmount ? `應收：${Math.round(job.order.totalAmount) * (job.isReversal ? -1 : 1)}` : "", showQuantity ? `總數：${job.lines.reduce((sum, item) => sum + item.quantity, 0)}` : "", "amountSummary");
+    };
+    const renderPaymentSummary = () => {
+      if (paymentSummaryRendered) return;
+      paymentSummaryRendered = true;
+      if (!visibility.receipt.paymentSummary) return;
+      if (job.order.precheckout) return;
+      const showReceived = templateVisible("received") && rows.includes("received");
+      const showChange = templateVisible("change") && rows.includes("change");
+      if (!showReceived && !showChange) return;
       if (job.order.p2pOrder) line("線上訂單", "left", "standard");
-      else if (job.order.precheckout) {
-        line("", "left", "standard");
-        line("付款：尚未結帳", "center", "doubleWidthHeight", true);
+      else summaryLine(showReceived ? `實收：${Math.round(job.order.received) * (job.isReversal ? -1 : 1)}` : "", showChange ? `找零：${Math.round(job.order.change) * (job.isReversal ? -1 : 1)}` : "", "paymentSummary");
+    };
+    const invoiceReceipt = job.order.invoiceReceipt;
+    for (const key of rows) {
+      switch (key) {
+        case "storeName":
+          if (visibility.receipt.storeName && templateVisible("storeName")) rowLine("receipt", "storeName", title, "doubleWidthHeight", "center");
+          break;
+        case "orderContext":
+          if (visibility.receipt.orderContext && templateVisible("orderContext")) {
+            const remotePickup = remotePickupLabel(job);
+            if (remotePickup) {
+              line(cleanText(job.order.mode), "center", "doubleHeight", true);
+              line(remotePickup, "center", "doubleHeight", true);
+            } else rowLine("receipt", "orderContext", formatReceiptContext(job), "doubleWidthHeight", "center");
+          }
+          break;
+        case "source":
+          if (visibility.receipt.source && templateVisible("source") && sourceLabel) rowLine("receipt", "source", `訂單來源：${sourceLabel}`);
+          break;
+        case "time":
+          if (visibility.receipt.time && templateVisible("time")) line(`時間：${formatTime(job.order.createdAt)}`, "left", "standard");
+          break;
+        case "phone":
+          if (visibility.receipt.phone && templateVisible("phone") && (job.order.mode === "電話" || job.order.p2pOrder) && phone) rowLine("receipt", "phone", `電話：${phone}`);
+          break;
+        case "customerName":
+          if (templateVisible("customerName") && job.order.customerName) line(`取餐人：${cleanText(job.order.customerName)}`);
+          break;
+        case "pickupTime":
+          if (templateVisible("pickupTime") && job.order.pickupTime) line(`預計取餐：${cleanText(job.order.pickupTime)}`);
+          break;
+        case "paymentInfo":
+          if (templateVisible("paymentInfo") && job.order.p2pOrder && job.order.paymentInfo) line(`付款方式：${cleanText(job.order.paymentInfo)}`);
+          break;
+        case "tableName":
+          if (templateVisible("tableName") && job.order.tableName) line(`桌號：${cleanText(job.order.tableName)}`);
+          break;
+        case "divider":
+          if (visibility.receipt.divider) dividerLine();
+          break;
+        case "items":
+          renderItems();
+          break;
+        case "amountDue":
+        case "totalQuantity":
+          renderAmountSummary();
+          break;
+        case "received":
+        case "change":
+          renderPaymentSummary();
+          break;
+        case "paymentStatus":
+          if (templateVisible("paymentStatus") && job.order.precheckout) line("付款：尚未結帳", "center", "doubleWidthHeight", true);
+          break;
+        case "note":
+          if (visibility.receipt.note && templateVisible("note") && note) {
+            const size = fontSizes.receipt.note;
+            const noteStart = customizationStart(size);
+            const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - noteStart);
+            for (const noteRow of wrapColumns(`整單備註：${note}`, noteColumns)) rowLine("receipt", "note", `${" ".repeat(noteStart)}${noteRow}`, size, "left", undefined, 0, true);
+          }
+          break;
+        case "invoiceNumber":
+          if (templateVisible("invoiceNumber") && invoiceReceipt?.issueStatus === "issued" && invoiceReceipt.invoiceNumber?.trim()) {
+            const number = invoiceReceipt.invoiceNumber.trim().replace(/^([A-Z]{2})(\d{8})$/i, "$1-$2");
+            const rowIndex = rows.indexOf("invoiceNumber");
+            if (rows[rowIndex - 1] !== "divider") dividerLine();
+            line(`電子發票：${number}`, "left", "doubleHeight", true);
+          }
+          break;
+        case "carrierCode":
+          if (templateVisible("carrierCode") && invoiceReceipt?.mode === "carrier" && invoiceReceipt.carrierCode?.trim()) line(`載具：${invoiceReceipt.carrierCode.trim()}`);
+          break;
+        case "donationCode":
+          if (templateVisible("donationCode") && invoiceReceipt?.mode === "donation" && invoiceReceipt.donationCode?.trim()) line(`捐贈碼：${invoiceReceipt.donationCode.trim()}`);
+          break;
+        case "buyerTaxId":
+          if (templateVisible("buyerTaxId") && invoiceReceipt?.mode === "business" && invoiceReceipt.buyerTaxId?.trim()) line(`統編：${invoiceReceipt.buyerTaxId.trim()}`);
+          break;
+        case "footerFreeText":
+          if (receiptTemplate?.footerFreeText?.trim()) line(receiptTemplate.footerFreeText.trim(), "center");
+          break;
       }
-      else summaryLine(`實收：${Math.round(job.order.received) * (job.isReversal ? -1 : 1)}`, `找零：${Math.round(job.order.change) * (job.isReversal ? -1 : 1)}`, "paymentSummary");
-    }
-    if (visibility.receipt.note && note) {
-      const size = fontSizes.receipt.note;
-      const noteStart = customizationStart(size);
-      const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - noteStart);
-      for (const row of wrapColumns(`整單備註：${note}`, noteColumns)) rowLine("receipt", "note", `${" ".repeat(noteStart)}${row}`, size, "left", undefined, 0, true);
-    }
-    if (invoiceReceipt?.issueStatus === "issued" && invoiceReceipt.invoiceNumber?.trim()) {
-      const invoiceNumber = invoiceReceipt.invoiceNumber.trim().replace(/^([A-Z]{2})(\d{8})$/i, "$1-$2");
-      dividerLine();
-      line(`電子發票：${invoiceNumber}`, "left", "doubleHeight", true);
-      if (invoiceReceipt.mode === "carrier" && invoiceReceipt.carrierCode?.trim()) line(`載具：${invoiceReceipt.carrierCode.trim()}`, "left", "standard");
-      if (invoiceReceipt.mode === "donation" && invoiceReceipt.donationCode?.trim()) line(`捐贈碼：${invoiceReceipt.donationCode.trim()}`, "left", "standard");
-      if (invoiceReceipt.mode === "business" && invoiceReceipt.buyerTaxId?.trim()) line(`統編：${invoiceReceipt.buyerTaxId.trim()}`, "left", "standard");
     }
   } else {
     const printerName = cleanText(profile.name || "製作單");
@@ -679,7 +744,7 @@ function formatEscPos(job: PrinterBatchJob): string {
     const totalQuantity = job.lines.reduce((sum, item) => sum + Math.max(0, Math.trunc(item.quantity)), 0);
     line(`商品總數：${totalQuantity} 份`, "center", "doubleWidthHeight", true);
   }
-  return `${lines.join("")}${ESC}2\x1b\x64\x04\x1d\x56\x42\x00`;
+  return `${lines.join("")}${ESC}2\x1b\x64\x06\x1d\x56\x42\x00`;
 }
 
 function safeTsplText(value: unknown, maxLength = 160): string {
@@ -912,10 +977,11 @@ function formatTspl(job: PrinterBatchJob, now: Date): string {
 export function formatPrinterJob(
   job: PrinterBatchJob,
   now = new Date(),
+  receiptTemplate?: PrintTicketTemplate,
 ): string {
   if (!job.lines.length && !job.payloadOverride && !job.einvoice) throw new Error("分單後沒有商品，已略過空白出單。");
   if (job.profile.purpose === "einvoice" && !job.einvoice) throw new Error("電子發票機只能列印有效的電子發票證明聯資料。");
-  const payload = job.payloadOverride ?? (job.einvoice ? formatEInvoice(job) : job.profile.mode === "tspl" ? formatTspl(job, now) : formatEscPos(job));
+  const payload = job.payloadOverride ?? (job.einvoice ? formatEInvoice(job) : job.profile.mode === "tspl" ? formatTspl(job, now) : formatEscPos(job, receiptTemplate));
   return job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk"
     ? toSimplifiedChinese(payload)
     : payload;
@@ -937,10 +1003,11 @@ function encodePrinterJobPayload(job: PrinterBatchJob, payload: string): Uint8Ar
 export function formatPrinterJobBytes(
   job: PrinterBatchJob,
   now = new Date(),
+  receiptTemplate?: PrintTicketTemplate,
 ): Uint8Array {
   if (job.einvoice) return formatEInvoiceRawBytes(job);
   if (job.payloadBytesOverride) return job.payloadBytesOverride;
-  return encodePrinterJobPayload(job, formatPrinterJob(job, now));
+  return encodePrinterJobPayload(job, formatPrinterJob(job, now, receiptTemplate));
 }
 
 export function formatEInvoicePrinterJobBytes(job: PrinterBatchJob): Uint8Array {

@@ -84,7 +84,7 @@ describe("共用印表機 formatter", () => {
     expect(itemRow).toContain("   2");
     expect(receipt.split("\n").find((row) => row.includes("應收：310"))).toContain("\x1d!\x00");
     expect(receipt.startsWith("\x1b@\x1c&")).toBe(true);
-    expect(receipt.endsWith("\x1b\x64\x04\x1d\x56\x42\x00")).toBe(true);
+    expect(receipt.endsWith("\x1b\x64\x06\x1d\x56\x42\x00")).toBe(true);
     expect(receipt.match(/\x1d\x56\x42\x00/g)).toHaveLength(1);
     expect(receipt.indexOf("整單備註：少辣")).toBeLessThan(receipt.indexOf("\x1d\x56\x42\x00"));
     expect(receipt).toContain("整單備註：少辣");
@@ -124,7 +124,7 @@ describe("共用印表機 formatter", () => {
     expect(rows.find((row) => row.includes("[贈]滷味拼盤"))).toContain("35");
     expect(receipt).toContain("應收：190");
     expect(receipt.match(/\x1d\x56\x42\x00/g)).toHaveLength(1);
-    expect(receipt.endsWith("\x1b\x64\x04\x1d\x56\x42\x00")).toBe(true);
+    expect(receipt.endsWith("\x1b\x64\x06\x1d\x56\x42\x00")).toBe(true);
   });
 
   it("收據分類前綴開啟時列印 [分類] 品名，關閉時維持乾淨品名", () => {
@@ -595,7 +595,7 @@ describe("共用印表機 formatter", () => {
     expect(receipt).toContain("\x1b@\x1c&\x1b3\x3c");
     expect(receipt).toContain("\x1b3\x20\x1ba\x00");
     expect(receipt).toContain("\x1b3\x20\x1ba\x00");
-    expect(receipt).toMatch(/\x1b2\x1bd\x04\x1dVB\x00$/);
+    expect(receipt).toMatch(/\x1b2\x1bd\x06\x1dVB\x00$/);
 
     const kitchen = formatPrinterJob({
       ...baseJob,
@@ -604,7 +604,7 @@ describe("共用印表機 formatter", () => {
     });
     expect(kitchen).toContain("\x1b3\x20");
     expect(kitchen).toContain("\x1b3\x3c");
-    expect(kitchen).toMatch(/\x1b2\x1bd\x04\x1dVB\x00$/);
+    expect(kitchen).toMatch(/\x1b2\x1bd\x06\x1dVB\x00$/);
   });
 
   it("逐行以 LF 結束、放大行使用足夠行距並在換行後重置 ESC ! 與 GS !", () => {
@@ -663,7 +663,7 @@ describe("共用印表機 formatter", () => {
     expect(kitchen).toContain("鮮奶油");
     expect(kitchen).toContain("商品總數：5 份");
     expect(kitchen).toMatch(/\x1d!\x11\x1bE\x01商品總數：5 份/);
-    expect(kitchen).toMatch(/商品總數：5 份[^]*\x1b\x64\x04\x1d\x56\x42\x00$/);
+    expect(kitchen).toMatch(/商品總數：5 份[^]*\x1b\x64\x06\x1d\x56\x42\x00$/);
   });
 
   it("Big5 完整位元組流保留中文字與 ASCII x 數量，不讓控制碼穿插拆寫", () => {

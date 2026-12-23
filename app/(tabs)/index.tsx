@@ -103,14 +103,13 @@ import { getLanIPv4, isLanOrderServerSupported } from "@/lib/pos/lan-order-serve
 import { isLanOrderBackgroundTaskActive, startLanOrderBackgroundService, startRemoteOrderBackgroundPolling } from "@/lib/pos/lan-order-background";
 import { LAN_ORDER_PORT, type LanOrderServerHandle } from "@/lib/pos/lan-order-server.types";
 import { QrOrderingPanel, type QrOrderingStatus } from "@/components/pos/QrOrderingPanel";
-import { PrintRasterRenderer, type PrintRasterRendererHandle } from "@/components/pos/PrintRasterRenderer";
 import { AuditLogPanel } from "@/components/pos/AuditLogPanel";
 import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettingsModal";
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
 import { buildRemoteMenuSnapshot, EXTERNAL_TEXT_MODIFIER_GROUP_ID, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
 import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingMenuFiles, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
 import { refreshPrintTemplateCache } from "@/lib/pos/print-template-cache";
-import { rasterizePrinterBatchJobs } from "@/lib/pos/print-raster";
+import { materializePrinterBatchJobs } from "@/lib/pos/print-raster";
 import { buildLanMenuSyncSnapshot, parseLanIncomingOrder, parseLanMenuSyncSnapshot, reconcileIncomingHqMenu, reconcileLanMenu, type ParsedLanMenu } from "@/lib/pos/lan-sync-schema";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
 import { composeOrderNote, toggleOrderNoteOption, type OrderNoteSelections } from "@/lib/pos/order-notes";
@@ -142,7 +141,6 @@ export default function HomeScreen() {
   const firebaseSession = useFirebaseStoreSession();
   const firebaseSessionRef = useRef(firebaseSession);
   firebaseSessionRef.current = firebaseSession;
-  const printRasterRendererRef = useRef<PrintRasterRendererHandle | null>(null);
   useEffect(() => { void refreshPrintTemplateCache(); }, []);
   const [firebaseOnlineOrders, setFirebaseOnlineOrders] = useState<FirebaseOnlineOrder[]>([]);
   const remoteOrderImportInFlightRef = useRef(new Set<string>());
@@ -2439,13 +2437,9 @@ export default function HomeScreen() {
         const materializationFailures: PrinterBatchResult[] = [];
         for (const request of requests) {
           try {
-            const rasterized = await rasterizePrinterBatchJobs([request], templates, (document) => {
-              const renderer = printRasterRendererRef.current;
-              if (!renderer) throw new Error("隱藏 raster renderer 尚未就緒。");
-              return renderer.renderToPng(document);
-            }, dataRef.current?.kitchenCutMode ?? "whole-order");
-            for (const materialized of rasterized) parentRequestByJobId.set(materialized.id, request.id);
-            printable.push(...rasterized);
+            const materialized = await materializePrinterBatchJobs([request], templates, dataRef.current?.kitchenCutMode ?? "whole-order");
+            for (const job of materialized) parentRequestByJobId.set(job.id, request.id);
+            printable.push(...materialized);
           } catch (error) {
             materializationFailures.push({ id: request.id, success: false, error: error instanceof Error ? error.toString() : String(error) });
           }
@@ -3234,7 +3228,7 @@ export default function HomeScreen() {
     : managementKind === "tables" ? data?.tables ?? [] : [];
   const selectedManagementIds = selectedManagement.kind === managementKind ? selectedManagement.ids.filter(id => managementIds.includes(id)) : [];
   const managementAllSelected = managementIds.length > 0 && managementIds.every(id => selectedManagementIds.includes(id));
-  return <View style={s.root}><PrintRasterRenderer ref={printRasterRendererRef}/><StatusBar hidden/>{Header()}
+  return <View style={s.root}><StatusBar hidden/>{Header()}
 
     <FeatureAuthorizationModal feature={featureAuthorization} onCancel={cancelFeatureAuthorization} onAuthorized={handleFeatureAuthorized}/>
     {productArrangement&&<View style={s.quickPriceBanner}><View style={{flex:1,minWidth:120}}><Text style={s.quickPriceBannerTitle}>商品排列中</Text><Text style={s.quickPriceBannerText}>{arrangementSelectedId?"已選取商品，請再點目標位置移動；僅限同分類。":"依序點選商品與目標位置調整順序。"}</Text>{!!arrangementNotice&&<Text style={s.quickPriceError}>{arrangementNotice}</Text>}</View><FeedbackPressable accessibilityRole="button" onPress={cancelProductArrangement} disabled={arrangementSaving} style={s.quickPriceCancel}><Text style={s.quickPriceCancelText}>取消</Text></FeedbackPressable><FeedbackPressable accessibilityRole="button" onPress={()=>void saveProductArrangement()} disabled={arrangementSaving||arrangementDraftIds.length===0} style={[s.quickPriceCommit,(arrangementSaving||arrangementDraftIds.length===0)&&{opacity:0.45}]}><Text style={s.quickPriceCommitText}>{arrangementSaving?"保存中…":"保存排列"}</Text></FeedbackPressable></View>}

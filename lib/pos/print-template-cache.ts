@@ -9,8 +9,8 @@ export type PrintTicketType = (typeof PRINT_TICKET_TYPES)[number];
 
 export const PRINT_TEMPLATE_FIELDS = [
   "storeName", "orderContext", "source", "time", "tableName", "pickupTime", "phone",
-  "customerName", "items", "choices", "unitAmount", "amountDue", "totalQuantity",
-  "received", "change", "paymentStatus", "note", "invoiceNumber", "carrierCode",
+  "customerName", "paymentInfo", "items", "choices", "unitAmount", "amountDue", "totalQuantity",
+  "received", "change", "paymentStatus", "note", "invoiceNumber", "carrierCode", "donationCode",
   "buyerTaxId", "footerFreeText", "stationName", "pickupNumber", "cupSequence",
 ] as const;
 export type PrintTemplateField = (typeof PRINT_TEMPLATE_FIELDS)[number];
@@ -50,8 +50,8 @@ type TemplateDocument = {
 } & Record<string, unknown>;
 
 const DEFAULT_ROWS: Record<PrintTicketType, string[]> = {
-  receipt: ["storeName", "orderContext", "source", "time", "phone", "customerName", "pickupTime", "divider", "items", "divider", "amountDue", "totalQuantity", "received", "change", "note", "invoiceNumber", "carrierCode", "buyerTaxId", "footerFreeText"],
-  hold: ["storeName", "orderContext", "source", "time", "phone", "customerName", "pickupTime", "divider", "items", "divider", "amountDue", "paymentStatus", "note", "footerFreeText"],
+  receipt: ["storeName", "orderContext", "source", "time", "phone", "customerName", "pickupTime", "paymentInfo", "divider", "items", "divider", "amountDue", "totalQuantity", "received", "change", "paymentStatus", "note", "invoiceNumber", "carrierCode", "donationCode", "buyerTaxId", "footerFreeText"],
+  hold: ["storeName", "orderContext", "source", "time", "phone", "customerName", "pickupTime", "paymentInfo", "divider", "items", "divider", "amountDue", "paymentStatus", "note", "footerFreeText"],
   kitchen: ["stationName", "source", "orderContext", "time", "phone", "divider", "items", "totalQuantity", "note", "footerFreeText"],
   callNumber: ["storeName", "divider", "pickupNumber", "divider", "amountDue", "time", "footerFreeText"],
   label: ["storeName", "pickupNumber", "items", "unitAmount", "choices", "cupSequence", "footerFreeText"],
