@@ -468,6 +468,8 @@ export type PosState = {
   pickupTicketAutoPrint?: boolean;
   /** Persistent preference; held-order checkout prints only receipt/proof by default. */
   heldOrderReceiptOnly?: boolean;
+  /** Local kitchen cutting fallback; an explicit HQ print-template cutMode takes precedence. */
+  kitchenCutMode?: "whole-order" | "one-item-one-cut";
   /** Persistent local preference; new QR/incoming order alert sound defaults to enabled. */
   scanOrderAlertSoundEnabled?: boolean;
   /** Persistent local preference; red/green scan-order visual alerts default to enabled. */
@@ -897,6 +899,7 @@ export function normalizePosState(state: PosState): PosState {
     autoPrintReceipt: typeof legacy.autoPrintReceipt === "boolean" ? legacy.autoPrintReceipt : true,
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
     heldOrderReceiptOnly: legacy.heldOrderReceiptOnly !== false,
+    kitchenCutMode: ((legacy as Record<string, unknown>).kitchenCutMode === "one-item-one-cut" || (legacy as Record<string, unknown>).kitchenCutMode === "per-item" || (legacy as Record<string, unknown>).kitchenCutMode === "per_item" || (legacy as Record<string, unknown>).kitchenCutMode === "one_per_item") ? "one-item-one-cut" : "whole-order",
     scanOrderAlertSoundEnabled: legacy.scanOrderAlertSoundEnabled !== false,
     scanOrderVisualReminderEnabled: legacy.scanOrderVisualReminderEnabled !== false,
     lanDataTransferEnabled: legacy.lanDataTransferEnabled === true,
@@ -939,6 +942,7 @@ export const emptyPosState: PosState = {
   autoPrintReceipt: true,
   pickupTicketAutoPrint: true,
   heldOrderReceiptOnly: true,
+  kitchenCutMode: "whole-order",
   scanOrderAlertSoundEnabled: true,
   scanOrderVisualReminderEnabled: true,
   lanDataTransferEnabled: false,

@@ -7,6 +7,7 @@ import {
   type EscPosFontSize,
   type PrinterLineVisibility,
   type PrinterBatchJob,
+  type PrinterFontMode,
   type TsplFontScale,
 } from "./types";
 import { encodeBig5 } from "./big5-codec";
@@ -921,10 +922,15 @@ export function formatPrinterJob(
 }
 
 /** Encode the complete command stream once; ESC/POS controls remain in-order ASCII bytes. */
+export function encodePrinterPayloadForProfile(mode: PrinterBatchJob["profile"]["mode"], fontMode: PrinterFontMode | undefined, payload: string, alreadySimplified = false): Uint8Array {
+  const converted = mode === "escpos" && fontMode === "simplified-gbk" && !alreadySimplified ? toSimplifiedChinese(payload) : payload;
+  if (mode === "escpos" && fontMode === "utf8") return new TextEncoder().encode(converted);
+  if (mode === "escpos" && fontMode === "simplified-gbk") return encodeGBK(converted);
+  return encodeBig5(converted);
+}
+
 function encodePrinterJobPayload(job: PrinterBatchJob, payload: string): Uint8Array {
-  if (job.profile.mode === "escpos" && job.profile.fontMode === "utf8") return new TextEncoder().encode(payload);
-  if (job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk") return encodeGBK(payload);
-  return encodeBig5(payload);
+  return encodePrinterPayloadForProfile(job.profile.mode, job.profile.fontMode, payload, job.profile.mode === "escpos" && job.profile.fontMode === "simplified-gbk");
 }
 
 /** Bytes represented by the command text in the selected character encoding. */

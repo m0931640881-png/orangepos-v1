@@ -59,7 +59,9 @@ type Props = {
   skipDineInProductLabels?: boolean;
   autoOpenCashDrawer?: boolean;
   heldOrderReceiptOnly?: boolean;
+  kitchenCutMode?: "whole-order" | "one-item-one-cut";
   onSaveHeldOrderReceiptOnly: (enabled: boolean) => Promise<void>;
+  onSaveKitchenCutMode: (mode: "whole-order" | "one-item-one-cut") => Promise<void>;
   onSaveAutoOpenCashDrawer: (enabled: boolean) => Promise<void>;
   onSaveDineInPrintSettings: (skipPickupTicket: boolean, skipProductLabels: boolean) => Promise<void>;
   onSavePickupTicketSettings: (enabled: boolean, printerId: string) => Promise<void>;
@@ -281,7 +283,9 @@ export function PrinterManagement({
   skipDineInProductLabels: skipDineInProductLabelsProp,
   autoOpenCashDrawer: autoOpenCashDrawerProp,
   heldOrderReceiptOnly,
+  kitchenCutMode: kitchenCutModeProp,
   onSaveHeldOrderReceiptOnly,
+  onSaveKitchenCutMode,
   onSaveAutoOpenCashDrawer,
   onSaveDineInPrintSettings,
   onSavePickupTicketSettings,
@@ -302,6 +306,7 @@ export function PrinterManagement({
   const [dineInNoTicketEnabled, setDineInNoTicketEnabled] = useState(skipDineInPickupTicketProp === true);
   const [dineInNoLabelsEnabled, setDineInNoLabelsEnabled] = useState(skipDineInProductLabelsProp === true);
   const [autoOpenCashDrawerEnabled, setAutoOpenCashDrawerEnabled] = useState(autoOpenCashDrawerProp !== false);
+  const [kitchenCutMode, setKitchenCutMode] = useState<"whole-order" | "one-item-one-cut">(kitchenCutModeProp === "one-item-one-cut" ? "one-item-one-cut" : "whole-order");
   const [columnPreset, setColumnPreset] = useState<EscPosFontSize>("standard");
   useEffect(() => {
     setPickupTicketEnabled(pickupTicketAutoPrint !== false);
@@ -316,6 +321,7 @@ export function PrinterManagement({
     setDineInNoLabelsEnabled(skipDineInProductLabelsProp === true);
   }, [skipDineInProductLabelsProp]);
   useEffect(() => { setAutoOpenCashDrawerEnabled(autoOpenCashDrawerProp !== false); }, [autoOpenCashDrawerProp]);
+  useEffect(() => { setKitchenCutMode(kitchenCutModeProp === "one-item-one-cut" ? "one-item-one-cut" : "whole-order"); }, [kitchenCutModeProp]);
   const enabledEscPosProfiles = profiles.filter(
     (profile) => profile.enabled !== false && profile.mode === "escpos" && getPrinterRole(profile) !== "einvoice",
   );
@@ -415,6 +421,12 @@ export function PrinterManagement({
   const saveAutoOpenCashDrawer = async (enabled: boolean) => {
     setBusy(true); setNotice("");
     try { await onSaveAutoOpenCashDrawer(enabled); setAutoOpenCashDrawerEnabled(enabled); setNotice(`收現金結帳自動彈開錢箱已${enabled ? "開啟" : "關閉"}。`); }
+    catch (error) { fail(error); }
+    finally { setBusy(false); }
+  };
+  const saveKitchenCutMode = async (mode: "whole-order" | "one-item-one-cut") => {
+    setBusy(true); setNotice("");
+    try { await onSaveKitchenCutMode(mode); setKitchenCutMode(mode); setNotice("廚房單本機後備裁切模式已保存；若總部模板明確指定，列印時以總部設定為準。"); }
     catch (error) { fail(error); }
     finally { setBusy(false); }
   };
@@ -1227,6 +1239,16 @@ export function PrinterManagement({
           gap: 9,
         }}
       >
+        <View style={{ padding: 10, borderRadius: 8, backgroundColor: "#F8F6F2", gap: 6 }}>
+          <Text style={{ color: C.ink, fontSize: 11, fontWeight: "900" }}>廚房單裁切模式（本機後備）</Text>
+          <Text style={{ color: C.muted, fontSize: 10 }}>總部 print_templates.json 明確設定 kitchen.cutMode 時優先使用總部設定。</Text>
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            {([{ value: "whole-order", label: "整單一切" }, { value: "one-item-one-cut", label: "一品一切" }] as const).map((option) => {
+              const selected = kitchenCutMode === option.value;
+              return <FeedbackPressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => void saveKitchenCutMode(option.value)} disabled={busy} style={{ flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: selected ? C.orange : C.line, backgroundColor: selected ? C.pale : "white", opacity: busy ? 0.55 : 1 }}><Text style={{ color: selected ? C.orange : C.ink, fontSize: 11, fontWeight: "900" }}>{option.label}</Text></FeedbackPressable>;
+            })}
+          </View>
+        </View>
         <View>
           <Text style={{ color: C.ink, fontSize: 12, fontWeight: "900" }}>
             叫號單（取餐號碼單）

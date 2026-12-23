@@ -404,6 +404,7 @@ const stateSchema = z.object({
   autoPrintReceipt: z.boolean().optional(),
   pickupTicketAutoPrint: z.boolean().optional(),
   heldOrderReceiptOnly: z.boolean().optional(),
+  kitchenCutMode: z.enum(["whole-order", "one-item-one-cut", "whole_order", "per_item"]).optional(),
   scanOrderAlertSoundEnabled: z.boolean().optional(),
   scanOrderVisualReminderEnabled: z.boolean().optional(),
   scanOrderAlertSoundMode: z.enum(["voice1", "voice2", "doorbell", "kitchen"]).optional(),

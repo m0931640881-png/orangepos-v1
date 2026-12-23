@@ -22,6 +22,8 @@ export type PrintTicketTemplate = {
   labelWidthMm?: 35 | 40 | 50;
   labelHeightMm?: 25 | 30;
   cutMode: PrintCutMode;
+  /** True only when a shared template explicitly supplied cutMode; otherwise use the local fallback. */
+  cutModeConfigured?: boolean;
   footerFreeText: string;
   dividerWidthRatio: number;
   boldExtraDots: number;
@@ -153,14 +155,30 @@ export function parsePrintTemplateDocument(value: unknown, content = ""): PrintT
       ? raw.raster as Record<string, unknown>
       : {};
     const cutValue = raw.cutMode;
-    const cutMode: PrintCutMode = cutValue === "one-item-one-cut" || cutValue === "per-item" || cutValue === "one_per_item"
+    const cutMode: PrintCutMode = cutValue === "one-item-one-cut" || cutValue === "per-item" || cutValue === "per_item" || cutValue === "one_per_item"
       ? "one-item-one-cut"
       : "whole-order";
     const footer = raw.footerFreeText;
-    const rows = raw.rows;
+    const rows = raw.rows ?? raw.blocks;
     const rowKeys = Array.isArray(rows)
-      ? rows.map((row) => typeof row === "string" ? row : row && typeof row === "object" && "field" in row ? String((row as { field: unknown }).field) : "")
+      ? rows.map((row) => {
+        if (typeof row === "string") return row;
+        if (!row || typeof row !== "object") return "";
+        const block = row as Record<string, unknown>;
+        const key = block.field ?? block.key ?? block.name ?? block.type;
+        return typeof key === "string" ? key : "";
+      })
       : raw.rowOrder;
+    const fields = normalizeFields(raw.fields ?? raw.visibility);
+    if (Array.isArray(rows)) for (const row of rows) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+      const block = row as Record<string, unknown>;
+      const key = block.field ?? block.key ?? block.name;
+      if (typeof key === "string" && PRINT_TEMPLATE_FIELDS.includes(key as PrintTemplateField)) {
+        const visible = typeof block.visible === "boolean" ? block.visible : block.enabled;
+        if (typeof visible === "boolean") fields[key as PrintTemplateField] = visible;
+      }
+    }
     templates[kind] = {
       ...fallback,
       enabled: raw.enabled !== false,
@@ -168,6 +186,7 @@ export function parsePrintTemplateDocument(value: unknown, content = ""): PrintT
       ...(kind === "label" && (labelWidth === 35 || labelWidth === 40 || labelWidth === 50) ? { labelWidthMm: labelWidth } : {}),
       ...(kind === "label" && (labelHeight === 25 || labelHeight === 30) ? { labelHeightMm: labelHeight } : {}),
       cutMode,
+      cutModeConfigured: typeof cutValue === "string",
       footerFreeText: typeof footer === "string" ? footer.slice(0, 240) : fallback.footerFreeText,
       dividerWidthRatio: boundedNumber(divider.widthRatio ?? raw.dividerWidthRatio, fallback.dividerWidthRatio, 0.1, 1),
       boldExtraDots: Math.trunc(boundedNumber(raster.boldExtraDots ?? raster.boldenDots ?? raw.boldExtraDots, fallback.boldExtraDots, 0, 2)),
@@ -175,7 +194,7 @@ export function parsePrintTemplateDocument(value: unknown, content = ""): PrintT
       ...(typeof raw.titleFontSize === "number" ? { titleFontSize: boundedNumber(raw.titleFontSize, 30, 12, 72) } : {}),
       ...(typeof raw.numberFontSize === "number" ? { numberFontSize: boundedNumber(raw.numberFontSize, 66, 20, 112) } : {}),
       rows: normalizeRows(rowKeys, fallback.rows),
-      fields: normalizeFields(raw.fields ?? raw.visibility),
+      fields,
     };
   }
 

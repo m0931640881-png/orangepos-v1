@@ -1,6 +1,8 @@
 import { inflate } from "pako";
-import type { PrinterBatchJob, PrinterBatchLine } from "./types";
+import type { PrinterBatchJob, PrinterBatchLine, PrinterFontMode } from "./types";
+import { encodeBig5 } from "./big5-codec";
 import type { PrintTicketTemplate, PrintTemplateField, PrintTemplateSnapshot, PrintTicketType } from "./print-template-cache";
+import { encodePrinterPayloadForProfile } from "./printer-formatter";
 
 export type RasterRow = {
   type: "text" | "rule";
@@ -53,7 +55,7 @@ function lineAmount(line: PrinterBatchLine, includeQuantity = true): number {
 }
 function choiceText(choice: PrinterBatchLine["choices"][number], includePrice: boolean): string {
   if (choice.displayText?.trim()) return clean(choice.displayText);
-  const quantity = choice.quantity > 1 ? ` ×${choice.quantity}` : "";
+  const quantity = choice.quantity > 1 ? `　${choice.quantity}` : "";
   const amount = Math.round(choice.unitPrice * choice.quantity);
   const price = includePrice && amount !== 0 ? ` (${amount > 0 ? "+" : ""}${amount})` : "";
   return `${clean(choice.optionName)}${quantity}${price}`.trim();
@@ -143,7 +145,7 @@ function optionalRows(template: PrintTicketTemplate, field: PrintTemplateField, 
 }
 function orderItemText(line: PrinterBatchLine): string {
   const itemTotal = lineAmount(line);
-  return `${clean(line.name)}　×${Math.max(0, Math.trunc(line.quantity))}　NT$ ${money(itemTotal)}`;
+  return `${clean(line.name)}　${Math.max(0, Math.trunc(line.quantity))}　${money(itemTotal)}`;
 }
 function choiceTokens(line: PrinterBatchLine, includePrice: boolean): string[] {
   return line.choices.map((choice) => choiceText(choice, includePrice)).filter(Boolean);
@@ -157,9 +159,9 @@ function orderHeaderSections(job: PrinterBatchJob, template: PrintTicketTemplate
   const normal = Math.max(12, Math.round(20 * scale));
   const title = Math.max(16, Math.round((template.titleFontSize ?? 30) * scale));
   addSection(sections, "storeName", optionalRows(template, "storeName", clean(order.storeName || "橘點 POS"), width, title, "center", true));
-  addSection(sections, "orderContext", optionalRows(template, "orderContext", orderContext(job), width, normal + 2, "center", true));
-  addSection(sections, "source", optionalRows(template, "source", order.sourceLabel ? `訂單來源：${clean(order.sourceLabel)}` : "", width, normal));
-  addSection(sections, "time", optionalRows(template, "time", `時間：${formatClock(order.createdAt)}`, width, normal, "left", true));
+  addSection(sections, "orderContext", optionalRows(template, "orderContext", orderContext(job), width, normal + 6, "center", true));
+  addSection(sections, "source", optionalRows(template, "source", order.sourceLabel ? `訂單來源：${clean(order.sourceLabel)}` : "", width, Math.max(12, normal - 3)));
+  addSection(sections, "time", optionalRows(template, "time", `時間：${formatClock(order.createdAt)}`, width, Math.max(12, normal - 3)));
   addSection(sections, "tableName", optionalRows(template, "tableName", order.tableName ? `桌號：${clean(order.tableName)}` : "", width, normal));
   addSection(sections, "pickupTime", optionalRows(template, "pickupTime", order.pickupTime ? `取餐時間：${clean(order.pickupTime)}` : "", width, normal));
   addSection(sections, "phone", optionalRows(template, "phone", order.phoneNumber ? `電話：${clean(order.phoneNumber)}` : "", width, normal));
@@ -173,21 +175,21 @@ function buildOrderSections(job: PrinterBatchJob, template: PrintTicketTemplate,
   const innerWidth = width - 32;
   if (enabled(template, "items")) {
     for (const line of job.lines) {
-      addSection(sections, "items", textRow(orderItemText(line), innerWidth, normal, "left", true, 4));
+      addSection(sections, "items", textRow(orderItemText(line), innerWidth, normal + 7, "left", true, 4));
       if (enabled(template, "choices")) {
         const tokens = choiceTokens(line, true);
-        const wrapped = wrapWholeTokens(tokens, innerWidth - 14, Math.max(12, normal - 2));
-        addSection(sections, "choices", wrapped.flatMap((entry) => textRow(entry.text, innerWidth - 14, Math.round(entry.fontSize ?? Math.max(12, normal - 2)), "left", false, 16)));
+        const wrapped = wrapWholeTokens(tokens, innerWidth - 14, Math.max(12, normal + 2));
+        addSection(sections, "choices", wrapped.flatMap((entry) => textRow(entry.text, innerWidth - 14, Math.round(entry.fontSize ?? Math.max(12, normal - 2)), "left", true, 16)));
       }
     }
   }
-  addSection(sections, "amountDue", optionalRows(template, "amountDue", `應收：NT$ ${money(job.order.totalAmount)}`, width, normal + 2, "left", true));
-  addSection(sections, "totalQuantity", optionalRows(template, "totalQuantity", `總數：${totalQuantity(job.lines)} 份`, width, normal, "right", true));
+  addSection(sections, "amountDue", optionalRows(template, "amountDue", `應收：${money(job.order.totalAmount)}`, width, normal + 6, "right", true));
+  addSection(sections, "totalQuantity", optionalRows(template, "totalQuantity", `總數：${totalQuantity(job.lines)}`, width, normal + 6, "right", true));
   if (kind === "hold") {
-    addSection(sections, "paymentStatus", optionalRows(template, "paymentStatus", "付款：尚未結帳", width, normal + 4, "center", true));
+    addSection(sections, "paymentStatus", optionalRows(template, "paymentStatus", "付款：尚未結帳", width, normal + 6, "center", true));
   } else {
-    addSection(sections, "received", optionalRows(template, "received", `實收：NT$ ${money(job.order.received)}`, width, normal, "left", true));
-    addSection(sections, "change", optionalRows(template, "change", `找零：NT$ ${money(job.order.change)}`, width, normal, "left", true));
+    addSection(sections, "received", optionalRows(template, "received", `實收：${money(job.order.received)}`, width, normal + 6, "right", true));
+    addSection(sections, "change", optionalRows(template, "change", `找零：${money(job.order.change)}`, width, normal + 6, "right", true));
   }
   addSection(sections, "note", optionalRows(template, "note", job.order.note ? `整單備註：${clean(job.order.note)}` : "", width, normal));
   const invoice = job.order.invoiceReceipt;
@@ -243,18 +245,18 @@ function buildKitchenDocuments(job: PrinterBatchJob, template: PrintTicketTempla
   const makeRows = (lines: readonly PrinterBatchLine[]): RasterRow[] => {
     const sections = new Map<string, RasterRow[]>();
     addSection(sections, "stationName", optionalRows(template, "stationName", `【${clean(job.profile.name || "製作單")}】`, widthDots, title, "center", true));
-    addSection(sections, "source", optionalRows(template, "source", job.order.sourceLabel ? `【${clean(job.order.sourceLabel)}】` : "", widthDots, normal, "center", true));
-    addSection(sections, "orderContext", optionalRows(template, "orderContext", orderContext(job), widthDots, normal + 4, "center", true));
-    addSection(sections, "time", optionalRows(template, "time", `時間：${formatClock(job.order.createdAt)}`, widthDots, normal, "center"));
+    addSection(sections, "source", optionalRows(template, "source", job.order.sourceLabel ? `【${clean(job.order.sourceLabel)}】` : "", widthDots, Math.max(12, normal - 3), "center", true));
+    addSection(sections, "orderContext", optionalRows(template, "orderContext", orderContext(job), widthDots, normal + 6, "center", true));
+    addSection(sections, "time", optionalRows(template, "time", `時間：${formatClock(job.order.createdAt)}`, widthDots, Math.max(12, normal - 3), "center"));
     addSection(sections, "phone", optionalRows(template, "phone", job.order.mode === "電話" && job.order.phoneNumber ? `電話：${clean(job.order.phoneNumber)}` : "", widthDots, normal));
     if (enabled(template, "items")) for (const line of lines) {
-      addSection(sections, "items", textRow(`${clean(line.name)}　×${Math.max(0, Math.trunc(line.quantity))}`, widthDots - 32, normal + 5, "left", true));
+      addSection(sections, "items", textRow(`${clean(line.name)}　${Math.max(0, Math.trunc(line.quantity))}`, widthDots - 32, normal + 7, "left", true));
       if (enabled(template, "choices")) {
-        const choices = wrapWholeTokens(choiceTokens(line, false), widthDots - 48, Math.max(12, normal - 2));
-        addSection(sections, "choices", choices.flatMap((entry) => textRow(entry.text, widthDots - 48, Math.round(entry.fontSize ?? Math.max(12, normal - 2)), "left", false, 16)));
+        const choices = wrapWholeTokens(choiceTokens(line, false), widthDots - 48, Math.max(12, normal + 2));
+        addSection(sections, "choices", choices.flatMap((entry) => textRow(entry.text, widthDots - 48, Math.round(entry.fontSize ?? Math.max(12, normal - 2)), "left", true, 16)));
       }
     }
-    addSection(sections, "totalQuantity", optionalRows(template, "totalQuantity", `商品總數：${totalQuantity(lines)} 份`, widthDots, title, "center", true));
+    addSection(sections, "totalQuantity", optionalRows(template, "totalQuantity", `總數量：${totalQuantity(lines)}`, widthDots, title, "center", true));
     addSection(sections, "note", optionalRows(template, "note", job.order.note ? `整單備註：${clean(job.order.note)}` : "", widthDots, normal, "left", true));
     addSection(sections, "footerFreeText", optionalRows(template, "footerFreeText", template.footerFreeText, widthDots, normal, "center"));
     return configuredRows(sections, template, widthDots, ["stationName", "source", "orderContext", "time", "phone", "divider", "items", "totalQuantity", "note", "footerFreeText"]);
@@ -274,7 +276,7 @@ function buildCallNumberDocument(job: PrinterBatchJob, template: PrintTicketTemp
   const numberFont = Math.max(18, Math.min(preferredNumberFont, Math.floor(preferredNumberFont * (widthDots - 24) / Math.max(1, estimatedTextWidth(label, preferredNumberFont)))));
   addSection(sections, "storeName", optionalRows(template, "storeName", clean(job.order.storeName || "橘點 POS"), widthDots, Math.max(20, Math.round((template.titleFontSize ?? 34) * template.fontSizeScale)), "center", true));
   addSection(sections, "pickupNumber", optionalRows(template, "pickupNumber", label, widthDots, numberFont, "center", true));
-  addSection(sections, "amountDue", optionalRows(template, "amountDue", `應收總數：NT$ ${money(job.order.totalAmount)}`, widthDots, normal + 4, "center", true));
+  addSection(sections, "amountDue", optionalRows(template, "amountDue", `應收總數：${money(job.order.totalAmount)}`, widthDots, normal + 6, "center", true));
   addSection(sections, "time", optionalRows(template, "time", `時間：${formatClock(job.order.createdAt)}`, widthDots, normal, "center"));
   addSection(sections, "footerFreeText", optionalRows(template, "footerFreeText", template.footerFreeText, widthDots, normal, "center"));
   return documentOf(widthDots, configuredRows(sections, template, widthDots, ["storeName", "pickupNumber", "amountDue", "time", "footerFreeText"]), template);
@@ -291,7 +293,7 @@ function buildLabelDocuments(job: PrinterBatchJob, template: PrintTicketTemplate
     addSection(sections, "storeName", optionalRows(template, "storeName", clean(job.order.storeName), widthDots, Math.max(10, normal - 1), "center", true));
     addSection(sections, "pickupNumber", optionalRows(template, "pickupNumber", job.order.pickupNumber ? `牌號 ${clean(job.order.pickupNumber)}` : "", widthDots, normal, "center", true));
     addSection(sections, "items", optionalRows(template, "items", clean(line.name), maxWidth, normal + 1, "center", true));
-    addSection(sections, "unitAmount", optionalRows(template, "unitAmount", `NT$ ${money(lineAmount(line, false))}`, widthDots, normal, "center", true));
+    addSection(sections, "unitAmount", optionalRows(template, "unitAmount", money(lineAmount(line, false)), widthDots, normal, "center", true));
     if (enabled(template, "choices")) {
       const choices = wrapWholeTokens(choiceTokens(line, true), maxWidth, Math.max(10, normal - 2));
       addSection(sections, "choices", choices.flatMap((entry) => textRow(entry.text, maxWidth, Math.round(entry.fontSize ?? Math.max(10, normal - 2)), "center")));
@@ -459,26 +461,149 @@ function concatPayload(chunks: Uint8Array[]): Uint8Array {
   return concatBytes([Uint8Array.from([0x1b, 0x40]), ...chunks]);
 }
 
-/** Apply the validated current template snapshot before the unchanged native byte bridge. */
+function displayWidth(text: string): number {
+  return Array.from(text).reduce((sum, char) => sum + ((char.codePointAt(0) ?? 0) <= 0xff ? 1 : 2), 0);
+}
+function wrapNativeText(text: string, maxColumns: number): string[] {
+  const output: string[] = [];
+  let row = "";
+  let width = 0;
+  for (const char of Array.from(text)) {
+    const charWidth = (char.codePointAt(0) ?? 0) <= 0xff ? 1 : 2;
+    if (row && width + charWidth > maxColumns) { output.push(row); row = ""; width = 0; }
+    row += char;
+    width += charWidth;
+  }
+  if (row) output.push(row);
+  return output;
+}
+function escPosDocumentText(document: RasterDocument, fontMode?: PrinterFontMode): string {
+  const columns = document.widthDots === 384 ? 32 : document.widthDots === 576 ? 42 : Math.max(16, Math.floor(document.widthDots / 13.7));
+  const chunks = ["\x1b@", ...(fontMode === "utf8" ? [] : ["\x1c&"])];
+  for (const row of document.rows) {
+    if (row.type === "rule") {
+      const width = Math.max(1, Math.floor(columns * Math.max(0.1, Math.min(1, row.widthRatio ?? 0.66))));
+      chunks.push(`\x1b3\x22\x1ba\x00${"-".repeat(width)}\n\x1d!\x00\x1bE\x00\x1b2`);
+      continue;
+    }
+    if (!row.text) continue;
+    const fontSize = row.fontSize ?? 18;
+    const scale = Math.max(1, Math.min(8, Math.ceil(fontSize / 24)));
+    const size = scale - 1;
+    const font = `\x1d!${String.fromCharCode((size << 4) | size)}`;
+    const lineSpacing = `\x1b3${String.fromCharCode(Math.min(255, Math.max(32, scale * 24)))}`;
+    const indent = Math.max(0, Math.round((row.indentDots ?? 0) / 12));
+    const capacity = Math.max(1, Math.floor(columns / scale) - indent);
+    const wrapped = wrapNativeText(row.text, capacity);
+    for (const part of wrapped) {
+      const text = `${" ".repeat(indent)}${part}`;
+      chunks.push(`${lineSpacing}\x1ba${row.align === "center" ? "\x01" : row.align === "right" ? "\x02" : "\x00"}${font}\x1bE${row.bold ? "\x01" : "\x00"}${text}\n\x1bE\x00\x1d!\x00\x1b2`);
+    }
+  }
+  chunks.push("\x1b2\x1d!\x00\x1bE\x00\x1bd\x04\x1dVB\x00");
+  return chunks.join("");
+}
+
+function tsplDocumentText(job: PrinterBatchJob, document: RasterDocument): string {
+  const templateWidth = document.widthDots / 8;
+  const templateHeight = document.heightDots / 8;
+  const gap = Math.max(0, Math.min(10, job.profile.labelGapMm ?? 2));
+  const chunks = [`SIZE ${templateWidth} mm,${templateHeight} mm\r\n`, `GAP ${gap} mm,0\r\n`, "DIRECTION 1\r\n", "CLS\r\n"];
+  let y = 8;
+  for (const row of document.rows) {
+    if (row.type === "rule") { y += Math.max(2, Math.round((row.heightDots ?? 12) / 2)); continue; }
+    if (!row.text) continue;
+    const size = row.fontSize ?? 14;
+    const scale = size >= 20 ? 2 : 1;
+    const text = row.text.replace(/[\r\n\t]/g, " ").replace(/"/g, "'");
+    const widthDots = displayWidth(text) * 12 * scale;
+    const x = row.align === "center" ? Math.max(0, Math.floor((document.widthDots - widthDots) / 2)) : row.align === "right" ? Math.max(0, document.widthDots - widthDots - 8) : Math.max(8, row.indentDots ?? 0);
+    chunks.push(`TEXT ${x},${y},\"TST24.BF2\",0,${scale},${scale},\"${text}\"\r\n`);
+    y += Math.max(12, Math.round((row.heightDots ?? size * 1.36) * 0.65));
+  }
+  chunks.push("PRINT 1,1\r\n");
+  return chunks.join("");
+}
+
+function jobWithBytes(job: PrinterBatchJob, bytes: Uint8Array, suffix?: string, marker = "[Native BIG5 text]"): PrinterBatchJob {
+  return {
+    ...job,
+    ...(suffix ? { id: `${job.id}:ticket:${suffix}` } : {}),
+    payloadBytesOverride: bytes,
+    payloadOverride: marker,
+  };
+}
+
+/** Prefer native text whenever the document is fully Big5 encodable; raster is a multilingual fallback only. */
 export async function rasterizePrinterBatchJobs(
   jobs: readonly PrinterBatchJob[],
   snapshot: PrintTemplateSnapshot,
   renderPng: RasterPngRenderer,
+  localKitchenCutMode: PrintTemplateSnapshot["templates"]["kitchen"]["cutMode"] = "whole-order",
 ): Promise<PrinterBatchJob[]> {
   const output: PrinterBatchJob[] = [];
   for (const job of jobs) {
-    const raster = buildRasterDocuments(job, snapshot);
-    if (!raster || raster.documents.length === 0) { output.push(job); continue; }
-    const template = snapshot.templates[raster.kind];
-    const chunks: Uint8Array[] = [];
+    const kind = kindForJob(job);
+    if (!kind) { output.push(job); continue; }
+    const sourceTemplate = snapshot.templates[kind];
+    if (!sourceTemplate?.enabled) continue;
+    const template = kind === "kitchen" && !sourceTemplate.cutModeConfigured
+      ? { ...sourceTemplate, cutMode: localKitchenCutMode }
+      : sourceTemplate;
+    const effectiveSnapshot = template === sourceTemplate
+      ? snapshot
+      : { ...snapshot, templates: { ...snapshot.templates, kitchen: template } };
+    const raster = buildRasterDocuments(job, effectiveSnapshot);
+    if (!raster || raster.documents.length === 0) continue;
+
+    const nativeChunks: Uint8Array[] = [];
+    let useNativeText = true;
+    for (const document of raster.documents) {
+      try {
+        const text = job.profile.mode === "tspl" ? tsplDocumentText(job, document) : escPosDocumentText(document, job.profile.fontMode);
+        // Raster is a fallback specifically for content not fully representable in Big5,
+        // even when the selected printer profile uses another native text encoding.
+        encodeBig5(text);
+        nativeChunks.push(encodePrinterPayloadForProfile(job.profile.mode, job.profile.fontMode, text));
+      } catch {
+        useNativeText = false;
+        break;
+      }
+    }
+    const splitPerItem = kind === "kitchen" && template.cutMode === "one-item-one-cut";
+    if (useNativeText) {
+      if (splitPerItem) {
+        raster.documents.forEach((_, index) => {
+          if (nativeChunks[index]!.length > MAX_NATIVE_PAYLOAD_BYTES) throw new Error(`「${job.profile.name}」單張原生文字資料超過 4 MiB。`);
+          output.push(jobWithBytes(job, nativeChunks[index]!, String(index + 1)));
+        });
+      } else {
+        const bytes = concatBytes(nativeChunks);
+        if (bytes.length > MAX_NATIVE_PAYLOAD_BYTES) throw new Error(`「${job.profile.name}」原生文字資料超過 4 MiB，請縮短單據或分批列印。`);
+        output.push(jobWithBytes(job, bytes));
+      }
+      continue;
+    }
+
+    const rasterChunks: Uint8Array[] = [];
     for (const document of raster.documents) {
       const png = await renderPng(document);
-      chunks.push(pngBase64ToGsV0(png, template.boldExtraDots));
-      chunks.push(pageEnd(true));
+      rasterChunks.push(pngBase64ToGsV0(png, template.boldExtraDots), pageEnd(true));
     }
-    const payloadBytesOverride = concatPayload(chunks);
-    if (payloadBytesOverride.length > MAX_NATIVE_PAYLOAD_BYTES) throw new Error(`「${job.profile.name}」單據 raster 資料超過 4 MiB，請縮短單據或分批列印。`);
-    output.push({ ...job, payloadBytesOverride, payloadOverride: "[GS v 0 raster]" });
+    if (splitPerItem) {
+      let offset = 0;
+      raster.documents.forEach((_, index) => {
+        // Each kitchen item is a separate printer job so the existing 350ms per-endpoint pause remains effective.
+        const bytes = concatPayload(rasterChunks.slice(offset, offset + 2));
+        if (bytes.length > MAX_NATIVE_PAYLOAD_BYTES) throw new Error(`「${job.profile.name}」單張 raster 資料超過 4 MiB。`);
+        output.push(jobWithBytes(job, bytes, String(index + 1), "[GS v 0 raster]"));
+        offset += 2;
+      });
+    } else {
+      const bytes = concatPayload(rasterChunks);
+      if (bytes.length > MAX_NATIVE_PAYLOAD_BYTES) throw new Error(`「${job.profile.name}」單據 raster 資料超過 4 MiB，請縮短單據或分批列印。`);
+      output.push(jobWithBytes(job, bytes, undefined, "[GS v 0 raster]"));
+    }
   }
   return output;
 }
