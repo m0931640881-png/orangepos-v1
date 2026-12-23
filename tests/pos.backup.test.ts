@@ -28,6 +28,27 @@ describe("POS local JSON backup", () => {
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
   });
 
+  it("round-trips negative menu modifier prices and selected order choices", () => {
+    const state = structuredClone(seedState);
+    const group = state.groups[0]!;
+    const option = { ...group.options[0]!, price: -20 };
+    state.groups[0] = { ...group, options: [option] };
+    const product = state.products.find((item) => item.groupIds.includes(group.id)) ?? state.products[0]!;
+    const unitPrice = Math.max(0, product.price - 20);
+    state.orders.push({
+      id: "negative-option-order", number: "N001", createdAt: new Date().toISOString(), mode: "外帶",
+      lines: [{
+        id: "negative-option-line", productId: product.id, name: product.name, unitPrice, baseUnitPrice: product.price, quantity: 1,
+        choices: [{ groupId: group.id, groupName: group.name, optionId: option.id, optionName: option.name, unitPrice: -20, quantity: 1 }],
+      }],
+      subtotal: unitPrice, payments: [], received: 0, change: 0, note: "",
+    });
+
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.groups[0]?.options[0]?.price).toBe(-20);
+    expect(parsed.state.orders.at(-1)?.lines[0]?.choices[0]?.unitPrice).toBe(-20);
+  });
+
   it("backs up normalized defaults and current operational preferences without dropping audit events", () => {
     const state = structuredClone(seedState);
     state.heldOrderReceiptOnly = false;

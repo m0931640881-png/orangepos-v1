@@ -5,6 +5,7 @@ import { StyleSheet, Switch, View } from "react-native";
 import { getOrderStatus } from "@/lib/pos/orders";
 import { lineTotal, money } from "@/lib/pos/types";
 import type { Order, ScanOrderMode } from "@/lib/pos/types";
+import { formatRemotePickupLabel } from "@/lib/pos/remote-order-sync";
 
 type Props = {
   orders: Order[];
@@ -27,7 +28,10 @@ function orderPlace(order: Order) {
     ? "遠端掃碼"
     : order.mode === "內用" ? `內用${order.tableName ? `（${order.tableName}）` : "（未指定桌號）"}`
       : order.mode === "外帶" ? "外帶" : "電話訂購";
-  return [kind, order.pickupNumber ? `牌號 ${order.pickupNumber}` : undefined]
+  const pickupLabel = order.sourceType === "remote" || order.remoteOrderId
+    ? formatRemotePickupLabel(order.pickupNumber)
+    : order.pickupNumber ? `牌號 ${order.pickupNumber}` : undefined;
+  return [kind, pickupLabel]
     .filter(Boolean)
     .join(" · ");
 }

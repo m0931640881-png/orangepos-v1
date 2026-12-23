@@ -9,7 +9,7 @@ export type ScanOrderAlertSoundMode = "voice1" | "voice2" | "doorbell" | "kitche
 export type ScanOrderMode = "automatic" | "manual";
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number; displayText?: string };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[]; gifted?: boolean; baseUnitPrice?: number };
-export type HeldOrder = { id: string; heldAt: string; mode: DiningMode; tableName?: string; phoneNumber?: string; customerName?: string; pickupTime?: string; sourceType?: "dine_in" | "takeout" | "remote"; carrierId?: string; remoteOrderId?: string; mergedOrderIds?: string[]; readyNotifiedAt?: string; note: string; lines: CartLine[] };
+export type HeldOrder = { id: string; heldAt: string; mode: DiningMode; tableName?: string; pickupNumber?: string; phoneNumber?: string; customerName?: string; pickupTime?: string; sourceType?: "dine_in" | "takeout" | "remote"; carrierId?: string; remoteOrderId?: string; mergedOrderIds?: string[]; readyNotifiedAt?: string; note: string; lines: CartLine[] };
 export type DiningMode = "內用" | "外帶" | "電話";
 export type OrderStatus = "待接單" | "已接單" | "已結帳" | "已反結帳" | "已退貨";
 export type OrderStatusEvent = { status: OrderStatus; changedAt: string };
@@ -374,7 +374,7 @@ export type PrinterBatchLine = Pick<CartLine, "id" | "productId" | "name" | "uni
 export type PrinterBatchJob = {
   id: string;
   profile: PrinterProfile;
-  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change" | "subtotal" | "discountAmount" | "discountLabel"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string; invoiceReceipt?: Pick<ElectronicInvoiceOrderSnapshot, "issueStatus" | "mode" | "carrierCode" | "donationCode" | "buyerTaxId" | "invoiceNumber"> };
+  order: Pick<Order, "id" | "number" | "createdAt" | "mode" | "tableName" | "pickupNumber" | "sourceType" | "phoneNumber" | "customerName" | "pickupTime" | "note" | "received" | "change" | "subtotal" | "discountAmount" | "discountLabel"> & { totalAmount: number; storeName?: string; storePhone?: string; storeAddress?: string; sourceLabel?: string; precheckout?: boolean; p2pOrder?: boolean; paymentInfo?: string; invoiceReceipt?: Pick<ElectronicInvoiceOrderSnapshot, "issueStatus" | "mode" | "carrierCode" | "donationCode" | "buyerTaxId" | "invoiceNumber"> };
   lines: PrinterBatchLine[];
   printFullOrder: boolean;
   isReversal?: boolean;

@@ -5,7 +5,7 @@ import { StyleSheet, View } from "react-native";
 import type { HeldOrder } from "@/lib/pos/types";
 import type { PrinterReprintKind } from "@/lib/pos/printer-routing";
 import { cartTotal, money } from "@/lib/pos/types";
-import { isRemoteScanHeldOrder } from "@/lib/pos/remote-order-sync";
+import { formatRemotePickupLabel, isRemoteScanHeldOrder } from "@/lib/pos/remote-order-sync";
 
 type ReprintKind = Extract<PrinterReprintKind, "receipt" | "kitchen">;
 type Props = {
@@ -143,6 +143,7 @@ export function HeldOrdersPanel({ orders, canResume, busy, lockedOrderId, onResu
                 {locked && <Text style={styles.lockedNote}>此掛單已取回編輯；請先結帳或清空購物車後再管理。</Text>}
                 <Text style={styles.meta}>{heldAtLabel(order.heldAt)}　·　{quantity} 件　·　{money(cartTotal(order.lines))}</Text>
                 {order.remoteOrderId ? <Text style={styles.remoteBadge}>{isRemoteScan ? "遠端掃碼單" : "共享資料夾訂單"} · {order.remoteOrderId}</Text> : null}
+                {isRemoteScan && order.pickupNumber ? <Text style={styles.remotePickupNumber}>{formatRemotePickupLabel(order.pickupNumber)}</Text> : null}
                 {order.customerName ? <Text style={styles.note}>顧客：{order.customerName}</Text> : null}
                 {isRemoteScan && <View style={styles.remoteDetails}><Text style={styles.remoteContact}>聯絡電話：{order.phoneNumber || "未提供"}</Text><Text style={styles.remoteContact}>預計取餐時間：{order.pickupTime || "未提供"}</Text></View>}
                 {order.carrierId ? <Text style={styles.carrierNotice}>發票載具：{order.carrierId}</Text> : null}
@@ -232,6 +233,7 @@ const styles = StyleSheet.create({
   remoteContact: { color: "#8B3011", fontSize: 13, lineHeight: 18, fontWeight: "900" },
   carrierNotice: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7, backgroundColor: "#EAF2FF", color: "#174A8B", fontSize: 12, fontWeight: "900" },
   remoteBadge: { alignSelf: "flex-start", color: "#21875A", backgroundColor: "#EAF6EF", borderRadius: 8, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: "900" },
+  remotePickupNumber: { alignSelf: "flex-start", color: "#963B17", backgroundColor: "#FFF0E8", borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5, fontSize: 14, fontWeight: "900" },
   actionText: { color: "#51463D", fontSize: 11, fontWeight: "800" },
   actionPrimaryText: { color: "white" },
   actionDangerText: { color: "#963B17" },

@@ -45,6 +45,30 @@ describe("遠端菜單與訂單同步", () => {
     expect(parseHelperMenuSnapshot({ ...snapshot, schemaVersion: 2 })).toBeNull();
   });
 
+  it("接受並保留有界的負數客製選項價格", () => {
+    const discountedGroups: ModifierGroup[] = [{
+      id: "discount", name: "折抵", required: false, multi: false,
+      options: [{ id: "employee", name: "員工折抵", price: -25 }],
+    }];
+    const discountedState = {
+      ...state,
+      groups: discountedGroups,
+      products: state.products.map((product) => product.id === "fixed" ? { ...product, groupIds: ["discount"] } : product),
+    };
+    const snapshot = buildRemoteMenuSnapshot(discountedState, "2026-12-01T00:00:00.000Z");
+    const parsed = parseHelperMenuSnapshot({ ...snapshot, updatedBy: "helper" });
+    expect(parsed?.modifierGroups[0]?.options[0]).toEqual({ id: "employee", name: "員工折抵", price: -25 });
+    expect(parseHelperMenuSnapshot({
+      ...snapshot,
+      updatedBy: "helper",
+      modifierGroups: snapshot.modifierGroups.map((group) => ({ ...group, options: [{ id: "employee", name: "超限折抵", price: -100_000_001 }] })),
+      products: snapshot.products.map((product) => ({
+        ...product,
+        modifierGroups: product.modifierGroups.map((group) => ({ ...group, options: [{ id: "employee", name: "超限折抵", price: -100_000_001 }] })),
+      })),
+    })).toBeNull();
+  });
+
   it("拒絕重複或空 ID、無效關聯與不一致的商品內嵌群組", () => {
     const snapshot = { ...buildRemoteMenuSnapshot(state, "2026-12-01T00:00:00.000Z"), updatedBy: "helper" };
     expect(parseHelperMenuSnapshot({ ...snapshot, categories: [...snapshot.categories, snapshot.categories[0]] })).toBeNull();
@@ -155,6 +179,16 @@ describe("遠端菜單與訂單同步", () => {
     expect(isRemoteScanHeldOrder({ sourceType: "takeout", remoteOrderId: "shared-takeout" })).toBe(false);
     const legacy = parseIncomingRemoteOrder(rawOrder("DINE_IN", [item("fixed", [{ groupId: "required", optionId: "mild" }])], { tableNumber: "A1" }));
     expect(legacy).toMatchObject({ orderType: "DINE_IN", sourceType: "dine_in" });
+  });
+
+  it("解析線上點餐牌號並保留為遠端掛單資料", () => {
+    const incoming = parseIncomingRemoteOrder(rawOrder("REMOTE", [item("fixed")], {
+      pickupNumber: "線上點餐 001號",
+    }));
+    expect(incoming.pickupNumber).toBe("001");
+    expect(remoteOrderToHeldOrder(incoming, state, "held-online-1")).toMatchObject({
+      sourceType: "remote", pickupNumber: "001", remoteOrderId: "web-001",
+    });
   });
 
   it("拒絕格式不正確的掃碼載具，不把無效內容寫入掛單", () => {

@@ -11,12 +11,13 @@ export function isDeviceLocalBackupTreeUri(uri: string): boolean {
 
 const id = z.string().min(1).max(200);
 const amount = z.number().finite().min(0);
+const modifierPrice = z.number().int().min(-100_000_000).max(100_000_000);
 const choiceSchema = z.object({
   groupId: id,
   groupName: z.string(),
   optionId: id,
   optionName: z.string(),
-  unitPrice: amount,
+  unitPrice: modifierPrice,
   quantity: z.number().int().positive(),
   displayText: z.string().max(200).optional(),
 }).strict();
@@ -273,7 +274,7 @@ const stateSchema = z.object({
     required: z.boolean(),
     multi: z.boolean(),
     maxSelect: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-    options: z.array(z.object({ id, name: z.string(), price: amount }).strict()).max(500),
+    options: z.array(z.object({ id, name: z.string(), price: modifierPrice }).strict()).max(500),
   }).strict()).max(1000),
   addons: z.array(z.object({ id, name: z.string(), price: amount }).strict()).max(1000).optional(),
   orderNoteGroups: z.array(z.object({

@@ -12,6 +12,7 @@ export type IncomingRemoteOrder = {
   orderType: RemoteOrderType;
   sourceType: IncomingSourceType;
   tableNumber?: string;
+  pickupNumber?: string;
   customerName?: string;
   phoneNumber?: string;
   pickupTime?: string;
@@ -55,6 +56,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isNonEmptyId = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= 200;
 const isNonEmptyText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const isNonNegativeSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isValidModifierPrice = (value: unknown): value is number => Number.isSafeInteger(value) && Math.abs(value as number) <= 100_000_000;
 
 function parseRemoteMenuModifierGroup(value: unknown): RemoteMenuModifierGroup | null {
   if (!isRecord(value) || !isNonEmptyId(value.id) || !isNonEmptyText(value.name)
@@ -65,7 +67,7 @@ function parseRemoteMenuModifierGroup(value: unknown): RemoteMenuModifierGroup |
   const options: RemoteMenuOption[] = [];
   for (const option of value.options) {
     if (!isRecord(option) || !isNonEmptyId(option.id) || optionIds.has(option.id)
-      || !isNonEmptyText(option.name) || !isNonNegativeSafeInteger(option.price)) return null;
+      || !isNonEmptyText(option.name) || !isValidModifierPrice(option.price)) return null;
     optionIds.add(option.id);
     options.push({ id: option.id, name: option.name, price: option.price });
   }
@@ -142,7 +144,7 @@ function normalizeHelperMenuInput(input: unknown): unknown | null {
       const priceValue = firstPresent(optionValue, ["price", "additionalPrice", "extraPrice"]);
       const price = priceValue === undefined ? 0 : Number(priceValue);
       if (!isNonEmptyId(optionId) || optionIds.has(optionId) || !isNonEmptyText(optionName)
-        || !Number.isSafeInteger(price) || price < 0) return null;
+        || !isValidModifierPrice(price)) return null;
       optionIds.add(optionId);
       options.push({ id: optionId, name: optionName.trim(), price });
     }
@@ -351,6 +353,11 @@ const safeText = (value: unknown, label: string, maximum: number, optional = fal
   return text;
 };
 
+export function formatRemotePickupLabel(pickupNumber?: string): string | undefined {
+  const number = pickupNumber?.trim().replace(/^線上點餐\s*/u, "").replace(/\s*[號号]$/u, "").trim();
+  return number ? `線上點餐 ${number}號` : undefined;
+}
+
 export function buildRemoteMenuSnapshot(state: Pick<PosState, "categories" | "products" | "groups" | "tables">, generatedAt = new Date().toISOString()) {
   const categories = [...state.categories].sort((a, b) => a.sort - b.sort).map((category: Category) => ({
     id: category.id,
@@ -440,6 +447,8 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
   if (carrierId && validateMobileCarrierCode(carrierId)) throw new Error("外部訂單 carrierId 必須是斜線開頭共 8 碼的有效手機條碼。");
   const customerName = safeText(order.customerName, "顧客姓名", 100, true);
   const tableNumber = safeText(order.tableNumber, "內用桌號", 100, true);
+  const pickupNumberText = safeText(firstPresent(order, ["pickupNumber", "pickupNo", "pickup_number", "plateNumber", "ticketNumber", "queueNumber"]), "取餐牌號", 100, true);
+  const pickupNumber = pickupNumberText?.replace(/^線上點餐\s*/u, "").replace(/\s*[號号]$/u, "").trim();
   const note = safeText(order.note ?? order.orderNote, "整單備註", 2000) ?? "";
   if (orderType === "DINE_IN" && !tableNumber) throw new Error("內用訂單缺少 tableNumber。 ");
   return {
@@ -447,6 +456,7 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
     orderType,
     sourceType: normalizedSourceType,
     ...(tableNumber ? { tableNumber } : {}),
+    ...(pickupNumber ? { pickupNumber } : {}),
     ...(customerName ? { customerName } : {}),
     ...(phoneNumber ? { phoneNumber } : {}),
     ...(pickupTime ? { pickupTime } : {}),
@@ -532,6 +542,7 @@ export function remoteOrderToHeldOrder(
     heldAt,
     mode: order.orderType === "DINE_IN" ? "內用" : "外帶",
     ...(order.orderType === "DINE_IN" && order.tableNumber ? { tableName: order.tableNumber } : {}),
+    ...(order.pickupNumber ? { pickupNumber: order.pickupNumber } : {}),
     ...(order.phoneNumber ? { phoneNumber: order.phoneNumber } : {}),
     ...(order.customerName ? { customerName: order.customerName } : {}),
     ...(order.pickupTime ? { pickupTime: order.pickupTime } : {}),

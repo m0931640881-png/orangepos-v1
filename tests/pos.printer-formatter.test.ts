@@ -364,6 +364,22 @@ describe("共用印表機 formatter", () => {
     for (const output of [receipt, kitchen, ticket, label]) expect(output).toContain("外帶");
   });
 
+  it("遠端掃碼單在收據、廚房單、取餐票與標籤顯示線上點餐牌號，本機流水號格式不變", () => {
+    const remoteOrder = {
+      ...baseJob,
+      order: { ...baseJob.order, mode: "外帶" as const, tableName: undefined, sourceType: "remote" as const, pickupNumber: "001" },
+    };
+    const receipt = formatPrinterJob(remoteOrder);
+    const kitchen = formatPrinterJob({ ...remoteOrder, printFullOrder: false });
+    const ticket = formatPrinterJob({ ...remoteOrder, ticketType: "pickup-ticket", printFullOrder: false });
+    const label = formatPrinterJob({ ...remoteOrder, profile: { ...baseJob.profile, mode: "tspl" }, printFullOrder: false });
+    for (const output of [receipt, kitchen, ticket, label]) expect(output).toContain("線上點餐 001號");
+
+    const localOrder = { ...remoteOrder, order: { ...remoteOrder.order, sourceType: "takeout" as const } };
+    expect(formatPrinterJob(localOrder)).toContain("牌號 001");
+    expect(formatPrinterJob(localOrder)).not.toContain("線上點餐 001號");
+  });
+
   it("掛單收據清楚標示尚未結帳，不輸出實收或找零金額", () => {
     const receipt = formatPrinterJob({
       ...baseJob,

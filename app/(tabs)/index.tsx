@@ -108,7 +108,7 @@ import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettings
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
 import { buildRemoteMenuSnapshot, EXTERNAL_TEXT_MODIFIER_GROUP_ID, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
 import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingMenuFiles, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
-import { buildLanMenuSyncSnapshot, parseLanIncomingOrder, parseLanMenuSyncSnapshot, reconcileLanMenu, type ParsedLanMenu } from "@/lib/pos/lan-sync-schema";
+import { buildLanMenuSyncSnapshot, parseLanIncomingOrder, parseLanMenuSyncSnapshot, reconcileIncomingHqMenu, reconcileLanMenu, type ParsedLanMenu } from "@/lib/pos/lan-sync-schema";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
 import { composeOrderNote, toggleOrderNoteOption, type OrderNoteSelections } from "@/lib/pos/order-notes";
 import { appendAuditEvent, createAuditEvent } from "@/lib/pos/audit";
@@ -1408,6 +1408,7 @@ export default function HomeScreen() {
       ...(mode === "電話" && phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : previousHeldOrder?.phoneNumber ? { phoneNumber: previousHeldOrder.phoneNumber } : {}),
       ...(previousHeldOrder?.customerName ? { customerName: previousHeldOrder.customerName } : {}),
       ...(previousHeldOrder?.pickupTime ? { pickupTime: previousHeldOrder.pickupTime } : {}),
+      ...((previousHeldOrder?.pickupNumber ?? loadedQrOrder?.pickupNumber) ? { pickupNumber: previousHeldOrder?.pickupNumber ?? loadedQrOrder?.pickupNumber } : {}),
       ...((previousHeldOrder?.sourceType ?? loadedQrOrder?.sourceType) ? { sourceType: previousHeldOrder?.sourceType ?? loadedQrOrder?.sourceType } : {}),
       ...((previousHeldOrder?.carrierId ?? loadedQrOrder?.carrierId) ? { carrierId: previousHeldOrder?.carrierId ?? loadedQrOrder?.carrierId } : {}),
       ...((previousHeldOrder?.remoteOrderId ?? loadedQrOrder?.remoteOrderId) ? { remoteOrderId: previousHeldOrder?.remoteOrderId ?? loadedQrOrder?.remoteOrderId } : {}),
@@ -1595,6 +1596,7 @@ export default function HomeScreen() {
       ...(heldOrder.phoneNumber ? { phoneNumber: heldOrder.phoneNumber } : {}),
       ...(heldOrder.customerName ? { customerName: heldOrder.customerName } : {}),
       ...(heldOrder.pickupTime ? { pickupTime: heldOrder.pickupTime } : {}),
+      ...(heldOrder.pickupNumber ? { pickupNumber: heldOrder.pickupNumber } : {}),
       ...(heldOrder.remoteOrderId ? { remoteOrderId: heldOrder.remoteOrderId } : {}),
       ...(heldOrder.sourceType ? { sourceType: heldOrder.sourceType } : { sourceType: "remote" as const }),
       ...(heldOrder.carrierId ? { carrierId: heldOrder.carrierId } : {}),
@@ -1628,6 +1630,7 @@ export default function HomeScreen() {
         if (remoteOrderFilesInFlightRef.current.has(file.uri)) continue;
         const previousFailure = failedRemoteOrderFileContentsRef.current.get(file.uri);
         if (previousFailure?.content === file.content && Date.now() < previousFailure.retryAt) continue;
+        if (previousFailure && previousFailure.content !== file.content) failedRemoteOrderFileContentsRef.current.delete(file.uri);
         remoteOrderFilesInFlightRef.current.add(file.uri);
         try {
           if (processedMenuUpdateFilesRef.current.get(file.uri) === file.content) {
@@ -1636,15 +1639,33 @@ export default function HomeScreen() {
             failedRemoteOrderFileContentsRef.current.delete(file.uri);
             continue;
           }
-          if (pendingMenuUpdatesByUriRef.current.get(file.uri)?.content === file.content) continue;
           const packet: unknown = JSON.parse(file.content);
-          stagePendingMenuUpdate(createPendingMenuUpdate(file.uri, file.name, file.content, "saf", packet));
+          const pending = createPendingMenuUpdate(file.uri, file.name, file.content, "saf", packet);
+          const current = dataRef.current;
+          if (!current) throw new Error("POS 本機資料尚未就緒，菜單會在下一輪重試。");
+          const updated = reconcileIncomingHqMenu(current, pending.snapshot, pending.parsedLan);
+          const updatedSnapshot = buildLanMenuSyncSnapshot(updated);
+          const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${JSON.stringify([updatedSnapshot.updatedBy, updatedSnapshot.tables, updatedSnapshot.kitchenPrinters, updatedSnapshot.categories, updatedSnapshot.items, updatedSnapshot.modifierGroups, updatedSnapshot.addons])}`;
+          await saveLocalState(updated);
+          dataRef.current = updated;
+          commitData(updated);
+          remoteMenuWriteQueueRef.current = remoteMenuWriteQueueRef.current.catch(() => undefined).then(async () => {
+            await exportRemoteMenuSnapshot(updatedSnapshot);
+            remoteMenuLastSignatureRef.current = exportSignature;
+          });
+          await remoteMenuWriteQueueRef.current;
+          processedMenuUpdateFilesRef.current.set(file.uri, file.content);
+          pendingMenuUpdatesByUriRef.current.delete(file.uri);
+          setPendingMenuUpdates((previous) => previous.filter((item) => item.uri !== file.uri));
+          await deleteIncomingRemoteOrderFile(file.uri);
+          processedMenuUpdateFilesRef.current.delete(file.uri);
           failedRemoteOrderFileContentsRef.current.delete(file.uri);
+          setRemoteOrderSyncNotice(`總部菜單 ${file.name} 已自動套用並回寫最新 menu_sync.json。`);
         } catch (error) {
           const prior = failedRemoteOrderFileContentsRef.current.get(file.uri);
           const delayMs = Math.min(prior?.content === file.content ? prior.delayMs * 2 : REMOTE_ORDER_RETRY_BASE_MS, REMOTE_ORDER_RETRY_MAX_MS);
           failedRemoteOrderFileContentsRef.current.set(file.uri, { content: file.content, delayMs, retryAt: Date.now() + delayMs });
-          setRemoteOrderSyncNotice(`總部菜單 ${file.name} 尚未加入確認佇列（來源檔保留）：${error instanceof Error ? error.message : String(error)}`);
+          setRemoteOrderSyncNotice(`總部菜單 ${file.name} 尚未完成套用、回寫或暫存清理（來源檔保留供重試）：${error instanceof Error ? error.message : String(error)}`);
         } finally { remoteOrderFilesInFlightRef.current.delete(file.uri); }
       }
       const files = await listIncomingRemoteOrderFiles();

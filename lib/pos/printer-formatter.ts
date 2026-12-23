@@ -39,6 +39,12 @@ function cleanText(value: unknown): string {
     .trim();
 }
 
+function remotePickupLabel(job: PrinterBatchJob): string | undefined {
+  if (job.order.sourceType !== "remote" || !job.order.pickupNumber) return undefined;
+  const number = cleanText(job.order.pickupNumber).replace(/^線上點餐\s*/u, "").replace(/\s*[號号]$/u, "").trim();
+  return number ? `線上點餐 ${number}號` : undefined;
+}
+
 function charWidth(character: string): number {
   const codePoint = character.codePointAt(0) ?? 0;
   if (/[\p{M}\p{Cf}]/u.test(character) || (codePoint >= 0xfe00 && codePoint <= 0xfe0f) || (codePoint >= 0xe0100 && codePoint <= 0xe01ef)) return 0;
@@ -394,6 +400,8 @@ function formatChoiceRows(
 }
 
 function formatReceiptContext(job: PrinterBatchJob): string {
+  const remotePickup = remotePickupLabel(job);
+  if (remotePickup) return `${job.order.mode}${job.order.mode === "內用" && job.order.tableName ? `  ${cleanText(job.order.tableName)}` : ""} · ${remotePickup}`;
   if (job.order.p2pOrder && job.order.pickupNumber) return `${job.order.mode} 取餐號 #${cleanText(job.order.pickupNumber)}`;
   if (job.order.mode === "內用" && job.order.tableName)
     return `內用  ${cleanText(job.order.tableName)}`;
@@ -405,7 +413,8 @@ function formatReceiptContext(job: PrinterBatchJob): string {
 function formatKitchenContext(job: PrinterBatchJob): string {
   const parts: string[] = [job.order.mode];
   if (job.order.tableName) parts.push(cleanText(job.order.tableName));
-  if (job.order.pickupNumber) parts.push(`牌號 ${cleanText(job.order.pickupNumber)}`);
+  if (remotePickupLabel(job)) parts.push(remotePickupLabel(job)!);
+  else if (job.order.pickupNumber) parts.push(`牌號 ${cleanText(job.order.pickupNumber)}`);
   return parts.join(" / ");
 }
 
@@ -413,9 +422,10 @@ export function formatPickupTicketPayload(job: PrinterBatchJob): string {
   const columns = 42;
   const fontSize = job.profile.pickupTicketFontSize ?? "standard";
   const isTable = job.order.mode === "內用" && Boolean(job.order.tableName);
+  const remotePickup = remotePickupLabel(job);
   const number = isTable
-    ? `桌號 ${cleanText(job.order.tableName)}`
-    : `牌號 ${cleanText(job.order.pickupNumber || job.order.number)}`;
+    ? `桌號 ${cleanText(job.order.tableName)}${remotePickup ? ` · ${remotePickup}` : ""}`
+    : remotePickup ?? `牌號 ${cleanText(job.order.pickupNumber || job.order.number)}`;
   const line = (text: string, alignment: "left" | "center" | "right" = "left", size: EscPosFontSize = "standard") => {
     const width = Math.max(1, Math.floor(columns / horizontalScale(size)));
     return `${ESC}3\x24${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}${scaledLine(fitColumns(text, width), size, true)}${LF}${ESC}2${fontCommand("standard")}\x1bE\x00`;
@@ -811,7 +821,7 @@ function tsplLabel(
   }
   addDashedRule(headerRuleY);
   const storeText = safeTsplText(job.order.storeName || "橘點 POS", 40);
-  const pickupText = `${safeTsplText(job.order.mode, 8)} 牌號：${safeTsplText(job.order.pickupNumber || job.order.number, 18)}`;
+  const pickupText = `${safeTsplText(job.order.mode, 8)} ${safeTsplText(remotePickupLabel(job) ?? `牌號：${job.order.pickupNumber || job.order.number}`, 24)}`;
   const [pickupXScale] = scaleTuple(pickupScale);
   const pickupWidth = tsplTextWidth(pickupText, pickupXScale);
   const storeAvailable = Math.max(12, rightLimit - margin - pickupWidth - 8);
