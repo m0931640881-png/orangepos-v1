@@ -984,6 +984,8 @@ describe("共用印表機 formatter", () => {
     expect(payload).toMatch(/\x1bd\x04\x1d\x56\x42\x00$/);
 
     const rawJob = { ...invoiceJob, einvoice: { ...invoiceJob.einvoice!, preview: false } };
+    const originalInvoiceBytes = formatPrinterJobBytes(rawJob);
+    expect(formatPrinterJobBytes({ ...rawJob, payloadBytesOverride: Uint8Array.from([0x01, 0x02, 0x03]) })).toEqual(originalInvoiceBytes);
     const bytes = Array.from(formatPrinterJobBytes(rawJob));
     const hasSequence = (sequence: number[]) => bytes.some((_, index) => sequence.every((byte, offset) => bytes[index + offset] === byte));
     expect(hasSequence([0x1d, 0x6b, 0x04])).toBe(true);

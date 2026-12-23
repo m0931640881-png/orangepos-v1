@@ -933,6 +933,7 @@ export function formatPrinterJobBytes(
   now = new Date(),
 ): Uint8Array {
   if (job.einvoice) return formatEInvoiceRawBytes(job);
+  if (job.payloadBytesOverride) return job.payloadBytesOverride;
   return encodePrinterJobPayload(job, formatPrinterJob(job, now));
 }
 
@@ -953,7 +954,7 @@ export function preparePrinterBatch(
   for (const job of jobs) {
     try {
       const payload = formatPrinterJob(job, now);
-      formatted.push({ ...job, payload, payloadBytes: job.einvoice ? formatEInvoiceRawBytes(job) : encodePrinterJobPayload(job, payload) });
+      formatted.push({ ...job, payload, payloadBytes: job.einvoice ? formatEInvoiceRawBytes(job) : job.payloadBytesOverride ?? encodePrinterJobPayload(job, payload) });
     } catch (error) {
       failures.push({
         id: job.id,

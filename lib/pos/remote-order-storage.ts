@@ -9,6 +9,7 @@ export const REMOTE_ORDER_DIRECTORY_KEY = "orangepos_remote_order_directory_uri_
 export const REMOTE_ORDER_ENABLED_KEY = "orangepos_remote_order_sync_enabled_v1";
 const MAX_INCOMING_JSON_BYTES = 1_000_000;
 const MAX_HELPER_MENU_JSON_BYTES = 1_000_000;
+const MAX_PRINT_TEMPLATE_JSON_BYTES = 512_000;
 const MIME_JSON = "application/json";
 
 export type IncomingJsonFile = { uri: string; name: string; content: string };
@@ -224,6 +225,28 @@ export async function writeRemoteSharedJson(directoryUri: string, fileName: stri
 export async function exportRemoteMenuSnapshot(value: unknown): Promise<void> {
   const root = await boundRoot();
   await writeRemoteSharedJson(root, "menu_sync.json", value);
+}
+
+/** Reads the optional shared print-template document using SAF only; no content:// getInfoAsync calls. */
+export async function readRemotePrintTemplatesFile(): Promise<string | null> {
+  const root = await getRemoteOrderDirectoryUri();
+  if (!root) return null;
+  assertAndroidSafUri(root);
+  const fileUri = await findFile(root, "print_templates.json");
+  if (!fileUri) return null;
+  const readBounded = async (uri: string): Promise<string> => {
+    const content = await FileSystem.StorageAccessFramework.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 });
+    if (content.length > MAX_PRINT_TEMPLATE_JSON_BYTES || new TextEncoder().encode(content).length > MAX_PRINT_TEMPLATE_JSON_BYTES) {
+      throw new Error("列印模板超過 512 KB 安全上限，未讀取。");
+    }
+    return content;
+  };
+  const first = await readBounded(fileUri);
+  const currentUri = await findFile(root, "print_templates.json");
+  if (currentUri !== fileUri) throw new Error("列印模板正在更新，將於下一輪重新讀取。");
+  const second = await readBounded(currentUri);
+  if (first !== second) throw new Error("列印模板讀取期間內容有變動，將於下一輪重新讀取。");
+  return second;
 }
 
 /** Reads a bounded SAF document twice and accepts only the same URI/content on both reads. */

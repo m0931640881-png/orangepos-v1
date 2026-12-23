@@ -381,6 +381,8 @@ export type PrinterBatchJob = {
   delegatedFromName?: string;
   ticketType?: "pickup-ticket";
   payloadOverride?: string;
+  /** Transient application-layer bytes; electronic-invoice proofs always use their dedicated encoder. */
+  payloadBytesOverride?: Uint8Array;
   /** Proof data for a dedicated electronic-invoice printer. */
   einvoice?: {
     preview?: boolean;

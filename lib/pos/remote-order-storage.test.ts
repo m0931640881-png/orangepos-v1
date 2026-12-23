@@ -228,6 +228,34 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     await expect(readHelperMenuSnapshot()).resolves.toBeNull();
   });
 
+  it("讀取共享 print_templates.json 以 SAF 雙讀確認完整且不呼叫 content URI metadata", async () => {
+    const templateUri = childUri("print_templates.json");
+    const content = JSON.stringify({ updatedAt: 123, templates: { receipt: { paperWidthMm: 58 } } });
+    mocks.directories.set(mocks.rootUri, [templateUri]);
+    mocks.files.set(templateUri, content);
+    const { readRemotePrintTemplatesFile } = await import("./remote-order-storage");
+
+    await expect(readRemotePrintTemplatesFile()).resolves.toBe(content);
+    expect(mocks.readAsStringAsync).toHaveBeenCalledTimes(2);
+    expect(mocks.readAsStringAsync).toHaveBeenCalledWith(templateUri, { encoding: "utf8" });
+    expect(mocks.getInfoAsync).not.toHaveBeenCalled();
+    expect(mocks.makeDirectoryAsync).not.toHaveBeenCalled();
+  });
+
+  it("共享 print_templates.json 缺檔時回傳 null，讀取期間內容變動時拒絕採用", async () => {
+    const { readRemotePrintTemplatesFile: readMissing } = await import("./remote-order-storage");
+    await expect(readMissing()).resolves.toBeNull();
+    expect(mocks.readAsStringAsync).not.toHaveBeenCalled();
+
+    vi.resetModules();
+    const templateUri = childUri("print_templates.json");
+    mocks.directories.set(mocks.rootUri, [templateUri]);
+    mocks.files.set(templateUri, "first");
+    mocks.readAsStringAsync.mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+    const { readRemotePrintTemplatesFile } = await import("./remote-order-storage");
+    await expect(readRemotePrintTemplatesFile()).rejects.toThrow("內容有變動");
+  });
+
   it("共享目錄輸出時刪除舊日期備份／CSV，再寫入今日雙檔，保留其他內容", async () => {
     const oldJson = childUri("OrangePOS_全機備份_20261210.json");
     const oldCsv = childUri("OrangePOS_營業報表明細_20261210.csv");
