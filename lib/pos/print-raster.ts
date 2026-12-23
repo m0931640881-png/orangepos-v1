@@ -25,7 +25,7 @@ export type RasterPngRenderer = (document: RasterDocument) => Promise<string>;
 const MAX_NATIVE_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const GS_V0 = [0x1d, 0x76, 0x30, 0x00] as const;
 const CUT = [0x1d, 0x56, 0x42, 0x00] as const;
-const FEED_LINES = [0x1b, 0x64, 0x04] as const;
+const FEED_LINES = [0x1b, 0x64, 0x06] as const;
 
 function clean(value: unknown): string {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim() : "";
@@ -500,7 +500,7 @@ function escPosDocumentText(document: RasterDocument, fontMode?: PrinterFontMode
       chunks.push(`${lineSpacing}\x1ba${row.align === "center" ? "\x01" : row.align === "right" ? "\x02" : "\x00"}${font}\x1bE${row.bold ? "\x01" : "\x00"}${text}\n\x1bE\x00\x1d!\x00\x1b2`);
     }
   }
-  chunks.push("\x1b2\x1d!\x00\x1bE\x00\x1bd\x04\x1dVB\x00");
+  chunks.push("\x1b2\x1d!\x00\x1bE\x00\x1bd\x06\x1dVB\x00");
   return chunks.join("");
 }
 

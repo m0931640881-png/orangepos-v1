@@ -172,7 +172,7 @@ describe("共享模板和 GS v 0 光柵單據", () => {
     expect(nativeText).not.toContain("NT$");
     expect(nativeText).not.toContain("×");
     expect(Array.from(job!.payloadBytesOverride!).some((byte, index, bytes) => byte === 0x1d && bytes[index + 1] === 0x21 && bytes[index + 2] === 0x11)).toBe(true);
-    expect(Array.from(job!.payloadBytesOverride!.slice(-7))).toEqual([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]);
+    expect(Array.from(job!.payloadBytesOverride!.slice(-7))).toEqual([0x1b, 0x64, 0x06, 0x1d, 0x56, 0x42, 0x00]);
   });
 
   it("BIG5 可編碼內容遵循印表機已選的 UTF-8／GBK 原生編碼模式", async () => {
@@ -197,6 +197,7 @@ describe("共享模板和 GS v 0 光柵單據", () => {
     expect(render).toHaveBeenCalledTimes(1);
     expect(job?.payloadOverride).toBe("[GS v 0 raster]");
     expect(Array.from(job!.payloadBytesOverride!.slice(2, 6))).toEqual([0x1d, 0x76, 0x30, 0x00]);
+    expect(Array.from(job!.payloadBytesOverride!.slice(-7))).toEqual([0x1b, 0x64, 0x06, 0x1d, 0x56, 0x42, 0x00]);
   });
 
   it("per_item 會把每份廚房單拆成獨立 job，總部明確設定優先於本機後備", async () => {
@@ -208,7 +209,7 @@ describe("共享模板和 GS v 0 光柵單據", () => {
       const text = decodeBig5(job.payloadBytesOverride!);
       expect(text).toContain("熱炒廚房機");
       expect(text).toContain("總數量：1");
-      expect(Array.from(job.payloadBytesOverride!.slice(-7))).toEqual([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]);
+      expect(Array.from(job.payloadBytesOverride!.slice(-7))).toEqual([0x1b, 0x64, 0x06, 0x1d, 0x56, 0x42, 0x00]);
     }
 
     const hqSnapshot = parsePrintTemplateDocument({ templates: { kitchen: { cutMode: "whole_order" } } })!;
