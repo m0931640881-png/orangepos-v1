@@ -64,6 +64,35 @@ describe("POS LAN unified schema", () => {
     expect(parsed?.snapshot.modifierGroups[0]?.id).toBe("g1");
   });
 
+  it("LAN輕量更新保留缺省時價/路由/設定，並解析包裝層ISO時間與模板", () => {
+    const local = {
+      ...emptyPosState,
+      menuUpdatedAt: Date.parse("2026-12-01T00:00:00.000Z"),
+      categories: [{ id: "c1", name: "舊分類", color: "blue", sort: 0, kitchenKeywords: ["本機分類詞"], kitchenPrinterProfileId: "local-category-printer" }],
+      products: [{ id: "p1", categoryId: "c1", name: "舊商品", subtitle: "", price: 100, isVariablePrice: true, active: true, groupIds: [], kitchenKeywords: ["本機商品詞"], kitchenPrinterProfileId: "local-product-printer" }],
+      addons: [{ id: "local-addon", name: "本機加料", price: 5 }],
+      orderNoteGroups: [{ id: "local-note", name: "本機備註", multi: false, options: [{ id: "n1", name: "少冰" }] }],
+    };
+    const parsed = parseLanMenuSyncSnapshot({
+      type: "MENU_UPDATE",
+      payload: { data: {
+        updatedAt: "2026-12-02T00:00:00.000Z", updatedBy: "hq",
+        categories: [{ id: "c1", name: "新分類", sortOrder: 0 }],
+        items: [{ id: "p1", categoryId: "c1", name: "新商品", price: 120 }],
+        groups: [], printTemplates: { templates: { receipt: { enabled: true } } },
+      } },
+    });
+    expect(parsed?.snapshot.updatedAt).toBe(Date.parse("2026-12-02T00:00:00.000Z"));
+    expect(parsed?.snapshot.printTemplates).toEqual({ templates: { receipt: { enabled: true } } });
+    const applied = reconcileLanMenu(local, parsed!);
+    expect(applied.products[0]).toMatchObject({ isVariablePrice: true, kitchenKeywords: ["本機商品詞"], kitchenPrinterProfileId: "local-product-printer" });
+    expect(applied.categories[0]).toMatchObject({ kitchenKeywords: ["本機分類詞"], kitchenPrinterProfileId: "local-category-printer" });
+    expect(applied.addons).toEqual(local.addons);
+    expect(applied.orderNoteGroups).toEqual(local.orderNoteGroups);
+    const hqApplied = reconcileIncomingHqMenu(local, parsed!.snapshot, parsed!);
+    expect(hqApplied.products[0]).toMatchObject({ isVariablePrice: true, kitchenKeywords: ["本機商品詞"], kitchenPrinterProfileId: "local-product-printer" });
+  });
+
   it("自動套用 HQ 菜單時同步 tables 與售完狀態並保留本機商品圖片", () => {
     const local = {
       ...emptyPosState,

@@ -106,9 +106,9 @@ import { QrOrderingPanel, type QrOrderingStatus } from "@/components/pos/QrOrder
 import { AuditLogPanel } from "@/components/pos/AuditLogPanel";
 import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettingsModal";
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
-import { buildRemoteMenuSnapshot, EXTERNAL_TEXT_MODIFIER_GROUP_ID, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
+import { buildHostMenuSyncSnapshot, buildRemoteMenuSnapshot, EXTERNAL_TEXT_MODIFIER_GROUP_ID, getHostMenuSyncSignature, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
 import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingMenuFiles, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
-import { importPrintTemplateDocument, refreshPrintTemplateCache } from "@/lib/pos/print-template-cache";
+import { getPrintTemplateSnapshot, importPrintTemplateDocument, refreshPrintTemplateCache } from "@/lib/pos/print-template-cache";
 import { materializePrinterBatchJobs } from "@/lib/pos/print-raster";
 import { buildLanMenuSyncSnapshot, parseLanIncomingOrder, parseLanMenuSyncSnapshot, reconcileIncomingHqMenu, reconcileLanMenu, type ParsedLanMenu } from "@/lib/pos/lan-sync-schema";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
@@ -131,6 +131,7 @@ const fmt = (n: number) => money(n);
 const sameChoices = (a: Choice[], b: Choice[]) => JSON.stringify([...a].sort((x,y)=>`${x.groupId}${x.optionId}`.localeCompare(`${y.groupId}${y.optionId}`))) === JSON.stringify([...b].sort((x,y)=>`${x.groupId}${x.optionId}`.localeCompare(`${y.groupId}${y.optionId}`)));
 const posMenuOnly = (state: PosState) => projectMenuOnly({ categories: state.categories, products: state.products, groups: state.groups });
 const menuContentSignature = (menu: { categories: unknown[]; products: unknown[]; groups: unknown[] }) => JSON.stringify([menu.categories, menu.products, menu.groups]);
+const sharedMenuContentSignature = (state: PosState) => getHostMenuSyncSignature(buildHostMenuSyncSnapshot(state));
 
 type ManagementKind = "products" | "categories" | "modifiers" | "tables";
 type PendingOwnerApproval = { label: string; action: () => Promise<void>; resolve: () => void; reject: (error: Error) => void };
@@ -303,8 +304,13 @@ export default function HomeScreen() {
     const session = firebaseSessionRef.current;
     const nextMenu = posMenuOnly(next);
     const menuChanged = !!previous && menuContentSignature(posMenuOnly(previous)) !== menuContentSignature(nextMenu);
-    dataRef.current = next;
-    setData(next);
+    const sharedMenuChanged = !!previous && sharedMenuContentSignature(previous) !== sharedMenuContentSignature(next);
+    const committed = sharedMenuChanged
+      ? { ...next, menuUpdatedAt: next.menuUpdatedAt && next.menuUpdatedAt > (previous?.menuUpdatedAt ?? 0) ? next.menuUpdatedAt : Date.now() }
+      : next;
+    dataRef.current = committed;
+    setData(committed);
+    if (sharedMenuChanged) void saveLocalState(committed).catch((error) => setLoadError(`菜單同步時間戳保存失敗：${error instanceof Error ? error.message : String(error)}`));
     // All manual category/product/modifier edits pass through commitData. Remote snapshots and first-load seeds are not re-uploaded.
     if (menuChanged && session && loggedInEmployeeIdRef.current) {
       const remoteSignature = session.menu ? menuContentSignature(projectMenuOnly(session.menu)) : null;
@@ -327,23 +333,34 @@ export default function HomeScreen() {
       if (!snapshot) return "invalid";
       const fingerprint = `${directoryUri}:${content}`;
       if (helperMenuLastFingerprintRef.current === fingerprint) return "none";
+      const current = dataRef.current;
+      if (!current) return "none";
+      if (snapshot.updatedAt === undefined || snapshot.updatedAt <= (current.menuUpdatedAt ?? 0)) {
+        helperMenuLastFingerprintRef.current = fingerprint;
+        return "none";
+      }
       if (snapshot.printTemplates !== undefined) {
         try { await importPrintTemplateDocument(snapshot.printTemplates); }
         catch { /* A template cache failure must not block an otherwise valid menu snapshot. */ }
       }
-      const current = dataRef.current;
-      if (!current) return "none";
       const localSnapshot = buildRemoteMenuSnapshot(current);
       const menuSignature = (value: typeof snapshot | typeof localSnapshot) => JSON.stringify([value.categories, value.products, value.modifierGroups]);
       const matches = menuSignature(localSnapshot) === menuSignature(snapshot);
+      const currentTemplates = await getPrintTemplateSnapshot();
       if (matches) {
+        if (snapshot.updatedAt !== undefined && snapshot.updatedAt > (current.menuUpdatedAt ?? 0)) {
+          const versioned = { ...current, menuUpdatedAt: snapshot.updatedAt };
+          await saveLocalState(versioned);
+          dataRef.current = versioned;
+          setData(versioned);
+        }
         helperMenuLastFingerprintRef.current = fingerprint;
-        remoteMenuLastSignatureRef.current = `${directoryUri}:${JSON.stringify([localSnapshot.categories, localSnapshot.products, localSnapshot.modifierGroups, localSnapshot.tables])}`;
+        remoteMenuLastSignatureRef.current = `${directoryUri}:${getHostMenuSyncSignature(buildHostMenuSyncSnapshot(current, currentTemplates))}`;
         return "handled";
       }
       const updated = reconcileHelperMenuSnapshot(current, snapshot);
-      const updatedSnapshot = buildRemoteMenuSnapshot(updated);
-      const exportSignature = `${directoryUri}:${JSON.stringify([updatedSnapshot.categories, updatedSnapshot.products, updatedSnapshot.modifierGroups, updatedSnapshot.tables])}`;
+      const updatedSnapshot = buildHostMenuSyncSnapshot(updated, currentTemplates);
+      const exportSignature = `${directoryUri}:${getHostMenuSyncSignature(updatedSnapshot)}`;
       await saveLocalState(updated);
       helperMenuLastFingerprintRef.current = fingerprint;
       // Suppress the automatic local export caused by adopting this exact helper snapshot.
@@ -747,14 +764,15 @@ export default function HomeScreen() {
       if (!latest) return;
       const helperStatus = await syncHelperMenuSnapshot(remoteOrderDirectoryUri);
       if (helperStatus !== "none") return;
-      const snapshot = buildLanMenuSyncSnapshot(latest);
-      const serialized = `${remoteOrderDirectoryUri}:${JSON.stringify([snapshot.updatedBy, snapshot.tables, snapshot.kitchenPrinters, snapshot.categories, snapshot.items, snapshot.modifierGroups, snapshot.addons])}`;
+      const printTemplates = await getPrintTemplateSnapshot();
+      const snapshot = buildHostMenuSyncSnapshot(latest, printTemplates);
+      const serialized = `${remoteOrderDirectoryUri}:${getHostMenuSyncSignature(snapshot)}`;
       if (remoteMenuLastSignatureRef.current === serialized) return;
       await exportRemoteMenuSnapshot(snapshot);
       remoteMenuLastSignatureRef.current = serialized;
       setRemoteOrderSyncNotice("");
     }).catch((error) => setRemoteOrderSyncNotice(`菜單背景匯出失敗：${error instanceof Error ? error.message : String(error)}`));
-  }, [data?.categories, data?.products, data?.groups, data?.tables, data?.printerProfiles, data?.addons, remoteOrderDirectoryUri, syncHelperMenuSnapshot]);
+  }, [data?.categories, data?.products, data?.groups, data?.tables, data?.orderNoteGroups, data?.printerProfiles, data?.addons, remoteOrderDirectoryUri, syncHelperMenuSnapshot]);
   useEffect(() => {
     if (!remoteOrderDirectoryUri || Platform.OS !== "android") return;
     let active = true;
@@ -1540,11 +1558,21 @@ export default function HomeScreen() {
     }
     setMenuUpdateApplyBusy(true);
     try {
+      if (pending.snapshot.updatedAt === undefined || pending.snapshot.updatedAt <= (current.menuUpdatedAt ?? 0)) {
+        pendingMenuUpdatesByUriRef.current.delete(pending.uri);
+        setPendingMenuUpdates((previous) => previous.filter((item) => item.uri !== pending.uri));
+        Alert.alert("菜單未套用", "這份菜單沒有有效且較新的更新時間，為避免舊資料覆蓋，已略過套用。");
+        return;
+      }
+      if (pending.snapshot.printTemplates !== undefined) {
+        try { await importPrintTemplateDocument(pending.snapshot.printTemplates); }
+        catch { /* Template import must not block a valid menu update. */ }
+      }
       const updated = pending.parsedLan
         ? reconcileLanMenu(current, pending.parsedLan)
         : reconcileHelperMenuSnapshot(current, pending.snapshot);
-      const updatedSnapshot = buildLanMenuSyncSnapshot(updated);
-      const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${JSON.stringify([updatedSnapshot.updatedBy, updatedSnapshot.tables, updatedSnapshot.kitchenPrinters, updatedSnapshot.categories, updatedSnapshot.items, updatedSnapshot.modifierGroups, updatedSnapshot.addons])}`;
+      const updatedSnapshot = buildHostMenuSyncSnapshot(updated, await getPrintTemplateSnapshot());
+      const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${getHostMenuSyncSignature(updatedSnapshot)}`;
       await saveLocalState(updated);
       if (remoteOrderDirectoryUri && Platform.OS === "android") {
         try { await exportRemoteMenuSnapshot(updatedSnapshot); }
@@ -1651,9 +1679,16 @@ export default function HomeScreen() {
           const pending = createPendingMenuUpdate(file.uri, file.name, file.content, "saf", packet);
           const current = dataRef.current;
           if (!current) throw new Error("POS 本機資料尚未就緒，菜單會在下一輪重試。");
+          if (pending.snapshot.updatedAt === undefined || pending.snapshot.updatedAt <= (current.menuUpdatedAt ?? 0)) {
+            processedMenuUpdateFilesRef.current.set(file.uri, file.content);
+            await deleteIncomingRemoteOrderFile(file.uri);
+            processedMenuUpdateFilesRef.current.delete(file.uri);
+            failedRemoteOrderFileContentsRef.current.delete(file.uri);
+            continue;
+          }
           const updated = reconcileIncomingHqMenu(current, pending.snapshot, pending.parsedLan);
-          const updatedSnapshot = buildLanMenuSyncSnapshot(updated);
-          const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${JSON.stringify([updatedSnapshot.updatedBy, updatedSnapshot.tables, updatedSnapshot.kitchenPrinters, updatedSnapshot.categories, updatedSnapshot.items, updatedSnapshot.modifierGroups, updatedSnapshot.addons])}`;
+          const updatedSnapshot = buildHostMenuSyncSnapshot(updated, await getPrintTemplateSnapshot());
+          const exportSignature = `${remoteOrderDirectoryUri ?? ""}:${getHostMenuSyncSignature(updatedSnapshot)}`;
           await saveLocalState(updated);
           dataRef.current = updated;
           commitData(updated);

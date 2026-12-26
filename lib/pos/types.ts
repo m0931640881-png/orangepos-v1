@@ -1,12 +1,12 @@
 import { DEFAULT_DELIVERY_RULES } from "./delivery-smart-routing";
 
-export type Category = { id: string; name: string; color: string; sort: number };
+export type Category = { id: string; name: string; color: string; sort: number; kitchenKeywords?: string[]; kitchenPrinterProfileId?: string };
 export type Option = { id: string; name: string; price: number };
 export type Addon = { id: string; name: string; price: number };
 export type ModifierGroup = { id: string; name: string; required: boolean; multi: boolean; maxSelect?: number; options: Option[] };
 export type OrderNoteOption = { id: string; name: string; price?: number };
 export type OrderNoteGroup = { id: string; name: string; multi: boolean; maxSelect?: number; options: OrderNoteOption[] };
-export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean; printLabel?: boolean };
+export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; kitchenKeywords?: string[]; kitchenPrinterProfileId?: string; isVariablePrice?: boolean; printLabel?: boolean };
 export type ScanOrderAlertSoundMode = "voice1" | "voice2" | "doorbell" | "kitchen";
 export type ScanOrderMode = "automatic" | "manual";
 export type DeliverySmartRoutingRule = {
@@ -440,6 +440,8 @@ export type PosState = {
   categories: Category[];
   products: Product[];
   groups: ModifierGroup[];
+  /** Latest accepted or locally published menu revision, in Unix milliseconds. */
+  menuUpdatedAt?: number;
   /** Optional HQ/helper add-on dictionary retained for cross-device menu interchange. */
   addons?: Addon[];
   /** Plain-text order-level note choices; array order is the display and print order. */
@@ -922,6 +924,7 @@ export function normalizePosState(state: PosState): PosState {
   }) : [];
   return {
     ...cleanState,
+    menuUpdatedAt: Number.isFinite(legacy.menuUpdatedAt) && Number(legacy.menuUpdatedAt) >= 0 ? Number(legacy.menuUpdatedAt) : undefined,
     products,
     addons,
     emailGroups: Array.isArray(groups) && groups.length === 2

@@ -1,5 +1,6 @@
 import type { FirebaseSharedMenu } from "./firebase-realtime";
 import { isValidSharedMenu, projectMenuOnly } from "./firebase-realtime-model";
+import { getMenuInputUpdatedAt } from "./remote-order-sync";
 
 export const PRODUCTION_POS_API = "https://orangepos.orangepos-tw.workers.dev/api";
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -17,9 +18,7 @@ function timestamp(value: unknown): number | null {
 }
 
 export function getMenuSnapshotUpdatedAt(value: unknown): number | null {
-  if (!isRecord(value)) return null;
-  const menu = isRecord(value.menuData) ? value.menuData : isRecord(value.menu) ? value.menu : value;
-  return timestamp(menu.updatedAt) ?? timestamp(menu.generatedAt) ?? timestamp(value.updatedAt) ?? timestamp(value.generatedAt);
+  return getMenuInputUpdatedAt(value) ?? (isRecord(value) ? timestamp(value.updatedAt) ?? timestamp(value.generatedAt) : null);
 }
 
 export function getMenuSyncFileUpdatedAt(contents: string | null): number | null {

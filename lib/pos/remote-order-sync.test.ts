@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRemoteMenuSnapshot, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "./remote-order-sync";
+import { buildHostMenuSyncSnapshot, buildRemoteMenuSnapshot, getMenuInputUpdatedAt, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isRemoteScanHeldOrder, mergeIncomingHeldOrder, normalizeMenuUpdatedAt, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "./remote-order-sync";
 import { cartTotal, emptyPosState, type Category, type ModifierGroup, type Product } from "./types";
 
 const categories: Category[] = [
@@ -147,6 +147,78 @@ describe("遠端菜單與訂單同步", () => {
       menuData: { categories: [{ id: "c1", name: "主餐" }], products: [{ id: "p1", name: "上架", categoryId: "c1", price: 20 }], modifierGroups: [] },
     });
     expect(reverseAliases?.snapshot.products).toMatchObject([{ id: "p1", active: true }]);
+  });
+
+  it("解析payload.data中的MENU_UPDATE及orangepos_menu_sync最外層欄位，統一數字和ISO更新戳", () => {
+    const packet = {
+      type: "MENU_UPDATE",
+      payload: { data: {
+        format: "orangepos_menu_sync", schemaVersion: 1, updatedBy: "hq", updatedAt: "2026-12-03T04:05:06.000Z",
+        categories: [{ id: "c1", name: "主餐" }],
+        items: [{ id: "preferred", name: "採用items", categoryId: "c1", price: 10 }],
+        products: [{ id: "ignored", name: "不覆蓋items", categoryId: "c1", price: 20 }],
+        groups: [], modifierGroups: [{ id: "ignored-group", name: "不覆蓋groups", options: [] }],
+      } },
+    };
+    const parsed = parseIncomingMenuUpdate(packet);
+    expect(parsed?.snapshot.updatedAt).toBe(Date.parse("2026-12-03T04:05:06.000Z"));
+    expect(parsed?.snapshot.products.map((product) => product.id)).toEqual(["preferred"]);
+    expect(parsed?.snapshot.modifierGroups).toEqual([]);
+    expect(normalizeMenuUpdatedAt("1796270706000")).toBe(1_796_270_706_000);
+    expect(getMenuInputUpdatedAt({ updatedAt: 123, payload: { data: { updatedAt: "2026-12-03T04:05:06.000Z" } } }))
+      .toBe(Date.parse("2026-12-03T04:05:06.000Z"));
+    expect(isHelperMenuSnapshotCandidate({
+      format: "orangepos_menu_sync", updatedBy: "host", categories: [{ id: "c1", name: "主餐" }], items: [],
+    })).toBe(false);
+    expect(parseIncomingMenuUpdate({ type: "MENU_UPDATE", payload: { data: { ...packet.payload.data, updatedBy: "host" } } })).toBeNull();
+  });
+
+  it("主機完整雙寫serializer輸出host格式、停售三狀態與完整共享欄位", () => {
+    const snapshot = buildHostMenuSyncSnapshot({
+      ...emptyPosState,
+      ...state,
+      addons: [{ id: "addon", name: "加料", price: 15 }],
+      orderNoteGroups: [{ id: "note-group", name: "備註選擇", multi: false, options: [{ id: "no-onion", name: "不要蔥" }] }],
+    }, { templates: { receipt: { enabled: true } } }, 1_796_270_706_000);
+    expect(snapshot).toMatchObject({
+      format: "orangepos_menu_sync", schemaVersion: 1, updatedBy: "host", updatedAt: 1_796_270_706_000,
+      categories: [{ id: "cat-first", sort: 1 }, { id: "cat-late", sort: 2 }], tables: ["A1", "A2", "B1"],
+      addons: [{ id: "addon" }], orderNoteGroups: [{ id: "note-group" }],
+      printTemplates: { templates: { receipt: { enabled: true } } },
+    });
+    expect(snapshot.items.map((product) => [product.active, product.available, product.soldOut, product.isMarketPrice, product.isVariablePrice]))
+      .toEqual([[true, true, false, false, false], [false, false, true, true, true]]);
+    expect(snapshot.products).toEqual(snapshot.items);
+    expect(snapshot.groups).toEqual(snapshot.modifierGroups);
+    expect(snapshot).toHaveProperty("kitchenPrinters");
+    expect(snapshot).toHaveProperty("orderNotes");
+  });
+
+  it("輕量推播缺少附加陣列或路由欄位時保留同ID本機資料及更新時間", () => {
+    const local = {
+      ...emptyPosState,
+      ...state,
+      menuUpdatedAt: 100,
+      addons: [{ id: "local-addon", name: "本機加料", price: 5 }],
+      orderNoteGroups: [{ id: "local-notes", name: "本機備註", multi: false, options: [{ id: "n1", name: "少冰" }] }],
+      categories: [{ ...categories[0]!, kitchenKeywords: ["飯"], kitchenPrinterProfileId: "printer-cat" }, categories[1]!],
+      products: [{ ...products[0]!, isVariablePrice: true, kitchenKeywords: ["雞"], kitchenPrinterProfileId: "printer-product" }, products[1]!],
+    };
+    const parsed = parseHelperMenuSnapshot({
+      type: "MENU_UPDATE", updatedAt: 200,
+      payload: { data: {
+        categories: [{ id: "cat-late", name: "飲品", sort: 2 }, { id: "cat-first", name: "主餐", sort: 1 }],
+        items: [{ id: "fixed", name: "更新品名", categoryId: "cat-first", price: 90 }],
+        groups: [],
+      } },
+    });
+    expect(parsed?.updatedAt).toBe(200);
+    const merged = reconcileHelperMenuSnapshot(local, parsed!);
+    expect(merged.menuUpdatedAt).toBe(200);
+    expect(merged.addons).toEqual(local.addons);
+    expect(merged.orderNoteGroups).toEqual(local.orderNoteGroups);
+    expect(merged.categories.find((category) => category.id === "cat-late")).toMatchObject({ kitchenKeywords: ["飯"], kitchenPrinterProfileId: "printer-cat" });
+    expect(merged.products[0]).toMatchObject({ isVariablePrice: true, kitchenKeywords: ["雞"], kitchenPrinterProfileId: "printer-product" });
   });
 
   it("全量替換遠端菜單但保留同 ID 商品本機圖片/印表機綁定及其他POS狀態", () => {

@@ -1,6 +1,6 @@
 import type { Addon, PosState } from "./types";
 import { getPrinterRole } from "./printer-role";
-import { parseIncomingRemoteOrder, parseHelperMenuSnapshot, reconcileHelperMenuSnapshot, type IncomingRemoteOrder, type RemoteMenuSnapshot } from "./remote-order-sync";
+import { getMenuInputUpdatedAt, parseIncomingRemoteOrder, parseHelperMenuSnapshot, reconcileHelperMenuSnapshot, type IncomingRemoteOrder, type RemoteMenuSnapshot } from "./remote-order-sync";
 
 export type LanMenuSyncSnapshot = {
   updatedAt: number;
@@ -29,7 +29,7 @@ export type LanMenuSyncSnapshot = {
   addons: Addon[];
 };
 
-export type ParsedLanMenu = { snapshot: RemoteMenuSnapshot; addons: Addon[]; kitchenPrinters: string[]; kitchenPrinterByProductId: Map<string, string>; printLabelByProductId: Map<string, boolean> };
+export type ParsedLanMenu = { snapshot: RemoteMenuSnapshot; addons?: Addon[]; kitchenPrinters?: string[]; kitchenPrinterByProductId: Map<string, string>; printLabelByProductId: Map<string, boolean> };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= 200;
@@ -78,23 +78,34 @@ export function buildLanMenuSyncSnapshot(state: Pick<PosState, "categories" | "p
 /** Strict parser for the POS/HQ shared dictionary. Converts it to the validated internal menu representation. */
 export function parseLanMenuSyncSnapshot(input: unknown, requireHq = true): ParsedLanMenu | null {
   if (!isRecord(input)) return null;
-  const raw = isRecord(input.menuData) ? input.menuData : isRecord(input.menu) ? input.menu : input;
+  let raw = input;
+  for (let depth = 0; depth < 6; depth += 1) {
+    const nested = [raw.menuData, raw.menu, raw.payload, raw.data].find(isRecord);
+    if (!nested) break;
+    raw = nested;
+    if (Array.isArray(raw.categories)) break;
+  }
   const rawItems = Array.isArray(raw.items) ? raw.items : raw.products;
-  const rawGroups = Array.isArray(raw.modifierGroups) ? raw.modifierGroups : raw.groups;
-  const rawAddons = raw.addons === undefined ? [] : raw.addons;
-  if (!Number.isSafeInteger(raw.updatedAt) || (raw.updatedAt as number) < 0
+  const rawGroups = Array.isArray(raw.groups) ? raw.groups : raw.modifierGroups;
+  const rawAddons = raw.addons;
+  const updatedAt = getMenuInputUpdatedAt(input);
+  if (updatedAt === null
     || (raw.updatedBy !== "pos" && raw.updatedBy !== "hq") || (requireHq && raw.updatedBy !== "hq")
-    || !Array.isArray(raw.tables) || raw.tables.some((table) => !isText(table))
-    || !Array.isArray(raw.kitchenPrinters) || raw.kitchenPrinters.some((name) => !isText(name))
+    || (raw.tables !== undefined && (!Array.isArray(raw.tables) || raw.tables.some((table) => !isText(table))))
+    || (raw.kitchenPrinters !== undefined && (!Array.isArray(raw.kitchenPrinters) || raw.kitchenPrinters.some((name) => !isText(name))))
     || !Array.isArray(raw.categories) || !Array.isArray(rawItems)
-    || !Array.isArray(rawGroups) || !Array.isArray(rawAddons)) return null;
+    || !Array.isArray(rawGroups) || (rawAddons !== undefined && !Array.isArray(rawAddons))) return null;
 
   const categories = raw.categories.map((entry, index) => {
     if (!isRecord(entry) || !isText(entry.id) || !isText(entry.name)
       || !Number.isSafeInteger(entry.sortOrder) || (entry.sortOrder as number) < 0) return null;
     const color = entry.color === undefined ? "#F15A24" : isText(entry.color) ? entry.color : null;
     if (color === null) return null;
-    return { id: entry.id, name: entry.name, sort: entry.sortOrder, color, index };
+    if ((entry.kitchenKeywords !== undefined && (!Array.isArray(entry.kitchenKeywords) || entry.kitchenKeywords.some((word) => typeof word !== "string")))
+      || (entry.kitchenPrinterProfileId !== undefined && typeof entry.kitchenPrinterProfileId !== "string")) return null;
+    return { id: entry.id, name: entry.name, sort: entry.sortOrder, color, index,
+      ...(Array.isArray(entry.kitchenKeywords) ? { kitchenKeywords: entry.kitchenKeywords } : {}),
+      ...(typeof entry.kitchenPrinterProfileId === "string" ? { kitchenPrinterProfileId: entry.kitchenPrinterProfileId } : {}) };
   });
   if (categories.some((entry) => entry === null) || new Set(categories.map((entry) => entry!.id)).size !== categories.length) return null;
   const categoryIds = new Set(categories.map((entry) => entry!.id));
@@ -131,26 +142,34 @@ export function parseLanMenuSyncSnapshot(input: unknown, requireHq = true): Pars
       || (active !== undefined && typeof active !== "boolean")
       || (available !== undefined && typeof available !== "boolean")
       || (soldOut !== undefined && typeof soldOut !== "boolean")
+      || (entry.kitchenKeywords !== undefined && (!Array.isArray(entry.kitchenKeywords) || entry.kitchenKeywords.some((word) => typeof word !== "string")))
+      || (entry.kitchenPrinterProfileId !== undefined && typeof entry.kitchenPrinterProfileId !== "string")
       || typeof kitchenPrinter !== "string" || kitchenPrinter.length > 1000
       || typeof printLabel !== "boolean"
       || !Array.isArray(modifierGroupIds) || modifierGroupIds.some((groupId) => !isText(groupId) || !groupIds.has(groupId))) return null;
     return {
       id, categoryId, name, price,
       isVariablePrice: marketPrice === true,
+      isVariablePriceProvided: marketPrice !== undefined,
       active: active !== false && available !== false && soldOut !== true,
       modifierGroupIds: [...new Set(modifierGroupIds as string[])],
       kitchenPrinter, printLabel,
+      ...(Array.isArray(entry.kitchenKeywords) ? { kitchenKeywords: entry.kitchenKeywords } : {}),
+      ...(typeof entry.kitchenPrinterProfileId === "string" ? { kitchenPrinterProfileId: entry.kitchenPrinterProfileId } : {}),
     };
   });
   if (items.some((item) => item === null) || new Set(items.map((item) => item!.id)).size !== items.length) return null;
-  const addons = rawAddons.map((entry) => isRecord(entry) && isText(entry.id) && isText(entry.name) && isMoney(entry.price)
+  const addons = rawAddons?.map((entry) => isRecord(entry) && isText(entry.id) && isText(entry.name) && isMoney(entry.price)
     ? { id: entry.id, name: entry.name, price: entry.price } : null);
-  if (addons.some((addon) => addon === null) || new Set(addons.map((addon) => addon!.id)).size !== addons.length) return null;
+  if (addons?.some((addon) => addon === null) || (addons && new Set(addons.map((addon) => addon!.id)).size !== addons.length)) return null;
 
   const normalized = parseHelperMenuSnapshot({
     format: "orangepos.remote-menu", schemaVersion: 1, updatedBy: "helper",
-    generatedAt: new Date(raw.updatedAt as number).toISOString(),
-    categories: categories.map((entry) => ({ id: entry!.id, name: entry!.name, color: entry!.color, sort: entry!.sort })),
+    updatedAt,
+    generatedAt: new Date(updatedAt).toISOString(),
+    categories: categories.map((entry) => ({ id: entry!.id, name: entry!.name, color: entry!.color, sort: entry!.sort,
+      ...(Array.isArray(entry!.kitchenKeywords) ? { kitchenKeywords: entry!.kitchenKeywords } : {}),
+      ...(typeof entry!.kitchenPrinterProfileId === "string" ? { kitchenPrinterProfileId: entry!.kitchenPrinterProfileId } : {}) })),
     products: items.map((entry) => {
       const product = entry!;
       const modifierGroups = product.modifierGroupIds.map((id) => groups.find((group) => group!.id === id)!).map((group) => ({
@@ -158,16 +177,23 @@ export function parseLanMenuSyncSnapshot(input: unknown, requireHq = true): Pars
         options: group.options,
       }));
       return { id: product.id, name: product.name, subtitle: "", categoryId: product.categoryId, price: product.price,
-        isVariablePrice: product.isVariablePrice, active: product.active, modifierGroupIds: product.modifierGroupIds, modifierGroups };
+        isVariablePrice: product.isVariablePrice, isVariablePriceProvided: product.isVariablePriceProvided,
+        active: product.active, modifierGroupIds: product.modifierGroupIds, modifierGroups,
+        ...(product.kitchenKeywords === undefined ? {} : { kitchenKeywords: product.kitchenKeywords }),
+        ...(product.kitchenPrinterProfileId === undefined ? {} : { kitchenPrinterProfileId: product.kitchenPrinterProfileId }) };
     }),
     modifierGroups: groups.map((entry) => entry!),
-    tables: raw.tables,
+    ...(raw.tables === undefined ? {} : { tables: raw.tables }),
+    ...(Array.isArray(raw.orderNoteGroups) ? { orderNoteGroups: raw.orderNoteGroups } : {}),
+    ...(Array.isArray(raw.orderNotes) ? { orderNotes: raw.orderNotes } : {}),
+    ...(Array.isArray(raw.kitchenPrinters) ? { kitchenPrinters: raw.kitchenPrinters } : {}),
+    ...(raw.printTemplates === undefined ? {} : { printTemplates: raw.printTemplates }),
   });
   if (!normalized) return null;
   return {
     snapshot: normalized,
-    addons: addons.map((addon) => addon!),
-    kitchenPrinters: [...raw.kitchenPrinters],
+    ...(addons === undefined ? {} : { addons: addons.map((addon) => addon!) }),
+    ...(Array.isArray(raw.kitchenPrinters) ? { kitchenPrinters: [...raw.kitchenPrinters] } : {}),
     kitchenPrinterByProductId: new Map(items.map((entry) => [entry!.id, entry!.kitchenPrinter])),
     printLabelByProductId: new Map(items.map((entry) => [entry!.id, entry!.printLabel])),
   };
@@ -186,15 +212,15 @@ export function reconcileLanMenu(state: PosState, remote: ParsedLanMenu): PosSta
   return {
     ...updated,
     tables: remote.snapshot.tables ? [...remote.snapshot.tables] : state.tables,
-    addons: remote.addons.map((addon) => ({ ...addon })),
+    ...(remote.addons === undefined ? {} : { addons: remote.addons.map((addon) => ({ ...addon })) }),
     products: updated.products.map((product) => {
       const remoteProduct = remoteProducts.get(product.id);
       return {
         ...product,
         active: remoteProduct?.active ?? product.active,
-        isVariablePrice: remoteProduct?.isVariablePrice ?? product.isVariablePrice,
+        isVariablePrice: remoteProduct?.isVariablePriceProvided === true ? remoteProduct.isVariablePrice : product.isVariablePrice,
         kitchenPrinterIds: localProducts.get(product.id)?.kitchenPrinterIds
-          ?? resolveKitchenPrinterIds(remote.kitchenPrinterByProductId.get(product.id) ?? "", remote.kitchenPrinters, kitchenByIdentifier),
+          ?? resolveKitchenPrinterIds(remote.kitchenPrinterByProductId.get(product.id) ?? "", remote.kitchenPrinters ?? [], kitchenByIdentifier),
         printLabel: localProducts.get(product.id)?.printLabel ?? (remote.printLabelByProductId.get(product.id) ?? false),
       };
     }),
@@ -220,17 +246,17 @@ export function reconcileIncomingHqMenu(
   return {
     ...updated,
     tables: snapshot.tables ? [...snapshot.tables] : state.tables,
-    ...(lanDetails ? { addons: lanDetails.addons.map((addon) => ({ ...addon })) } : {}),
+    ...(lanDetails?.addons === undefined ? {} : { addons: lanDetails.addons.map((addon) => ({ ...addon })) }),
     products: updated.products.map((product) => {
       const remoteProduct = remoteProducts.get(product.id);
       const kitchenPrinterIds = localProducts.get(product.id)?.kitchenPrinterIds
         ?? (lanDetails
-          ? resolveKitchenPrinterIds(lanDetails.kitchenPrinterByProductId.get(product.id) ?? "", lanDetails.kitchenPrinters, kitchenByIdentifier)
+          ? resolveKitchenPrinterIds(lanDetails.kitchenPrinterByProductId.get(product.id) ?? "", lanDetails.kitchenPrinters ?? [], kitchenByIdentifier)
           : []);
       return {
         ...product,
         active: remoteProduct?.active ?? product.active,
-        isVariablePrice: remoteProduct?.isVariablePrice ?? product.isVariablePrice,
+        isVariablePrice: remoteProduct?.isVariablePriceProvided === true ? remoteProduct.isVariablePrice : product.isVariablePrice,
         ...(lanDetails ? {
           kitchenPrinterIds,
           printLabel: localProducts.get(product.id)?.printLabel ?? (lanDetails.printLabelByProductId.get(product.id) ?? false),
