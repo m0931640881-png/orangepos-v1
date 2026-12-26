@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { decodeBig5 } from "../lib/pos/big5-codec";
-import { DEFAULT_PRINT_TEMPLATES, PRINT_TEMPLATE_CACHE_KEY, parsePrintTemplateDocument, refreshPrintTemplateCache, setPrintTemplateSnapshotForTests, type PrintTemplateSnapshot, type PrintTicketTemplate, type PrintTicketType } from "../lib/pos/print-template-cache";
+import { DEFAULT_PRINT_TEMPLATES, PRINT_TEMPLATE_CACHE_KEY, importPrintTemplateDocument, parsePrintTemplateDocument, refreshPrintTemplateCache, setPrintTemplateSnapshotForTests, type PrintTemplateSnapshot, type PrintTicketTemplate, type PrintTicketType } from "../lib/pos/print-template-cache";
 import { buildPrintTemplateDocuments, materializePrinterBatchJobs, wrapWholeTokens } from "../lib/pos/print-raster";
 import { formatPrinterJobBytes } from "../lib/pos/printer-formatter";
 import { emptyPosState, normalizePosState, type PrinterBatchJob } from "../lib/pos/types";
@@ -308,6 +308,23 @@ describe("原生 BIG5 模板單據列印", () => {
 
     cacheTestState.remoteContent = null;
     await expect(refreshPrintTemplateCache()).resolves.toEqual(changed);
+  });
+
+  it("菜單snapshot內嵌printTemplates通過同一解析器並持久化更新", async () => {
+    setPrintTemplateSnapshotForTests(DEFAULT_PRINT_TEMPLATES);
+    cacheTestState.storage.clear();
+    const imported = await importPrintTemplateDocument({
+      updatedAt: "2026-12-26T08:00:00.000Z",
+      templates: {
+        receipt: { enabled: false, paperWidthMm: 58, blocks: ["storeName", "items"] },
+        kitchen: { cutMode: "per_item", fields: { totalQuantity: false } },
+        hold: { enabled: true }, callNumber: { enabled: true }, label: { enabled: true },
+      },
+    });
+    expect(imported?.templates.receipt).toMatchObject({ enabled: false, paperWidthMm: 58, rows: ["storeName", "items"] });
+    expect(imported?.templates.kitchen).toMatchObject({ cutMode: "one-item-one-cut", fields: { totalQuantity: false } });
+    expect(cacheTestState.storage.has(PRINT_TEMPLATE_CACHE_KEY)).toBe(true);
+    await expect(importPrintTemplateDocument({ unrelated: true })).resolves.toBeNull();
   });
 
   it("廚房裁切後備為本機持久欄位，舊資料預設整單且 per_item 備份還原保留一品一切", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRemoteMenuSnapshot, getRemoteOrderIds, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "./remote-order-sync";
+import { buildRemoteMenuSnapshot, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder } from "./remote-order-sync";
 import { cartTotal, emptyPosState, type Category, type ModifierGroup, type Product } from "./types";
 
 const categories: Category[] = [
@@ -35,14 +35,43 @@ describe("遠端菜單與訂單同步", () => {
     expect(snapshot.tables).toEqual(["A1", "A2", "B1"]);
   });
 
-  it("只解析完整且由 helper 更新的實際 menu snapshot schema", () => {
+  it("保留舊helper完整snapshot解析並拒絕明確POS來源", () => {
     const snapshot = { ...buildRemoteMenuSnapshot(state, "2026-12-01T00:00:00.000Z"), updatedBy: "helper" };
     const parsed = parseHelperMenuSnapshot(snapshot);
     expect(parsed).toMatchObject({ updatedBy: "helper", modifierGroups: groups });
     expect(parsed?.categories.map(({ id }) => id)).toEqual(["cat-first", "cat-late"]);
     expect(parseHelperMenuSnapshot({ ...snapshot, updatedBy: "pos" })).toBeNull();
-    expect(parseHelperMenuSnapshot({ ...snapshot, modifierGroups: undefined })).toBeNull();
-    expect(parseHelperMenuSnapshot({ ...snapshot, schemaVersion: 2 })).toBeNull();
+    expect(parseHelperMenuSnapshot({ ...snapshot, modifierGroups: undefined })).not.toBeNull();
+    expect(parseHelperMenuSnapshot({ ...snapshot, schemaVersion: 2 })).not.toBeNull();
+  });
+
+  it("接受未標記、未帶版本字串及多層data/menu包裝的分類與商品陣列", () => {
+    const input = {
+      data: { menu: {
+        categories: [{ id: "c1", name: "主餐" }],
+        items: [{ id: "p1", name: "雞腿飯", categoryId: "c1", price: 120, soldOut: true }],
+      } },
+    };
+    const parsed = parseHelperMenuSnapshot(input);
+    expect(parsed).toMatchObject({ categories: [{ id: "c1", name: "主餐" }], products: [{ id: "p1", active: false, modifierGroupIds: [] }] });
+    expect(isHelperMenuSnapshotCandidate(input)).toBe(true);
+    expect(isHelperMenuSnapshotCandidate({ ...input, updatedBy: "pos" })).toBe(false);
+    expect(parseHelperMenuSnapshot({ format: "new-helper-v9", schemaVersion: 23, ...input })).not.toBeNull();
+  });
+
+  it("支援商品內嵌groups並保留廚房機與標籤欄位", () => {
+    const parsed = parseHelperMenuSnapshot({
+      payload: {
+        categories: [{ id: "c1", name: "主餐" }],
+        products: [{
+          id: "p1", name: "雞腿飯", categoryId: "c1", price: 120, active: true,
+          groups: [{ id: "g1", name: "飯量", required: false, multi: false, options: [{ id: "o1", name: "加飯", price: 10 }] }],
+          kitchenPrinter: ["廚房一", "廚房二"], printLabel: true,
+        }],
+      },
+    });
+    expect(parsed?.products[0]).toMatchObject({ modifierGroupIds: ["g1"], kitchenPrinter: ["廚房一", "廚房二"], printLabel: true });
+    expect(parsed?.modifierGroups).toMatchObject([{ id: "g1", options: [{ id: "o1", price: 10 }] }]);
   });
 
   it("接受並保留有界的負數客製選項價格", () => {
@@ -120,7 +149,7 @@ describe("遠端菜單與訂單同步", () => {
     expect(reverseAliases?.snapshot.products).toMatchObject([{ id: "p1", active: true }]);
   });
 
-  it("全量替換遠端菜單但保留同 ID 商品本機欄位及其餘 POS 狀態", () => {
+  it("全量替換遠端菜單但保留同 ID 商品本機圖片/印表機綁定及其他POS狀態", () => {
     const localProducts: Product[] = [
       { ...products[0]!, imageUri: "file://local.jpg", kitchenPrinterIds: ["kitchen-1"] },
       products[1]!,
@@ -132,7 +161,10 @@ describe("遠端菜單與訂單同步", () => {
       groups: [{ id: "remote-group", name: "新群組", required: false, multi: true, options: [{ id: "remote-option", name: "新選項", price: 5 }] }],
       tables: ["REMOTE-TABLE"],
     }, "2026-12-02T00:00:00.000Z");
-    const parsed = parseHelperMenuSnapshot({ ...remoteMenu, updatedBy: "helper" });
+    const parsed = parseHelperMenuSnapshot({
+      ...remoteMenu, updatedBy: "helper",
+      products: remoteMenu.products.map((product) => ({ ...product, printLabel: true, kitchenPrinter: "remote-kitchen" })),
+    });
     expect(parsed).not.toBeNull();
     const reconciled = reconcileHelperMenuSnapshot(localState, parsed!);
 
@@ -140,7 +172,7 @@ describe("遠端菜單與訂單同步", () => {
     expect(reconciled.products).toHaveLength(1);
     expect(reconciled.products[0]).toMatchObject({
       id: "fixed", name: "遠端商品名", categoryId: "remote-category", groupIds: ["remote-group"],
-      imageUri: "file://local.jpg", kitchenPrinterIds: ["kitchen-1"],
+      imageUri: "file://local.jpg", kitchenPrinterIds: ["kitchen-1"], printLabel: true,
     });
     expect(reconciled.groups.map(({ id }) => id)).toEqual(["remote-group"]);
     expect(reconciled.tables).toBe(localState.tables);

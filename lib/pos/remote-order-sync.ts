@@ -46,9 +46,12 @@ export type HelperMenuSnapshot = {
     active: boolean;
     modifierGroupIds: string[];
     modifierGroups: RemoteMenuModifierGroup[];
+    kitchenPrinter?: string | string[];
+    printLabel?: boolean;
   }>;
   modifierGroups: RemoteMenuModifierGroup[];
   tables?: string[];
+  printTemplates?: unknown;
 };
 export type RemoteMenuSnapshot = HelperMenuSnapshot;
 
@@ -96,18 +99,60 @@ function firstPresent(record: Record<string, unknown>, keys: readonly string[]):
   return undefined;
 }
 
+const MENU_WRAPPER_KEYS = ["menuData", "menu", "payload", "data"] as const;
+const CATEGORY_KEYS = ["categories", "menuCategories", "categoryList"] as const;
+const PRODUCT_KEYS = ["products", "menuItems", "items", "dishes"] as const;
+
+function firstArray(record: Record<string, unknown>, keys: readonly string[]): unknown[] | undefined {
+  for (const key of keys) if (Array.isArray(record[key])) return record[key] as unknown[];
+  return undefined;
+}
+
+function menuInputChain(input: unknown): Record<string, unknown>[] {
+  if (!isRecord(input)) return [];
+  const chain = [input];
+  const seen = new Set<Record<string, unknown>>([input]);
+  let current = input;
+  for (let depth = 0; depth < 6; depth += 1) {
+    const next = MENU_WRAPPER_KEYS.map((key) => current[key]).find(isRecord);
+    if (!next || seen.has(next)) break;
+    chain.push(next);
+    seen.add(next);
+    current = next;
+    if (firstArray(current, CATEGORY_KEYS) && firstArray(current, PRODUCT_KEYS)) break;
+  }
+  return chain;
+}
+
+function menuCollections(record: Record<string, unknown>): { categories: unknown[]; products: unknown[] } | null {
+  const categories = firstArray(record, CATEGORY_KEYS);
+  const products = firstArray(record, PRODUCT_KEYS);
+  return categories && products ? { categories, products } : null;
+}
+
+function isExplicitPosMenu(chain: readonly Record<string, unknown>[]): boolean {
+  return chain.some((record) => record.updatedBy === "pos" || record.source === "pos");
+}
+
 /** Normalize the shared menu schema used by the independent helper app into the POS snapshot contract. */
 function normalizeHelperMenuInput(input: unknown): unknown | null {
-  if (!isRecord(input)) return null;
-  const isMenuUpdate = input.type === "MENU_UPDATE";
-  if (input.updatedBy !== "helper" && input.source !== "helper" && !isMenuUpdate) return null;
-  const wrappedMenu = firstPresent(input, ["menuData", "menu", "payload"]);
-  const menu = wrappedMenu === undefined ? input : wrappedMenu;
-  if (!isRecord(menu)) return null;
-  const rawCategories = firstPresent(menu, ["categories", "menuCategories", "categoryList"]);
-  const rawProducts = firstPresent(menu, ["products", "menuItems", "items", "dishes"]);
-  const rawGroups = firstPresent(menu, ["modifierGroups", "customizationGroups", "customGroups", "optionGroups", "groups"]);
-  if (!Array.isArray(rawCategories) || !Array.isArray(rawProducts) || !Array.isArray(rawGroups)) return null;
+  const chain = menuInputChain(input);
+  if (!chain.length || isExplicitPosMenu(chain)) return null;
+  const menu = [...chain].reverse().find((record) => menuCollections(record) !== null);
+  if (!menu) return null;
+  const collections = menuCollections(menu)!;
+  const rawCategories = collections.categories;
+  const rawProducts = collections.products;
+  const hasExplicitGroups = chain.some((record) => ["modifierGroups", "customizationGroups", "customGroups", "optionGroups", "groups"]
+    .some((key) => Array.isArray(record[key])));
+  if (rawCategories.length === 0 && rawProducts.length === 0 && !hasExplicitGroups) return null;
+  const rawGroups = chain.flatMap((record) => firstArray(record, ["modifierGroups", "customizationGroups", "customGroups", "optionGroups", "groups"]) ?? []);
+  const embeddedGroupValues = rawProducts.flatMap((product) => {
+    if (!isRecord(product)) return [];
+    const embedded = firstArray(product, ["modifierGroups", "groups", "customizationGroups", "customGroups"]);
+    return (embedded ?? []).filter(isRecord);
+  });
+  const groupValues = [...rawGroups, ...embeddedGroupValues];
 
   const categories: Array<{ id: string; name: string; sort: number; color: string }> = [];
   const categoryIds = new Set<string>();
@@ -126,7 +171,6 @@ function normalizeHelperMenuInput(input: unknown): unknown | null {
     categoryNames.set(name.trim(), id);
   }
 
-  const groupValues = rawGroups;
   const groups: RemoteMenuModifierGroup[] = [];
   const groupsById = new Map<string, RemoteMenuModifierGroup>();
   for (const value of groupValues) {
@@ -186,17 +230,29 @@ function normalizeHelperMenuInput(input: unknown): unknown | null {
     const available = firstPresent(value, ["available", "isAvailable"]);
     const soldOut = firstPresent(value, ["soldOut"]);
     const rawRefs = firstPresent(value, ["modifierGroupIds", "groupIds", "customGroupIds", "customizationGroupIds"]);
-    const embedded = firstPresent(value, ["modifierGroups", "customizationGroups", "customGroups"]);
-    const embeddedIds = Array.isArray(embedded) ? embedded.flatMap((group) => isRecord(group)
-      ? [firstPresent(group, ["id", "groupId", "modifierGroupId", "customizationGroupId"])].filter((entry): entry is string => typeof entry === "string")
-      : []) : [];
+    const embedded = firstArray(value, ["modifierGroups", "groups", "customizationGroups", "customGroups"]);
+    const embeddedIds = embedded ? embedded.flatMap((group) => typeof group === "string"
+      ? [group]
+      : isRecord(group)
+        ? [firstPresent(group, ["id", "groupId", "modifierGroupId", "customizationGroupId"])].filter((entry): entry is string => typeof entry === "string")
+        : []) : [];
     const groupIds: unknown[] = Array.isArray(rawRefs)
       ? rawRefs.map((group) => isRecord(group) ? firstPresent(group, ["id", "groupId", "modifierGroupId"]) : group)
       : embeddedIds;
+    const rawKitchenPrinter = firstPresent(value, ["kitchenPrinter", "kitchenPrinterName", "kitchenPrinterId", "kitchenPrinterIds"]);
+    const kitchenPrinter = typeof rawKitchenPrinter === "string"
+      ? rawKitchenPrinter
+      : Array.isArray(rawKitchenPrinter) && rawKitchenPrinter.every((entry) => typeof entry === "string")
+        ? [...new Set(rawKitchenPrinter.map((entry) => entry.trim()).filter(Boolean))] : undefined;
+    const printLabel = firstPresent(value, ["printLabel"]);
     if (!isNonEmptyId(id) || productIds.has(id) || !isNonEmptyText(name) || !categoryId
       || !Number.isSafeInteger(price) || price < 0 || (subtitle !== undefined && typeof subtitle !== "string")
       || (variable !== undefined && typeof variable !== "boolean") || (active !== undefined && typeof active !== "boolean")
       || (available !== undefined && typeof available !== "boolean") || (soldOut !== undefined && typeof soldOut !== "boolean")
+      || (rawKitchenPrinter !== undefined && kitchenPrinter === undefined)
+      || (typeof kitchenPrinter === "string" && kitchenPrinter.length > 1000)
+      || (Array.isArray(kitchenPrinter) && kitchenPrinter.some((entry) => entry.length > 200))
+      || (printLabel !== undefined && typeof printLabel !== "boolean")
       || groupIds.some((groupId) => !isNonEmptyId(groupId) || !groupsById.has(groupId))) return null;
     const normalizedRefs = [...new Set(groupIds as string[])];
     products.push({
@@ -209,21 +265,30 @@ function normalizeHelperMenuInput(input: unknown): unknown | null {
       active: active !== false && available !== false && soldOut !== true,
       modifierGroupIds: normalizedRefs,
       modifierGroups: normalizedRefs.map((groupId) => groupsById.get(groupId)),
+      ...(kitchenPrinter === undefined ? {} : { kitchenPrinter }),
+      ...(printLabel === undefined ? {} : { printLabel }),
     });
     productIds.add(id);
   }
 
-  const generatedAtValue = firstPresent(menu, ["generatedAt", "updatedAt", "timestamp"])
-    ?? firstPresent(input, ["generatedAt", "updatedAt", "timestamp"]);
+  const generatedAtValue = [...chain].reverse()
+    .map((record) => firstPresent(record, ["generatedAt", "updatedAt", "timestamp"]))
+    .find((value) => value !== undefined);
   const generatedAt = typeof generatedAtValue === "string" && !Number.isNaN(Date.parse(generatedAtValue))
     ? generatedAtValue : "1970-01-01T00:00:00.000Z";
-  const tables = firstPresent(menu, ["tables", "tableNames"]);
+  const tables = [...chain].reverse().map((record) => firstPresent(record, ["tables", "tableNames"])).find((value) => value !== undefined);
   if (tables !== undefined && (!Array.isArray(tables) || tables.some((table) => !isNonEmptyText(table)))) return null;
-  const version = firstPresent(input, ["schemaVersion", "version"]);
-  if (version !== undefined && ![1, "1"].includes(version as number | string)) return null;
-  const format = firstPresent(input, ["format", "schema"]);
-  if (format !== undefined && format !== "orangepos.remote-menu") return null;
-  return { format: "orangepos.remote-menu", schemaVersion: 1, updatedBy: "helper", generatedAt, categories, products, modifierGroups: groups, ...(tables === undefined ? {} : { tables }) };
+  const printTemplates = [...chain].reverse().map((record) => record.printTemplates).find((value) => value !== undefined && value !== null);
+  const version = [...chain].reverse().map((record) => firstPresent(record, ["schemaVersion", "version"])).find((value) => value !== undefined);
+  const format = [...chain].reverse().map((record) => firstPresent(record, ["format", "schema"])).find((value) => value !== undefined);
+  if (version !== undefined && typeof version !== "string" && typeof version !== "number") return null;
+  if (format !== undefined && typeof format !== "string") return null;
+  return {
+    format: "orangepos.remote-menu", schemaVersion: 1, updatedBy: "helper", generatedAt,
+    categories, products, modifierGroups: groups,
+    ...(tables === undefined ? {} : { tables }),
+    ...(printTemplates === undefined ? {} : { printTemplates }),
+  };
 }
 
 /** Returns null for any incomplete, unsupported, inconsistent, or non-helper snapshot. */
@@ -289,6 +354,9 @@ export function parseHelperMenuSnapshot(input: unknown): RemoteMenuSnapshot | nu
       active: value.active,
       modifierGroupIds: [...remoteGroupIds] as string[],
       modifierGroups: embeddedGroups,
+      ...(typeof value.kitchenPrinter === "string" || (Array.isArray(value.kitchenPrinter) && value.kitchenPrinter.every((entry) => typeof entry === "string"))
+        ? { kitchenPrinter: value.kitchenPrinter as string | string[] } : {}),
+      ...(typeof value.printLabel === "boolean" ? { printLabel: value.printLabel } : {}),
     });
   }
 
@@ -306,11 +374,15 @@ export function parseHelperMenuSnapshot(input: unknown): RemoteMenuSnapshot | nu
     products,
     modifierGroups,
     ...(tables === undefined ? {} : { tables }),
+    ...(input.printTemplates === undefined ? {} : { printTemplates: input.printTemplates }),
   };
 }
 
 export function isHelperMenuSnapshotCandidate(input: unknown): boolean {
-  return isRecord(input) && (input.updatedBy === "helper" || input.source === "helper" || input.type === "MENU_UPDATE");
+  const chain = menuInputChain(input);
+  if (!chain.length || isExplicitPosMenu(chain)) return false;
+  if (chain.some((record) => record.updatedBy === "helper" || record.source === "helper" || record.type === "MENU_UPDATE")) return true;
+  return chain.some((record) => menuCollections(record) !== null);
 }
 
 /** Replaces the remotely-owned menu collections while retaining local-only product fields and all other POS state. */
@@ -335,6 +407,12 @@ export function reconcileHelperMenuSnapshot(state: PosState, snapshot: RemoteMen
         groupIds: [...remoteProduct.modifierGroupIds],
         active: remoteProduct.active,
         isVariablePrice: remoteProduct.isVariablePrice,
+        ...(remoteProduct.printLabel === undefined ? {} : { printLabel: remoteProduct.printLabel }),
+        ...(local?.kitchenPrinterIds !== undefined || remoteProduct.kitchenPrinter === undefined ? {} : {
+          kitchenPrinterIds: (Array.isArray(remoteProduct.kitchenPrinter) ? remoteProduct.kitchenPrinter : [remoteProduct.kitchenPrinter])
+            .flatMap((reference) => state.printerProfiles?.find((profile) => profile.id === reference || profile.name === reference)?.id ?? [])
+            .filter((id, index, all) => all.indexOf(id) === index),
+        }),
       };
     }),
     groups: snapshot.modifierGroups.map((group) => ({

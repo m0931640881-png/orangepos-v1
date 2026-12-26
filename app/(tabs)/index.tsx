@@ -108,7 +108,7 @@ import { PickupNumberSettingsModal } from "@/components/pos/PickupNumberSettings
 import { HeldOrdersPanel } from "@/components/pos/HeldOrdersPanel";
 import { buildRemoteMenuSnapshot, EXTERNAL_TEXT_MODIFIER_GROUP_ID, getRemoteOrderIds, isHelperMenuSnapshotCandidate, isIncomingMenuUpdateEnvelope, isRemoteScanHeldOrder, mergeIncomingHeldOrder, parseHelperMenuSnapshot, parseIncomingMenuUpdate, parseIncomingRemoteOrder, reconcileHelperMenuSnapshot, remoteOrderToHeldOrder, type RemoteMenuSnapshot } from "@/lib/pos/remote-order-sync";
 import { bindRemoteOrderDirectory, deleteIncomingRemoteOrderFile, exportRemoteMenuSnapshot, getRemoteOrderDirectoryUri, isRemoteHelperOnline, isRemoteOrderSyncEnabled, listIncomingMenuFiles, listIncomingRemoteOrderFiles, readRemoteMenuSyncFile, setRemoteOrderSyncEnabled as persistRemoteOrderSyncEnabled, writeRemoteReadyOrder } from "@/lib/pos/remote-order-storage";
-import { refreshPrintTemplateCache } from "@/lib/pos/print-template-cache";
+import { importPrintTemplateDocument, refreshPrintTemplateCache } from "@/lib/pos/print-template-cache";
 import { materializePrinterBatchJobs } from "@/lib/pos/print-raster";
 import { buildLanMenuSyncSnapshot, parseLanIncomingOrder, parseLanMenuSyncSnapshot, reconcileIncomingHqMenu, reconcileLanMenu, type ParsedLanMenu } from "@/lib/pos/lan-sync-schema";
 import { OrderNoteManagement } from "@/components/pos/OrderNoteManagement";
@@ -327,6 +327,10 @@ export default function HomeScreen() {
       if (!snapshot) return "invalid";
       const fingerprint = `${directoryUri}:${content}`;
       if (helperMenuLastFingerprintRef.current === fingerprint) return "none";
+      if (snapshot.printTemplates !== undefined) {
+        try { await importPrintTemplateDocument(snapshot.printTemplates); }
+        catch { /* A template cache failure must not block an otherwise valid menu snapshot. */ }
+      }
       const current = dataRef.current;
       if (!current) return "none";
       const localSnapshot = buildRemoteMenuSnapshot(current);

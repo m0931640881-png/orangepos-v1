@@ -254,14 +254,10 @@ export async function readRemoteMenuSyncFile(): Promise<string | null> {
   const root = await getRemoteOrderDirectoryUri();
   if (!root) return null;
   assertAndroidSafUri(root);
-  const fileUri = await findFile(root, "menu_sync.json");
+  const fileName = (await findFile(root, "menu_sync.json")) ? "menu_sync.json" : "helper_menu.json";
+  const fileUri = await findFile(root, fileName);
   if (!fileUri) return null;
   const readBounded = async (uri: string): Promise<string | null> => {
-    const info = await FileSystem.getInfoAsync(uri);
-    if (!info.exists || info.isDirectory) return null;
-    if (typeof info.size === "number" && info.size > MAX_HELPER_MENU_JSON_BYTES) {
-      throw new Error("helper 菜單快照超過 1 MB 安全上限，未讀取。");
-    }
     const content = await FileSystem.StorageAccessFramework.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 });
     if (content.length > MAX_HELPER_MENU_JSON_BYTES || new TextEncoder().encode(content).length > MAX_HELPER_MENU_JSON_BYTES) {
       throw new Error("helper 菜單快照超過 1 MB 安全上限，未讀取。");
@@ -270,7 +266,7 @@ export async function readRemoteMenuSyncFile(): Promise<string | null> {
   };
   const first = await readBounded(fileUri);
   if (first === null) return null;
-  const currentUri = await findFile(root, "menu_sync.json");
+  const currentUri = await findFile(root, fileName);
   if (currentUri !== fileUri) throw new Error("helper 菜單快照正在更新，將於下一輪重新讀取。");
   const second = await readBounded(currentUri);
   if (second === null || first !== second) throw new Error("helper 菜單快照讀取期間內容有變動，將於下一輪重新讀取。");

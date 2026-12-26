@@ -267,6 +267,26 @@ export async function refreshPrintTemplateCache(): Promise<PrintTemplateSnapshot
   return refreshPromise;
 }
 
+/** Imports an embedded menu snapshot template through the same parser and persistent cache as SAF templates. */
+export async function importPrintTemplateDocument(value: unknown): Promise<PrintTemplateSnapshot | null> {
+  await readPersistedCache();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const document = value as Record<string, unknown>;
+  const templateMap = document.templates && typeof document.templates === "object" && !Array.isArray(document.templates)
+    ? document.templates as Record<string, unknown>
+    : document;
+  if (!PRINT_TICKET_TYPES.some((kind) => templateMap[kind] && typeof templateMap[kind] === "object" && !Array.isArray(templateMap[kind]))) return null;
+  let content: string;
+  try { content = JSON.stringify(value); } catch { return null; }
+  if (content.length > 512_000 || new TextEncoder().encode(content).length > 512_000) return null;
+  const next = parsePrintTemplateDocument(value, content);
+  if (!next) return null;
+  if (next.contentHash === cachedSnapshot.contentHash && String(next.updatedAt) === String(cachedSnapshot.updatedAt)) return cachedSnapshot;
+  cachedSnapshot = next;
+  await AsyncStorage.setItem(PRINT_TEMPLATE_CACHE_KEY, JSON.stringify({ content, hash: next.contentHash }));
+  return next;
+}
+
 /** Test/support hook for replacing the in-memory template without touching SAF. */
 export function setPrintTemplateSnapshotForTests(snapshot: PrintTemplateSnapshot): void {
   cachedSnapshot = snapshot;

@@ -189,6 +189,19 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     expect(mocks.makeDirectoryAsync).not.toHaveBeenCalled();
   });
 
+  it("menu_sync.json缺席時以同一套SAF雙讀讀取helper_menu.json", async () => {
+    const menuUri = childUri("helper_menu.json");
+    const content = JSON.stringify({ categories: [{ id: "c1", name: "主餐" }], items: [{ id: "p1", name: "雞腿飯", categoryId: "c1", price: 120 }] });
+    mocks.directories.set(mocks.rootUri, [menuUri]);
+    mocks.files.set(menuUri, content);
+    const { readRemoteMenuSyncFile } = await import("./remote-order-storage");
+
+    await expect(readRemoteMenuSyncFile()).resolves.toBe(content);
+    expect(mocks.readAsStringAsync).toHaveBeenCalledTimes(2);
+    expect(mocks.readAsStringAsync).toHaveBeenCalledWith(menuUri, { encoding: "utf8" });
+    expect(mocks.getInfoAsync).not.toHaveBeenCalled();
+  });
+
   it("helper 正在改寫快照時拒絕套用讀取期間變動的內容", async () => {
     const menuUri = childUri("menu_sync.json");
     mocks.directories.set(mocks.rootUri, [menuUri]);
@@ -207,15 +220,15 @@ describe("SAF 遠端訂單資料夾初始化", () => {
     expect(mocks.makeDirectoryAsync).not.toHaveBeenCalled();
   });
 
-  it("依 SAF metadata 超過 1 MB 上限時拒絕讀取", async () => {
+  it("依SAF實際內容超過1MB上限時拒絕讀取，不依賴content URI metadata", async () => {
     const menuUri = childUri("menu_sync.json");
     mocks.directories.set(mocks.rootUri, [menuUri]);
-    mocks.files.set(menuUri, "{}");
-    mocks.getInfoAsync.mockResolvedValueOnce({ exists: true, isDirectory: false, size: 1_000_001 });
+    mocks.files.set(menuUri, "x".repeat(1_000_001));
     const { readRemoteMenuSyncFile } = await import("./remote-order-storage");
 
     await expect(readRemoteMenuSyncFile()).rejects.toThrow("1 MB 安全上限");
-    expect(mocks.readAsStringAsync).not.toHaveBeenCalled();
+    expect(mocks.readAsStringAsync).toHaveBeenCalledTimes(1);
+    expect(mocks.getInfoAsync).not.toHaveBeenCalled();
   });
 
   it("SAF 讀回尚未寫完的 JSON 仍只回傳原始內容，由 parser 拒絕而不當成刪除", async () => {
