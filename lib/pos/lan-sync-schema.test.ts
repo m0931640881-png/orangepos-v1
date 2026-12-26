@@ -40,11 +40,28 @@ describe("POS LAN unified schema", () => {
     expect(applied.tables).toEqual(["A1"]);
     expect(applied.categories[0]).toMatchObject({ color: "#1166AA" });
     expect(applied.groups[0]?.options[0]).toMatchObject({ name: "員工折抵", price: -20 });
-    expect(applied.products[0]).toMatchObject({ name: "雞腿飯新版", price: 130, active: true, isVariablePrice: false, kitchenPrinterIds: ["local-kitchen"], printLabel: true });
+    expect(applied.products[0]).toMatchObject({ name: "雞腿飯新版", price: 130, active: true, isVariablePrice: false, kitchenPrinterIds: ["local-kitchen"], printLabel: false });
     expect(applied.addons).toEqual([{ id: "a1", name: "加蛋", price: 15 }]);
     expect(parsed?.kitchenPrinters).toEqual(["熱廚房"]);
     expect(parseLanMenuSyncSnapshot({ ...remote, updatedBy: "pos" })).toBeNull();
     expect(parseLanMenuSyncSnapshot({ ...remote, items: [{ ...remote.items[0], available: "yes" }] })).toBeNull();
+  });
+
+  it("接受HQ products/groups欄位別名並使用active、available、soldOut三條件決定上架", () => {
+    const parsed = parseLanMenuSyncSnapshot({
+      ...remote,
+      items: undefined,
+      modifierGroups: undefined,
+      products: [
+        { id: "p1", categoryId: "c1", name: "active關閉", price: 20, active: false },
+        { id: "p2", categoryId: "c1", name: "available關閉", price: 20, active: true, available: false },
+        { id: "p3", categoryId: "c1", name: "soldOut開啟", price: 20, active: true, available: true, soldOut: true },
+        { id: "p4", categoryId: "c1", name: "正常上架", price: 20, active: true, available: true, soldOut: false },
+      ],
+      groups: [{ id: "g1", name: "加料", required: false, maxSelect: null, options: [{ id: "o1", name: "加蛋", price: 10 }] }],
+    });
+    expect(parsed?.snapshot.products.map((product) => product.active)).toEqual([false, false, false, true]);
+    expect(parsed?.snapshot.modifierGroups[0]?.id).toBe("g1");
   });
 
   it("自動套用 HQ 菜單時同步 tables 與售完狀態並保留本機商品圖片", () => {
@@ -68,7 +85,7 @@ describe("POS LAN unified schema", () => {
     expect(applied.addons).toEqual([{ id: "a1", name: "加蛋", price: 15 }]);
     expect(applied.products[0]).toMatchObject({
       name: "雞腿飯新版", active: false, isVariablePrice: false,
-      imageUri: "file://host-product.jpg", kitchenPrinterIds: ["local-kitchen"], printLabel: true,
+      imageUri: "file://host-product.jpg", kitchenPrinterIds: ["local-kitchen"], printLabel: false,
     });
     expect(applied.groups[0]?.options[0]).toMatchObject({ price: -20 });
   });

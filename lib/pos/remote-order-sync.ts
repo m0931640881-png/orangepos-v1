@@ -6,7 +6,7 @@ export type RemoteOrderType = "DINE_IN" | "TAKEOUT" | "REMOTE";
 export type IncomingSourceType = "dine_in" | "takeout" | "remote";
 export const EXTERNAL_TEXT_MODIFIER_GROUP_ID = "__external_text_modifier__";
 export type IncomingOrderChoice = { groupId: string; optionId: string; quantity: number; externalText?: string };
-export type IncomingOrderItem = { productId: string; quantity: number; unitPrice?: number; choices: IncomingOrderChoice[] };
+export type IncomingOrderItem = { productId: string; name?: string; quantity: number; unitPrice?: number; choices: IncomingOrderChoice[] };
 export type IncomingRemoteOrder = {
   orderId: string;
   orderType: RemoteOrderType;
@@ -182,7 +182,9 @@ function normalizeHelperMenuInput(input: unknown): unknown | null {
       ? (categoryIds.has(rawCategory) ? rawCategory : categoryNames.get(rawCategory)) : undefined;
     const price = Number(firstPresent(value, ["price", "unitPrice", "basePrice"]));
     const variable = firstPresent(value, ["isVariablePrice", "variablePrice", "isMarketPrice", "priceIsVariable"]);
-    const active = firstPresent(value, ["active", "isActive", "available", "isAvailable", "sellable"]);
+    const active = firstPresent(value, ["active", "isActive", "sellable"]);
+    const available = firstPresent(value, ["available", "isAvailable"]);
+    const soldOut = firstPresent(value, ["soldOut"]);
     const rawRefs = firstPresent(value, ["modifierGroupIds", "groupIds", "customGroupIds", "customizationGroupIds"]);
     const embedded = firstPresent(value, ["modifierGroups", "customizationGroups", "customGroups"]);
     const embeddedIds = Array.isArray(embedded) ? embedded.flatMap((group) => isRecord(group)
@@ -194,6 +196,7 @@ function normalizeHelperMenuInput(input: unknown): unknown | null {
     if (!isNonEmptyId(id) || productIds.has(id) || !isNonEmptyText(name) || !categoryId
       || !Number.isSafeInteger(price) || price < 0 || (subtitle !== undefined && typeof subtitle !== "string")
       || (variable !== undefined && typeof variable !== "boolean") || (active !== undefined && typeof active !== "boolean")
+      || (available !== undefined && typeof available !== "boolean") || (soldOut !== undefined && typeof soldOut !== "boolean")
       || groupIds.some((groupId) => !isNonEmptyId(groupId) || !groupsById.has(groupId))) return null;
     const normalizedRefs = [...new Set(groupIds as string[])];
     products.push({
@@ -203,7 +206,7 @@ function normalizeHelperMenuInput(input: unknown): unknown | null {
       categoryId,
       price,
       isVariablePrice: variable === true,
-      active: active !== false,
+      active: active !== false && available !== false && soldOut !== true,
       modifierGroupIds: normalizedRefs,
       modifierGroups: normalizedRefs.map((groupId) => groupsById.get(groupId)),
     });
@@ -313,9 +316,13 @@ export function isHelperMenuSnapshotCandidate(input: unknown): boolean {
 /** Replaces the remotely-owned menu collections while retaining local-only product fields and all other POS state. */
 export function reconcileHelperMenuSnapshot(state: PosState, snapshot: RemoteMenuSnapshot): PosState {
   const localProducts = new Map(state.products.map((product) => [product.id, product]));
+  const localCategories = new Map(state.categories.map((category) => [category.id, category]));
   return {
     ...state,
-    categories: snapshot.categories.map((category) => ({ ...category })),
+    categories: snapshot.categories.map((category) => ({
+      ...category,
+      ...(localCategories.has(category.id) ? { sort: localCategories.get(category.id)!.sort } : {}),
+    })),
     products: snapshot.products.map((remoteProduct) => {
       const local = localProducts.get(remoteProduct.id);
       return {
@@ -326,8 +333,8 @@ export function reconcileHelperMenuSnapshot(state: PosState, snapshot: RemoteMen
         price: remoteProduct.price,
         categoryId: remoteProduct.categoryId,
         groupIds: [...remoteProduct.modifierGroupIds],
-        active: local ? local.active : remoteProduct.active,
-        isVariablePrice: local ? local.isVariablePrice : remoteProduct.isVariablePrice,
+        active: remoteProduct.active,
+        isVariablePrice: remoteProduct.isVariablePrice,
       };
     }),
     groups: snapshot.modifierGroups.map((group) => ({
@@ -413,10 +420,13 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
   if (!sourceItems?.length || sourceItems.length > 200) throw new Error("訂單至少需要一筆商品，且商品行數不得超過 200。 ");
   const items = sourceItems.map((value, index): IncomingOrderItem => {
     if (!isRecord(value)) throw new Error(`第 ${index + 1} 項商品格式錯誤。`);
-    const productId = safeText(value.productId, `第 ${index + 1} 項商品 productId`, 120);
+    const itemName = safeText(firstPresent(value, ["name", "productName", "itemName", "title"]), `第 ${index + 1} 項商品名稱`, 200, true);
+    const suppliedProductId = safeText(firstPresent(value, ["productId", "itemId", "dishId"]), `第 ${index + 1} 項商品 productId`, 120, true);
+    const productId = suppliedProductId ?? (normalizedSourceType === "remote" && itemName ? `__delivery__${index + 1}` : undefined);
     const quantity = Number(value.quantity);
     if (!productId || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000) throw new Error(`第 ${index + 1} 項商品數量或 ID 無效。`);
-    const unitPrice = value.unitPrice === undefined ? undefined : Number(value.unitPrice);
+    const rawUnitPrice = firstPresent(value, ["unitPrice", "price", "subtotal", "amount"]);
+    const unitPrice = rawUnitPrice === undefined ? undefined : Number(rawUnitPrice);
     if (unitPrice !== undefined && (!Number.isSafeInteger(unitPrice) || unitPrice < 0 || unitPrice > 100_000_000)) throw new Error(`第 ${index + 1} 項商品時價無效。`);
     const rawChoices = Array.isArray(value.choices) && value.choices.length > 0 ? value.choices
       : Array.isArray(value.customizations) && value.customizations.length > 0 ? value.customizations
@@ -437,7 +447,7 @@ export function parseIncomingRemoteOrder(input: unknown): IncomingRemoteOrder {
       if (choice.externalText !== undefined && !externalText) throw new Error("外部客製文字不可為空。");
       return { groupId, optionId, quantity: choiceQuantity, ...(externalText ? { externalText } : {}) };
     });
-    return { productId, quantity, ...(unitPrice === undefined ? {} : { unitPrice }), choices };
+    return { productId, ...(itemName ? { name: itemName } : {}), quantity, ...(unitPrice === undefined ? {} : { unitPrice }), choices };
   });
   const phoneNumber = safeText(order.phoneNumber ?? order.customerPhone ?? order.phone, "顧客電話", 100, true);
   const pickupTime = safeText(order.estimatedPickupTime ?? order.pickupTime, "預計取餐時間", 100, true);
@@ -487,8 +497,26 @@ export function remoteOrderToHeldOrder(
   const products = new Map(state.products.map((product) => [product.id, product]));
   const groups = new Map(state.groups.map((group) => [group.id, group]));
   const lines: CartLine[] = order.items.map((item, index) => {
-    const product = products.get(item.productId);
-    if (!product) throw new Error(`商品 ${item.productId} 不存在於本機菜單，訂單未匯入。`);
+    const product = products.get(item.productId)
+      ?? (order.sourceType === "remote" && item.name
+        ? state.products.find((candidate) => candidate.name.trim() === item.name!.trim())
+        : undefined);
+    if (!product) {
+      if (order.sourceType !== "remote" || !item.name) throw new Error(`商品 ${item.productId} 不存在於本機菜單，訂單未匯入。`);
+      if (item.unitPrice === undefined) throw new Error(`外送商品「${item.name}」沒有價格資料，訂單未匯入以避免金額錯誤。`);
+      return {
+        id: `${id}-${index + 1}`,
+        productId: item.productId,
+        name: item.name,
+        unitPrice: item.unitPrice,
+        baseUnitPrice: item.unitPrice,
+        quantity: item.quantity,
+        choices: item.choices.map((choice) => {
+          const text = choice.externalText ?? choice.optionId;
+          return { groupId: EXTERNAL_TEXT_MODIFIER_GROUP_ID, groupName: "", optionId: choice.optionId, optionName: text, unitPrice: 0, quantity: choice.quantity, displayText: text };
+        }),
+      };
+    }
     const applicableGroups = new Set(product.groupIds);
     const selectedByGroup = new Map<string, IncomingOrderChoice[]>();
     for (const choice of item.choices) {

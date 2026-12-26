@@ -285,7 +285,7 @@ function positionedReceiptRows(
   edgeInsetCells = 0,
   leftInsetCells = 0,
 ): string[] {
-  const capacity = Math.max(1, Math.floor(columns / horizontalScale(size)));
+  const capacity = Math.max(1, Math.floor(columns / horizontalScale(size)) - (columns === 32 ? 2 : 0));
   const toRenderedCell = (value: number) => Math.round(value * horizontalScale(preset) / horizontalScale(size));
   const boundedIndex = (value: number) => Math.max(0, Math.min(capacity - 1, toRenderedCell(value)));
   const nameStart = Math.min(capacity - 1, boundedIndex(positions.itemName) + leftInsetCells);
@@ -453,7 +453,8 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
   if (job.ticketType === "pickup-ticket") return formatPickupTicketPayload(job);
   const profile = job.profile;
   const columns = profile.paperWidth === 58 ? 32 : 42;
-  const margin = Math.max(0, Math.min(6, Math.trunc(profile.receiptLeftMarginSpaces ?? 1)));
+  const safeColumns = profile.paperWidth === 58 ? columns - 2 : columns;
+  const margin = Math.max(profile.paperWidth === 58 ? 1 : 0, Math.min(6, Math.trunc(profile.receiptLeftMarginSpaces ?? 1)));
   const width = Math.max(8, columns - margin);
   const configuredLineSpacing = profile.lineSpacingDots;
   const lineSpacingDots = Number.isInteger(configuredLineSpacing) && configuredLineSpacing! >= 24 && configuredLineSpacing! <= 60
@@ -494,12 +495,17 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
     compactFollowingGap = false,
   ) => {
     const scale = horizontalScale(size);
-    const leftSpaces = absolutePosition ? 0 : alignment === "left" ? margin + Math.max(0, Math.trunc(indent)) : 0;
+    const leftSpaces = absolutePosition ? (profile.paperWidth === 58 ? 1 : 0) : alignment === "left" ? margin + Math.max(0, Math.trunc(indent)) : 0;
     const available = absolutePosition
-      ? Math.max(1, Math.floor(columns / scale))
-      : Math.max(1, Math.floor((width - leftSpaces * scale) / scale));
+      ? Math.max(1, Math.floor(columns / scale) - (profile.paperWidth === 58 ? 2 : 0))
+      : alignment === "center" && profile.paperWidth === 58
+        ? Math.max(1, Math.floor(safeColumns / scale))
+        : alignment === "right" && profile.paperWidth === 58
+          ? Math.max(1, Math.floor(safeColumns / scale) - 1)
+          : Math.max(1, Math.floor((width - leftSpaces * scale) / scale));
     const fitted = fitColumns(text, available);
-    lines.push(lineSpacingCommand(size, compactFollowingGap), `${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}`, alignment === "left" ? " ".repeat(leftSpaces) : "", scaledLine(fitted, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+    const rendered = `${absolutePosition && profile.paperWidth === 58 ? " " : ""}${fitted}${alignment === "right" && profile.paperWidth === 58 ? " " : ""}`;
+    lines.push(lineSpacingCommand(size, compactFollowingGap), `${ESC}a${alignment === "center" ? "\x01" : alignment === "right" ? "\x02" : "\x00"}`, !absolutePosition && alignment === "left" ? " ".repeat(leftSpaces) : "", scaledLine(rendered, size, bold), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
   };
   const rowLine = (
     section: "receipt" | "kitchen",
@@ -518,7 +524,8 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
     line(text, alignment, size, bold ?? configuredWeight === "bold", indent, absolutePosition, compactFollowingGap);
   };
   const dividerLine = () => {
-    lines.push(lineSpacingCommand("standard"), `${ESC}a\x00`, scaledLine("-".repeat(columns), "standard"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
+    const inset = profile.paperWidth === 58 ? " " : "";
+    lines.push(lineSpacingCommand("standard"), `${ESC}a\x00`, scaledLine(`${inset}${"-".repeat(safeColumns)}`, "standard"), LF, fontCommand("standard"), `${ESC}E\x00`, `${ESC}2`);
   };
   const title = cleanText(job.order.storeName || "橘點 POS");
   const phone = cleanText(job.order.phoneNumber);
@@ -542,9 +549,9 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
     const columnPositions = columnOffsets[columnPreset];
     const receiptInsetCells = Math.max(1, Math.round(columns * 5 / (profile.paperWidth === 58 ? 58 : 80)));
     const positionedRow = (name: string, quantity: string, subtotal: string, size: EscPosFontSize) =>
-      positionedReceiptRows(name, quantity, subtotal, size, columns, columnPositions, columnPreset, receiptInsetCells, margin);
+      positionedReceiptRows(name, quantity, subtotal, size, columns, columnPositions, columnPreset, receiptInsetCells, profile.paperWidth === 58 ? margin - 1 : margin);
     const customizationStart = (size: EscPosFontSize) => Math.max(0, Math.min(
-      Math.floor(columns / horizontalScale(size)) - 1,
+      Math.floor(columns / horizontalScale(size)) - (profile.paperWidth === 58 ? 3 : 1),
       Math.round((columnPositions.itemName + margin + 2) * horizontalScale(columnPreset) / horizontalScale(size)),
     ));
     const summaryLeftPhysical = customizationStart(fontSizes.receipt.choices) * horizontalScale(fontSizes.receipt.choices);
@@ -555,7 +562,7 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
       const quantityValuePhysicalStart = Math.round(columnPositions.quantity * horizontalScale(columnPreset)) + margin + receiptInsetCells;
       const layoutFor = (size: EscPosFontSize) => {
         const scale = horizontalScale(size);
-        const summaryColumns = Math.max(1, Math.floor(columns / scale));
+        const summaryColumns = Math.max(1, Math.floor(columns / scale) - (profile.paperWidth === 58 ? 2 : 0));
         const leftStart = Math.min(summaryColumns - 1, Math.floor(summaryLeftPhysical / scale));
         const valueStart = Math.min(summaryColumns - 1, Math.floor(quantityValuePhysicalStart / scale));
         const rightStart = Math.max(0, valueStart - displayWidth(rightPrefix));
@@ -580,8 +587,8 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
         const configuredSize = fontSizes.receipt.items;
         const categoryPrefix = job.profile.showCategoryPrefix && item.categoryName?.trim() ? `[${cleanText(item.categoryName)}] ` : "";
         const choiceSize = fontSizes.receipt.choices;
-        const choiceStart = customizationStart(choiceSize);
-        const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(choiceSize)) - choiceStart);
+        const choiceStart = Math.max(0, customizationStart(choiceSize) - (profile.paperWidth === 58 ? 1 : 0));
+        const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(choiceSize)) - (profile.paperWidth === 58 ? 2 : 0) - choiceStart);
         const choiceRows = visibility.receipt.choices && templateVisible("choices") ? formatChoiceRows(item.choices, true, choiceWidth) : [];
         for (const row of positionedRow(`${categoryPrefix}${item.name}`, String(item.quantity), String(amount), configuredSize))
           rowLine("receipt", "items", row, configuredSize, "left", undefined, 0, true, choiceRows.length > 0);
@@ -589,8 +596,8 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
           rowLine("receipt", "choices", `${" ".repeat(choiceStart)}${row.replace(/^ {2}/, "")}`, choiceSize, "left", undefined, 0, true);
         if (item.note?.trim() && templateVisible("note") && visibility.receipt.note) {
           const size = fontSizes.receipt.note;
-          const noteStart = customizationStart(size);
-          const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - noteStart);
+          const noteStart = Math.max(0, customizationStart(size) - (profile.paperWidth === 58 ? 1 : 0));
+          const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - (profile.paperWidth === 58 ? 2 : 0) - noteStart);
           for (const noteRow of wrapColumns(`備註：${cleanText(item.note)}`, noteColumns)) rowLine("receipt", "note", `${" ".repeat(noteStart)}${noteRow}`, size, "left", undefined, 0, true);
         }
       }
@@ -606,7 +613,7 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
       if (!showAmount && !showQuantity) return;
       if (showAmount && (job.order.discountAmount ?? 0) > 0) {
         const discountLine = `原價 ${Math.round(job.order.subtotal ?? (job.order.totalAmount + (job.order.discountAmount ?? 0)))} 折讓 -${Math.round(job.order.discountAmount ?? 0)}`;
-        rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : width), "standard");
+        rowLine("receipt", "amountSummary", fitColumns(discountLine, profile.paperWidth !== 58 ? 42 : safeColumns), "standard");
       }
       summaryLine(showAmount ? `應收：${Math.round(job.order.totalAmount) * (job.isReversal ? -1 : 1)}` : "", showQuantity ? `總數：${job.lines.reduce((sum, item) => sum + item.quantity, 0)}` : "", "amountSummary");
     };
@@ -677,8 +684,8 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
         case "note":
           if (visibility.receipt.note && templateVisible("note") && note) {
             const size = fontSizes.receipt.note;
-            const noteStart = customizationStart(size);
-            const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - noteStart);
+            const noteStart = Math.max(0, customizationStart(size) - (profile.paperWidth === 58 ? 1 : 0));
+            const noteColumns = Math.max(1, Math.floor(columns / horizontalScale(size)) - (profile.paperWidth === 58 ? 2 : 0) - noteStart);
             for (const noteRow of wrapColumns(`整單備註：${note}`, noteColumns)) rowLine("receipt", "note", `${" ".repeat(noteStart)}${noteRow}`, size, "left", undefined, 0, true);
           }
           break;
@@ -729,7 +736,7 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
       if (visibility.kitchen.choices) {
         const size = fontSizes.kitchen.choices;
         const choiceStart = Math.max(0, Math.min(Math.floor(columns / horizontalScale(size)) - 1, Math.round((columnOffsets[fontSizes.receipt.header].itemName + 2) * horizontalScale(fontSizes.receipt.header) / horizontalScale(size))));
-        const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(size)) - choiceStart);
+        const choiceWidth = Math.max(1, Math.floor(columns / horizontalScale(size)) - (profile.paperWidth === 58 ? 2 : 0) - choiceStart);
         for (const row of formatChoiceRows(item.choices, false, choiceWidth)) rowLine("kitchen", "choices", `${" ".repeat(choiceStart)}${row.replace(/^ {2}/, "")}`, size, "left", undefined, 0, true);
       }
       if (visibility.kitchen.divider) dividerLine();
@@ -737,7 +744,7 @@ function formatEscPos(job: PrinterBatchJob, receiptTemplate?: PrintTicketTemplat
     if (visibility.kitchen.note && note) {
       if (visibility.kitchen.divider && job.lines.length === 0) dividerLine();
       const size = fontSizes.kitchen.note;
-      const noteColumns = Math.max(1, Math.floor(width / horizontalScale(size)));
+      const noteColumns = Math.max(1, Math.floor((profile.paperWidth === 58 ? safeColumns : width) / horizontalScale(size)));
       for (const row of wrapColumns(`整單備註：${note}`, noteColumns)) rowLine("kitchen", "note", row, "doubleHeight");
     }
     dividerLine();

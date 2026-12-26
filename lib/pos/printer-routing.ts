@@ -1,10 +1,55 @@
-import type { Category, Order, PrinterBatchJob, PrinterProfile, Product } from "./types";
+import type { Category, DeliverySmartRoutingSettings, Order, PrinterBatchJob, PrinterProfile, Product } from "./types";
 import { lineTotal } from "./types";
 import { orderPayableTotal } from "./order-money";
 import { getOrderStatus } from "./orders";
 import { getPrinterRole } from "./printer-role";
 import type { InvoicePrintData } from "./einvoice-print";
 import { buildInvoiceBarcodeString } from "./einvoice-proof";
+import { classifyDeliveryItem, splitDeliveryCombo } from "./delivery-smart-routing";
+
+const isExternalDeliveryLine = (line: Order["lines"][number]) => line.productId.startsWith("__delivery__");
+
+function deliveryRuleForName(name: string, settings?: DeliverySmartRoutingSettings) {
+  if (!settings) return undefined;
+  const match = classifyDeliveryItem(name, settings.rules);
+  return match ? settings.rules.find((rule) => rule.id === match.id) : undefined;
+}
+
+function splitExternalDeliveryLine(
+  line: Order["lines"][number],
+  settings: DeliverySmartRoutingSettings,
+): Array<{ line: Order["lines"][number]; ruleId: string }> {
+  const components = line.choices.flatMap((choice) => {
+    const text = choice.displayText ?? choice.optionName;
+    if (deliveryRuleForName(text, settings)) return [text];
+    return settings.autoSplitBundles ? splitDeliveryCombo(text, settings.rules) ?? [] : [];
+  });
+  const directCombo = components.length === 0 && settings.autoSplitBundles
+    ? splitDeliveryCombo(line.name, settings.rules) ?? []
+    : [];
+  const parts = components.length ? components : directCombo;
+  if (parts.length === 0 || (parts.length === 1 && components.length === 0)) {
+    const rule = deliveryRuleForName(line.name, settings);
+    return rule ? [{ line, ruleId: rule.id }] : [];
+  }
+  const noteChoices = line.choices.filter((choice) => !deliveryRuleForName(choice.displayText ?? choice.optionName, settings));
+  return parts.flatMap((part, index) => {
+    const rule = deliveryRuleForName(part, settings);
+    if (!rule) return [];
+    return [{
+      ruleId: rule.id,
+      line: {
+        ...line,
+        id: `${line.id}-delivery-${index + 1}`,
+        productId: `__delivery__${line.productId}-${index + 1}`,
+        name: `${part} (${components.length ? line.name : "套餐拆單"})`,
+        unitPrice: index === 0 ? line.unitPrice : 0,
+        ...(line.baseUnitPrice === undefined ? {} : { baseUnitPrice: index === 0 ? line.baseUnitPrice : 0 }),
+        choices: noteChoices.map((choice) => ({ ...choice })),
+      },
+    }];
+  });
+}
 
 export type NativePrintResult = { id: string; success: boolean; bytesWritten?: number; error?: string };
 export type PrinterReprintKind = "receipt" | "kitchen" | "label" | "einvoice";
@@ -78,7 +123,7 @@ export function sortOrderLinesByCategory<T extends { productId: string }>(
   ).map(({ line }) => line);
 }
 
-export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string, categories: readonly Category[] = [], isReversal = false): PrinterBatchJob[] {
+export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterProfile[], products: readonly Product[], storeName?: string, storePhone?: string, storeAddress?: string, categories: readonly Category[] = [], isReversal = false, deliverySmartRouting?: DeliverySmartRoutingSettings): PrinterBatchJob[] {
   const categoryByProductId = new Map(products.map((product) => [product.id, product.categoryId]));
   const categoryNameById = new Map(categories.map((category) => [category.id, category.name]));
   const reversalPrint = isReversal || getOrderStatus(order) === "已反結帳" || getOrderStatus(order) === "已退貨";
@@ -86,13 +131,31 @@ export function createPrinterBatchJobs(order: Order, profiles: readonly PrinterP
     if (profile.enabled === false || getPrinterRole(profile) === "einvoice") return [];
     const printFullOrder = profile.printFullOrder === true;
     const allowedCategories = new Set(profile.categoryIds ?? []);
-    const selectedLines = order.lines.filter((line) => printFullOrder || allowedCategories.has(categoryByProductId.get(line.productId) ?? ""));
+    const role = getPrinterRole(profile);
+    const routedLines = order.lines.flatMap((line) => {
+      if (order.sourceType !== "remote" || !isExternalDeliveryLine(line) || (role !== "kitchen" && role !== "label")) return [{ line, ruleId: undefined as string | undefined, external: order.sourceType === "remote" && isExternalDeliveryLine(line) }];
+      return splitExternalDeliveryLine(line, deliverySmartRouting ?? { autoSplitBundles: true, rules: [] })
+        .map((entry) => ({ ...entry, external: true }));
+    });
+    const selectedEntries = routedLines.filter(({ line, ruleId, external }) => {
+      if (external && (role === "kitchen" || role === "label")) {
+        const rule = deliverySmartRouting?.rules.find((item) => item.id === ruleId);
+        if (!rule?.enabled) return false;
+        if (role === "kitchen") return rule.kitchenPrinterIds.includes(profile.id) || allowedCategories.has(rule.id);
+        return rule.printLabel && (rule.labelPrinterIds.includes(profile.id) || allowedCategories.has(rule.id));
+      }
+      return printFullOrder || allowedCategories.has(categoryByProductId.get(line.productId) ?? "");
+    });
+    const selectedLines = selectedEntries.map(({ line }) => line);
     const lines = getPrinterRole(profile) === "receipt" || getPrinterRole(profile) === "kitchen"
       ? sortOrderLinesByCategory(selectedLines, products, categories)
       : selectedLines;
     if (lines.length === 0) return [];
     const copiedLines = lines.map((line) => {
-      const categoryName = categoryNameById.get(categoryByProductId.get(line.productId) ?? "");
+      const categoryName = categoryNameById.get(categoryByProductId.get(line.productId) ?? "")
+        ?? (order.sourceType === "remote" && isExternalDeliveryLine(line)
+          ? deliveryRuleForName(line.name, deliverySmartRouting)?.name
+          : undefined);
       return {
         ...line,
         ...(categoryName ? { categoryName } : {}),

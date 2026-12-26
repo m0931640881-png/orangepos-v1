@@ -1,9 +1,11 @@
 import { FeedbackPressable } from "@/components/pos/FeedbackPressable";
 import { useEffect, useState } from "react";
 import { AdaptiveText as Text, AdaptiveTextInput as TextInput } from "@/components/pos/AdaptiveTypography";
-import { Alert, Platform, Switch, View } from "react-native";
+import { Alert, Modal, Platform, ScrollView, Switch, View } from "react-native";
 import type {
   Category,
+  DeliverySmartRoutingRule,
+  DeliverySmartRoutingSettings,
   EscPosFontSize,
   EscPosFontWeight,
   MerchantProfile,
@@ -16,7 +18,7 @@ import type {
   PrinterProfile,
   TsplFontScale,
 } from "@/lib/pos/types";
-import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, createDefaultReceiptColumnOffsets, getReceiptColumnPositionBounds } from "@/lib/pos/types";
+import { createDefaultPrinterLineFontSizes, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, createDefaultReceiptColumnOffsets, createDefaultDeliverySmartRoutingSettings, getReceiptColumnPositionBounds, normalizeDeliverySmartRoutingSettings } from "@/lib/pos/types";
 import {
   getPrinterRole,
   getPrinterRoleSettings,
@@ -60,6 +62,8 @@ type Props = {
   autoOpenCashDrawer?: boolean;
   heldOrderReceiptOnly?: boolean;
   kitchenCutMode?: "whole-order" | "one-item-one-cut";
+  deliverySmartRouting?: DeliverySmartRoutingSettings;
+  onSaveDeliverySmartRouting: (settings: DeliverySmartRoutingSettings) => Promise<void>;
   onSaveHeldOrderReceiptOnly: (enabled: boolean) => Promise<void>;
   onSaveKitchenCutMode: (mode: "whole-order" | "one-item-one-cut") => Promise<void>;
   onSaveAutoOpenCashDrawer: (enabled: boolean) => Promise<void>;
@@ -284,6 +288,8 @@ export function PrinterManagement({
   autoOpenCashDrawer: autoOpenCashDrawerProp,
   heldOrderReceiptOnly,
   kitchenCutMode: kitchenCutModeProp,
+  deliverySmartRouting: deliverySmartRoutingProp,
+  onSaveDeliverySmartRouting,
   onSaveHeldOrderReceiptOnly,
   onSaveKitchenCutMode,
   onSaveAutoOpenCashDrawer,
@@ -307,6 +313,9 @@ export function PrinterManagement({
   const [dineInNoLabelsEnabled, setDineInNoLabelsEnabled] = useState(skipDineInProductLabelsProp === true);
   const [autoOpenCashDrawerEnabled, setAutoOpenCashDrawerEnabled] = useState(autoOpenCashDrawerProp !== false);
   const [kitchenCutMode, setKitchenCutMode] = useState<"whole-order" | "one-item-one-cut">(kitchenCutModeProp === "one-item-one-cut" ? "one-item-one-cut" : "whole-order");
+  const [deliveryRoutingOpen, setDeliveryRoutingOpen] = useState(false);
+  const [deliveryKeywordsExpanded, setDeliveryKeywordsExpanded] = useState(false);
+  const [deliveryRouting, setDeliveryRouting] = useState<DeliverySmartRoutingSettings>(() => normalizeDeliverySmartRoutingSettings(deliverySmartRoutingProp ?? createDefaultDeliverySmartRoutingSettings()));
   const [columnPreset, setColumnPreset] = useState<EscPosFontSize>("standard");
   useEffect(() => {
     setPickupTicketEnabled(pickupTicketAutoPrint !== false);
@@ -322,6 +331,7 @@ export function PrinterManagement({
   }, [skipDineInProductLabelsProp]);
   useEffect(() => { setAutoOpenCashDrawerEnabled(autoOpenCashDrawerProp !== false); }, [autoOpenCashDrawerProp]);
   useEffect(() => { setKitchenCutMode(kitchenCutModeProp === "one-item-one-cut" ? "one-item-one-cut" : "whole-order"); }, [kitchenCutModeProp]);
+  useEffect(() => { setDeliveryRouting(normalizeDeliverySmartRoutingSettings(deliverySmartRoutingProp)); }, [deliverySmartRoutingProp]);
   const enabledEscPosProfiles = profiles.filter(
     (profile) => profile.enabled !== false && profile.mode === "escpos" && getPrinterRole(profile) !== "einvoice",
   );
@@ -428,6 +438,25 @@ export function PrinterManagement({
     setBusy(true); setNotice("");
     try { await onSaveKitchenCutMode(mode); setKitchenCutMode(mode); setNotice("廚房單本機後備裁切模式已保存；若總部模板明確指定，列印時以總部設定為準。"); }
     catch (error) { fail(error); }
+    finally { setBusy(false); }
+  };
+  const updateDeliveryRule = (id: string, patchValue: Partial<DeliverySmartRoutingRule>) => {
+    setDeliveryRouting((current) => ({ ...current, rules: current.rules.map((rule) => rule.id === id ? { ...rule, ...patchValue } : rule) }));
+  };
+  const togglePrinterBinding = (rule: DeliverySmartRoutingRule, field: "kitchenPrinterIds" | "labelPrinterIds", printerId: string) => {
+    const currentIds = rule[field];
+    updateDeliveryRule(rule.id, { [field]: currentIds.includes(printerId) ? currentIds.filter((id) => id !== printerId) : [...currentIds, printerId] });
+  };
+  const saveDeliveryRouting = async () => {
+    setBusy(true);
+    setNotice("");
+    try {
+      const normalized = normalizeDeliverySmartRoutingSettings(deliveryRouting);
+      await onSaveDeliverySmartRouting(normalized);
+      setDeliveryRouting(normalized);
+      setDeliveryRoutingOpen(false);
+      setNotice("外送智慧字尾分類、套餐拆解與印表機綁定已保存於本機。");
+    } catch (error) { fail(error); }
     finally { setBusy(false); }
   };
   const savePickupTicketSettings = async (enabled: boolean, printerId: string) => {
@@ -1249,6 +1278,9 @@ export function PrinterManagement({
             })}
           </View>
         </View>
+        <FeedbackPressable accessibilityRole="button" onPress={() => { setDeliveryKeywordsExpanded(false); setDeliveryRoutingOpen(true); }} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderRadius: 9, borderWidth: 1, borderColor: "#EFC4B2", backgroundColor: C.pale }}>
+          <Text style={{ color: C.orangeDark, fontSize: 12, fontWeight: "900" }}>🍳 外送智慧字尾分單與標籤設定</Text>
+        </FeedbackPressable>
         <View>
           <Text style={{ color: C.ink, fontSize: 12, fontWeight: "900" }}>
             叫號單（取餐號碼單）
@@ -2077,6 +2109,64 @@ export function PrinterManagement({
           原生列印設備掃描與傳輸僅支援 Android；其他平台可管理設定。
         </Text>
       )}
+      <Modal visible={deliveryRoutingOpen} animationType="fade" transparent onRequestClose={() => setDeliveryRoutingOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: "rgba(33,29,25,.55)", justifyContent: "center", alignItems: "center", padding: 14 }}>
+          <View style={{ width: "100%", maxWidth: 720, maxHeight: "94%", borderRadius: 16, backgroundColor: "#FFFDF9", overflow: "hidden", borderWidth: 1, borderColor: C.line }}>
+            <View style={{ minHeight: 54, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderColor: C.line }}>
+              <Text style={{ color: C.ink, fontSize: 17, fontWeight: "900" }}>外送智慧字尾分單與標籤設定</Text>
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel="關閉外送智慧設定" onPress={() => setDeliveryRoutingOpen(false)} style={{ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "#F3F0EC" }}><Text style={{ color: C.ink, fontSize: 20 }}>×</Text></FeedbackPressable>
+            </View>
+            <ScrollView style={{ paddingHorizontal: 14 }} contentContainerStyle={{ paddingVertical: 12, gap: 10 }}>
+              <View style={{ minHeight: 50, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, padding: 10, borderRadius: 9, backgroundColor: "#FFF3E9" }}>
+                <Text style={{ flex: 1, color: C.ink, fontSize: 12, fontWeight: "900" }}>標籤機與廚房單自動拆解套餐組合</Text>
+                <Switch accessibilityRole="switch" accessibilityLabel="套餐自動拆解" value={deliveryRouting.autoSplitBundles} onValueChange={(autoSplitBundles) => setDeliveryRouting((current) => ({ ...current, autoSplitBundles }))} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={deliveryRouting.autoSplitBundles ? C.orange : "#F4F3F1"} />
+              </View>
+              <Text style={{ color: C.muted, fontSize: 10, lineHeight: 15 }}>本機菜單精準同名商品優先使用原有分類／綁定；未建商品才依字尾分類。套餐口味文字不會當成品項拆單。</Text>
+              {deliveryRouting.rules.map((rule) => (
+                <View key={rule.id} style={{ padding: 10, gap: 7, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: "#FFFEFC" }}>
+                  <View style={{ minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <Text style={{ flex: 1, color: C.ink, fontSize: 13, fontWeight: "900" }}>{rule.name}</Text>
+                    <Text style={{ color: C.muted, fontSize: 10 }}>啟用</Text>
+                    <Switch accessibilityRole="switch" accessibilityLabel={`啟用分類 ${rule.name}`} value={rule.enabled} onValueChange={(enabled) => updateDeliveryRule(rule.id, { enabled })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={rule.enabled ? C.orange : "#F4F3F1"} />
+                  </View>
+                  <FeedbackPressable accessibilityRole="button" onPress={() => setDeliveryKeywordsExpanded((expanded) => !expanded)} style={{ minHeight: 34, justifyContent: "center", paddingHorizontal: 8, borderRadius: 7, backgroundColor: "#F8F6F2" }}>
+                    <Text style={{ color: C.orangeDark, fontSize: 10, fontWeight: "800" }}>{deliveryKeywordsExpanded ? "收合關鍵字" : "展開微調關鍵字"}</Text>
+                  </FeedbackPressable>
+                  {deliveryKeywordsExpanded ? <>
+                    <Text style={{ color: C.muted, fontSize: 10 }}>正向字尾（以頓號、逗號或換行分隔；最長字尾優先）</Text>
+                    <TextInput value={rule.suffixes.join("、")} onChangeText={(text) => updateDeliveryRule(rule.id, { suffixes: text.split(/[,，、\n\r]+/).map((term) => term.trim()).filter(Boolean) })} multiline placeholder="例如：牛肉湯、湯、鍋" style={{ minHeight: 48, padding: 8, borderWidth: 1, borderColor: C.line, borderRadius: 7, color: C.ink, backgroundColor: "white", fontSize: 12, textAlignVertical: "top" }} />
+                    <Text style={{ color: C.muted, fontSize: 10 }}>負向排除字尾（例如：-湯、-鍋）</Text>
+                    <TextInput value={rule.excludeSuffixes.map((term) => `-${term.replace(/^-/, "")}`).join("、")} onChangeText={(text) => updateDeliveryRule(rule.id, { excludeSuffixes: text.split(/[,，、\n\r]+/).map((term) => term.trim().replace(/^-/, "")).filter(Boolean) })} multiline placeholder="例如：-湯、-鍋" style={{ minHeight: 42, padding: 8, borderWidth: 1, borderColor: C.line, borderRadius: 7, color: C.ink, backgroundColor: "white", fontSize: 12, textAlignVertical: "top" }} />
+                  </> : null}
+                  <Text style={{ color: C.ink, fontSize: 10, fontWeight: "800" }}>廚房出單機</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                    {profiles.filter((profile) => profile.enabled !== false && getPrinterRole(profile) === "kitchen").map((printer) => {
+                      const selected = rule.kitchenPrinterIds.includes(printer.id);
+                      return <FeedbackPressable key={printer.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onPress={() => togglePrinterBinding(rule, "kitchenPrinterIds", printer.id)} style={{ minHeight: 34, justifyContent: "center", paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: selected ? C.orange : C.line, backgroundColor: selected ? C.pale : "white" }}><Text style={{ color: selected ? C.orangeDark : C.ink, fontSize: 10, fontWeight: "800" }}>{selected ? "✓ " : ""}{printer.name}</Text></FeedbackPressable>;
+                    })}
+                    {!profiles.some((profile) => profile.enabled !== false && getPrinterRole(profile) === "kitchen") ? <Text style={{ color: C.muted, fontSize: 10 }}>尚無啟用的廚房出單機。</Text> : null}
+                  </View>
+                  <View style={{ minHeight: 38, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <Text style={{ flex: 1, color: C.ink, fontSize: 10, fontWeight: "800" }}>出標籤貼紙</Text>
+                    <Switch accessibilityRole="switch" accessibilityLabel={`${rule.name}出標籤貼紙`} value={rule.printLabel} onValueChange={(printLabel) => updateDeliveryRule(rule.id, { printLabel })} trackColor={{ false: C.line, true: "#F7B69E" }} thumbColor={rule.printLabel ? C.orange : "#F4F3F1"} />
+                  </View>
+                  {rule.printLabel ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                    {profiles.filter((profile) => profile.enabled !== false && getPrinterRole(profile) === "label").map((printer) => {
+                      const selected = rule.labelPrinterIds.includes(printer.id);
+                      return <FeedbackPressable key={printer.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onPress={() => togglePrinterBinding(rule, "labelPrinterIds", printer.id)} style={{ minHeight: 34, justifyContent: "center", paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: selected ? C.orange : C.line, backgroundColor: selected ? C.pale : "white" }}><Text style={{ color: selected ? C.orangeDark : C.ink, fontSize: 10, fontWeight: "800" }}>{selected ? "✓ " : ""}{printer.name}</Text></FeedbackPressable>;
+                    })}
+                    {!profiles.some((profile) => profile.enabled !== false && getPrinterRole(profile) === "label") ? <Text style={{ color: C.muted, fontSize: 10 }}>尚無啟用的標籤機。</Text> : null}
+                  </View> : null}
+                </View>
+              ))}
+            </ScrollView>
+            <View style={{ padding: 12, borderTopWidth: 1, borderColor: C.line, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <FeedbackPressable accessibilityRole="button" onPress={() => setDeliveryRoutingOpen(false)} style={{ minHeight: 42, minWidth: 92, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: "#F2EFEB" }}><Text style={{ color: C.ink, fontSize: 12, fontWeight: "800" }}>取消</Text></FeedbackPressable>
+              <FeedbackPressable accessibilityRole="button" disabled={busy} onPress={() => void saveDeliveryRouting()} style={{ minHeight: 42, minWidth: 118, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: C.orange, opacity: busy ? 0.55 : 1 }}><Text style={{ color: "white", fontSize: 12, fontWeight: "900" }}>{busy ? "保存中…" : "保存設定"}</Text></FeedbackPressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

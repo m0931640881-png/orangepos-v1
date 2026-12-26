@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateModifierUnitPrice, cartTotal, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, lineTotal, lineUnitTotal, normalizePosState } from "../lib/pos/types";
+import { calculateModifierUnitPrice, cartTotal, createDefaultDeliverySmartRoutingSettings, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, lineTotal, lineUnitTotal, normalizePosState } from "../lib/pos/types";
 import type { CartLine, HeldOrder, PosState } from "../lib/pos/types";
 import { seedState } from "../lib/pos/seed";
 
@@ -352,5 +352,26 @@ describe("整單備註狀態正規化", () => {
     const options = normalized.orderNoteGroups?.[0]?.options ?? [];
     expect(options[0]).toEqual({ id: "paid", name: "加起司", price: 25 });
     expect(options.slice(1).map((option) => option.price ?? 0)).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe("外送智慧字尾設定正規化", () => {
+  it("舊狀態預設啟用套餐拆解並建立六類通用分類", () => {
+    const normalized = normalizePosState({ ...structuredClone(seedState), deliverySmartRouting: undefined });
+    expect(normalized.deliverySmartRouting?.autoSplitBundles).toBe(true);
+    expect(normalized.deliverySmartRouting?.rules.map((rule) => rule.name)).toEqual(["湯／鍋", "飯／主食", "麵", "炸物／點心", "飲品", "小菜／青菜"]);
+  });
+
+  it("保留明確關閉的套餐拆解及分類印表機綁定，並清理重複ID", () => {
+    const defaults = createDefaultDeliverySmartRoutingSettings();
+    const first = defaults.rules[0]!;
+    const normalized = normalizePosState({ ...structuredClone(seedState), deliverySmartRouting: {
+      autoSplitBundles: false,
+      rules: [{ ...first, kitchenPrinterIds: ["k1", "k1"], labelPrinterIds: ["l1"], printLabel: true, excludeSuffixes: ["湯"] }],
+    } });
+    expect(normalized.deliverySmartRouting).toMatchObject({
+      autoSplitBundles: false,
+      rules: [{ id: first.id, kitchenPrinterIds: ["k1"], labelPrinterIds: ["l1"], printLabel: true, excludeSuffixes: ["湯"] }],
+    });
   });
 });

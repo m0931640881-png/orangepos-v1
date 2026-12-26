@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cartTotal, emptyPosState, lineUnitTotal, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
+import { cartTotal, createDefaultDeliverySmartRoutingSettings, emptyPosState, lineUnitTotal, normalizePosState, type Order, type PrinterProfile, type Product } from "../lib/pos/types";
 import {
   createEInvoicePrinterJob,
   createPickupTicketJob,
@@ -95,6 +95,45 @@ describe("結帳多機分單", () => {
     expect(jobs[0].lines.map((line) => line.productId)).toEqual(["tea"]);
     expect(jobs[0].order.totalAmount).toBe(150);
     expect(jobs[0].printFullOrder).toBe(false);
+  });
+
+  it("遠端外送未知品項依字尾分類派送至指定廚房機和標籤機", () => {
+    const settings = createDefaultDeliverySmartRoutingSettings();
+    const soup = settings.rules.find((rule) => rule.id === "soup-hotpot")!;
+    soup.kitchenPrinterIds = ["soup-kitchen"];
+    soup.labelPrinterIds = ["soup-label"];
+    soup.printLabel = true;
+    const remoteOrder: Order = {
+      ...order,
+      sourceType: "remote",
+      lines: [{ id: "delivery-line", productId: "__delivery__1", name: "招牌酸辣湯", unitPrice: 85, quantity: 1, choices: [] }],
+    };
+    const jobs = createPrinterBatchJobs(remoteOrder, [
+      profile({ id: "soup-kitchen", purpose: "kitchen", categoryIds: [] }),
+      profile({ id: "soup-label", mode: "tspl", purpose: "label", categoryIds: [] }),
+      profile({ id: "other-kitchen", purpose: "kitchen", categoryIds: [] }),
+    ], [], undefined, undefined, undefined, [], false, settings);
+    expect(jobs.map((job) => job.profile.id)).toEqual(["soup-kitchen", "soup-label"]);
+    expect(jobs[0]?.lines[0]).toMatchObject({ name: "招牌酸辣湯", categoryName: "湯／鍋" });
+  });
+
+  it("只拆遠端外送組合品項並保留套餐標記與純口味備註，逐項送到設定廚房機", () => {
+    const settings = createDefaultDeliverySmartRoutingSettings();
+    settings.rules.find((rule) => rule.id === "rice-staples")!.kitchenPrinterIds = ["rice-kitchen"];
+    settings.rules.find((rule) => rule.id === "drinks")!.kitchenPrinterIds = ["drink-kitchen"];
+    const combo: Order = {
+      ...order,
+      sourceType: "remote",
+      lines: [{ id: "combo", productId: "__delivery__1", name: "排骨飯+紅茶", unitPrice: 180, quantity: 1, choices: [{ groupId: "__external_text_modifier__", groupName: "", optionId: "note-1", optionName: "去冰", unitPrice: 0, quantity: 1, displayText: "去冰" }] }],
+    };
+    const jobs = createPrinterBatchJobs(combo, [
+      profile({ id: "rice-kitchen", purpose: "kitchen", categoryIds: [] }),
+      profile({ id: "drink-kitchen", purpose: "kitchen", categoryIds: [] }),
+    ], [], undefined, undefined, undefined, [], false, settings);
+    expect(jobs.map((job) => job.lines[0]?.name)).toEqual(["排骨飯 (套餐拆單)", "紅茶 (套餐拆單)"]);
+    expect(jobs[1]?.lines[0]?.choices[0]?.displayText).toBe("去冰");
+    expect(jobs[0]?.lines[0]?.unitPrice).toBe(180);
+    expect(jobs[1]?.lines[0]?.unitPrice).toBe(0);
   });
 
   it("完整結帳總單開啟時忽略分類，完整保留品項與訂單金額", () => {

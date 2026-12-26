@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isDeviceLocalBackupTreeUri, parsePosBackup, POS_BACKUP_VERSION, serializePosBackup } from "../lib/pos/backup";
 import { getOrderStatus } from "../lib/pos/orders";
 import { seedState } from "../lib/pos/seed";
-import { createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, normalizePosState, normalizePrinterProfiles, type PosState } from "../lib/pos/types";
+import { createDefaultDeliverySmartRoutingSettings, createDefaultPrinterLineFontWeights, createDefaultPrinterLineVisibility, normalizePosState, normalizePrinterProfiles, type PosState } from "../lib/pos/types";
 
 function createBackup() {
   return JSON.parse(serializePosBackup(structuredClone(seedState), {})) as Record<string, any>;
@@ -26,6 +26,18 @@ describe("POS local JSON backup", () => {
     expect(parsed.format).toBe("orangepos-local-backup");
     expect(parsed.version).toBe(POS_BACKUP_VERSION);
     expect(parsed.state.merchantProfile).toEqual({ businessName: "", contactName: "", phone: "", email: "", address: "", taxId: "" });
+  });
+
+  it("round-trips external delivery smart routing, suffix exclusions, and printer bindings", () => {
+    const state = structuredClone(seedState);
+    const defaults = createDefaultDeliverySmartRoutingSettings();
+    const firstRule = defaults.rules[0]!;
+    state.deliverySmartRouting = {
+      autoSplitBundles: false,
+      rules: [{ ...firstRule, suffixes: ["牛肉湯"], excludeSuffixes: ["-鍋"], kitchenPrinterIds: ["kitchen-1"], labelPrinterIds: ["label-1"], printLabel: true }],
+    };
+    const parsed = parsePosBackup(serializePosBackup(state, {}));
+    expect(parsed.state.deliverySmartRouting).toEqual(state.deliverySmartRouting);
   });
 
   it("round-trips negative menu modifier prices and selected order choices", () => {

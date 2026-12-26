@@ -1,3 +1,5 @@
+import { DEFAULT_DELIVERY_RULES } from "./delivery-smart-routing";
+
 export type Category = { id: string; name: string; color: string; sort: number };
 export type Option = { id: string; name: string; price: number };
 export type Addon = { id: string; name: string; price: number };
@@ -7,6 +9,17 @@ export type OrderNoteGroup = { id: string; name: string; multi: boolean; maxSele
 export type Product = { id: string; name: string; subtitle: string; price: number; categoryId: string; imageUri?: string; groupIds: string[]; active: boolean; kitchenPrinterIds?: string[]; isVariablePrice?: boolean; printLabel?: boolean };
 export type ScanOrderAlertSoundMode = "voice1" | "voice2" | "doorbell" | "kitchen";
 export type ScanOrderMode = "automatic" | "manual";
+export type DeliverySmartRoutingRule = {
+  id: string;
+  name: string;
+  suffixes: string[];
+  excludeSuffixes: string[];
+  enabled: boolean;
+  kitchenPrinterIds: string[];
+  labelPrinterIds: string[];
+  printLabel: boolean;
+};
+export type DeliverySmartRoutingSettings = { autoSplitBundles: boolean; rules: DeliverySmartRoutingRule[] };
 export type Choice = { groupId: string; groupName: string; optionId: string; optionName: string; unitPrice: number; quantity: number; displayText?: string };
 export type CartLine = { id: string; productId: string; name: string; unitPrice: number; quantity: number; choices: Choice[]; gifted?: boolean; baseUnitPrice?: number };
 export type HeldOrder = { id: string; heldAt: string; mode: DiningMode; tableName?: string; pickupNumber?: string; phoneNumber?: string; customerName?: string; pickupTime?: string; sourceType?: "dine_in" | "takeout" | "remote"; carrierId?: string; remoteOrderId?: string; mergedOrderIds?: string[]; readyNotifiedAt?: string; note: string; lines: CartLine[] };
@@ -470,6 +483,8 @@ export type PosState = {
   heldOrderReceiptOnly?: boolean;
   /** Local kitchen cutting fallback; an explicit HQ print-template cutMode takes precedence. */
   kitchenCutMode?: "whole-order" | "one-item-one-cut";
+  /** External delivery suffix classification, printer assignment and bundle splitting preferences. */
+  deliverySmartRouting?: DeliverySmartRoutingSettings;
   /** Persistent local preference; new QR/incoming order alert sound defaults to enabled. */
   scanOrderAlertSoundEnabled?: boolean;
   /** Persistent local preference; red/green scan-order visual alerts default to enabled. */
@@ -522,6 +537,52 @@ export const createDefaultPeerOrderingSettings = (): PeerOrderingSettings => ({
   bankHolder: "",
   linePayEnabled: false,
 });
+
+export const createDefaultDeliverySmartRoutingSettings = (): DeliverySmartRoutingSettings => ({
+  autoSplitBundles: true,
+  rules: DEFAULT_DELIVERY_RULES.map((rule) => ({
+    id: rule.id,
+    name: rule.name,
+    suffixes: [...rule.suffixes],
+    excludeSuffixes: [...(rule.excludeSuffixes ?? [])],
+    enabled: true,
+    kitchenPrinterIds: [],
+    labelPrinterIds: [],
+    printLabel: false,
+  })),
+});
+
+export function normalizeDeliverySmartRoutingSettings(value: unknown): DeliverySmartRoutingSettings {
+  const source = asRecord(value);
+  const defaults = createDefaultDeliverySmartRoutingSettings();
+  const inputRules = Array.isArray(source.rules) ? source.rules.slice(0, 100) : defaults.rules;
+  const rules = inputRules.flatMap((entry): DeliverySmartRoutingRule[] => {
+    const rule = asRecord(entry);
+    const id = safeText(rule.id, "", 120).trim();
+    const fallback = defaults.rules.find((item) => item.id === id);
+    const name = safeText(rule.name, fallback?.name ?? "", 100).trim();
+    if (!id || !name) return [];
+    const cleanTerms = (items: unknown): string[] => Array.isArray(items)
+      ? [...new Set(items.slice(0, 200).filter((term): term is string => typeof term === "string")
+        .map((term) => term.trim().slice(0, 80)).filter(Boolean))]
+      : [];
+    return [{
+      id,
+      name,
+      suffixes: cleanTerms(rule.suffixes).length ? cleanTerms(rule.suffixes) : [...(fallback?.suffixes ?? [])],
+      excludeSuffixes: cleanTerms(rule.excludeSuffixes),
+      enabled: rule.enabled !== false,
+      kitchenPrinterIds: Array.isArray(rule.kitchenPrinterIds)
+        ? [...new Set(rule.kitchenPrinterIds.filter((printerId): printerId is string => typeof printerId === "string" && printerId.trim().length > 0).map((printerId) => printerId.trim().slice(0, 200)))].slice(0, 100)
+        : [],
+      labelPrinterIds: Array.isArray(rule.labelPrinterIds)
+        ? [...new Set(rule.labelPrinterIds.filter((printerId): printerId is string => typeof printerId === "string" && printerId.trim().length > 0).map((printerId) => printerId.trim().slice(0, 200)))].slice(0, 100)
+        : [],
+      printLabel: rule.printLabel === true,
+    }];
+  });
+  return { autoSplitBundles: source.autoSplitBundles !== false, rules: rules.length ? rules : defaults.rules };
+}
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -900,6 +961,7 @@ export function normalizePosState(state: PosState): PosState {
     pickupTicketAutoPrint: typeof legacy.pickupTicketAutoPrint === "boolean" ? legacy.pickupTicketAutoPrint : true,
     heldOrderReceiptOnly: legacy.heldOrderReceiptOnly !== false,
     kitchenCutMode: ((legacy as Record<string, unknown>).kitchenCutMode === "one-item-one-cut" || (legacy as Record<string, unknown>).kitchenCutMode === "per-item" || (legacy as Record<string, unknown>).kitchenCutMode === "per_item" || (legacy as Record<string, unknown>).kitchenCutMode === "one_per_item") ? "one-item-one-cut" : "whole-order",
+    deliverySmartRouting: normalizeDeliverySmartRoutingSettings(legacy.deliverySmartRouting),
     scanOrderAlertSoundEnabled: legacy.scanOrderAlertSoundEnabled !== false,
     scanOrderVisualReminderEnabled: legacy.scanOrderVisualReminderEnabled !== false,
     lanDataTransferEnabled: legacy.lanDataTransferEnabled === true,
@@ -943,6 +1005,7 @@ export const emptyPosState: PosState = {
   pickupTicketAutoPrint: true,
   heldOrderReceiptOnly: true,
   kitchenCutMode: "whole-order",
+  deliverySmartRouting: createDefaultDeliverySmartRoutingSettings(),
   scanOrderAlertSoundEnabled: true,
   scanOrderVisualReminderEnabled: true,
   lanDataTransferEnabled: false,

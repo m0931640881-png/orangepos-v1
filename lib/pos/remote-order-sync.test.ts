@@ -95,6 +95,31 @@ describe("遠端菜單與訂單同步", () => {
     expect(parseIncomingMenuUpdate({ type: "MENU_UPDATE", menuData: { categories: [], products: [] } })).toBeNull();
   });
 
+  it("接受items/products與modifierGroups/groups別名並按active、available、soldOut精準判斷上架", () => {
+    const productsAlias = {
+      type: "MENU_UPDATE",
+      menuData: {
+        categories: [{ id: "c1", name: "主餐" }],
+        items: [
+          { id: "a", name: "停用", categoryId: "c1", price: 10, active: false },
+          { id: "b", name: "不可用", categoryId: "c1", price: 10, active: true, available: false },
+          { id: "c", name: "售完", categoryId: "c1", price: 10, active: true, available: true, soldOut: true },
+          { id: "d", name: "販售中", categoryId: "c1", price: 10, active: true, available: true, soldOut: false },
+        ],
+        groups: [{ id: "g1", name: "客製", options: [{ id: "o1", name: "正常" }] }],
+      },
+    };
+    const parsed = parseIncomingMenuUpdate(productsAlias);
+    expect(parsed?.snapshot.products.map((product) => product.active)).toEqual([false, false, false, true]);
+    expect(parsed?.snapshot.modifierGroups[0]?.id).toBe("g1");
+
+    const reverseAliases = parseIncomingMenuUpdate({
+      type: "MENU_UPDATE",
+      menuData: { categories: [{ id: "c1", name: "主餐" }], products: [{ id: "p1", name: "上架", categoryId: "c1", price: 20 }], modifierGroups: [] },
+    });
+    expect(reverseAliases?.snapshot.products).toMatchObject([{ id: "p1", active: true }]);
+  });
+
   it("全量替換遠端菜單但保留同 ID 商品本機欄位及其餘 POS 狀態", () => {
     const localProducts: Product[] = [
       { ...products[0]!, imageUri: "file://local.jpg", kitchenPrinterIds: ["kitchen-1"] },
@@ -216,6 +241,20 @@ describe("遠端菜單與訂單同步", () => {
       { groupId: "__external_text_modifier__", groupName: "", optionName: "甜度：無糖", displayText: "甜度：無糖", unitPrice: 0 },
       { groupId: "__external_text_modifier__", groupName: "", optionName: "冰塊：去冰", displayText: "冰塊：去冰", unitPrice: 0 },
     ]);
+  });
+
+  it("外送商品沒有本機productId時以名稱建立外部品項；精準同名商品優先沿用本機綁定與價格", () => {
+    const incoming = parseIncomingRemoteOrder({
+      orderId: "delivery-name-only", sourceType: "remote",
+      items: [
+        { name: "固定價商品", quantity: 1, unitPrice: 999, choices: ["少冰"] },
+        { name: "平台限定排骨飯", quantity: 2, unitPrice: 135, choices: ["加辣"] },
+      ],
+    });
+    expect(incoming.items[0]).toMatchObject({ productId: "__delivery__1", name: "固定價商品" });
+    const held = remoteOrderToHeldOrder(incoming, state, "held-delivery-name");
+    expect(held.lines[0]).toMatchObject({ productId: "fixed", name: "固定價商品", unitPrice: 80, choices: [{ displayText: "少冰" }] });
+    expect(held.lines[1]).toMatchObject({ productId: "__delivery__2", name: "平台限定排骨飯", unitPrice: 135, quantity: 2, choices: [{ displayText: "加辣" }] });
   });
 
   it("只允許時價商品從外部指定合法 unitPrice", () => {

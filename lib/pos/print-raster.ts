@@ -229,34 +229,36 @@ function printerPaperWidthDots(job: PrinterBatchJob, template: PrintTicketTempla
 }
 function buildReceiptDocument(job: PrinterBatchJob, template: PrintTicketTemplate, kind: "receipt" | "hold"): PrintTemplateDocument {
   const widthDots = printerPaperWidthDots(job, template);
-  const sections = buildOrderSections(job, template, widthDots, kind);
-  const rows = configuredRows(sections, template, widthDots, kind === "hold"
+  const contentWidthDots = widthDots === 384 ? widthDots - 24 : widthDots;
+  const sections = buildOrderSections(job, template, contentWidthDots, kind);
+  const rows = configuredRows(sections, template, contentWidthDots, kind === "hold"
     ? ["storeName", "orderContext", "source", "time", "phone", "customerName", "pickupTime", "divider", "items", "divider", "amountDue", "paymentStatus", "note", "footerFreeText"]
     : ["storeName", "orderContext", "source", "time", "phone", "customerName", "pickupTime", "divider", "items", "divider", "amountDue", "totalQuantity", "received", "change", "note", "invoiceNumber", "carrierCode", "buyerTaxId", "footerFreeText"]);
-  return documentOf(widthDots, rows, template);
+  return documentOf(widthDots, constrainNativeRows(rows, widthDots), template);
 }
 function buildKitchenDocuments(job: PrinterBatchJob, template: PrintTicketTemplate): PrintTemplateDocument[] {
   const widthDots = printerPaperWidthDots(job, template);
+  const contentWidthDots = widthDots === 384 ? widthDots - 24 : widthDots;
   const normal = Math.max(14, Math.round(22 * template.fontSizeScale));
   const title = Math.max(18, Math.round((template.titleFontSize ?? 32) * template.fontSizeScale));
   const makeRows = (lines: readonly PrinterBatchLine[]): PrintTemplateRow[] => {
     const sections = new Map<string, PrintTemplateRow[]>();
-    addSection(sections, "stationName", optionalRows(template, "stationName", `【${clean(job.profile.name || "製作單")}】`, widthDots, title, "center", true));
-    addSection(sections, "source", optionalRows(template, "source", job.order.sourceLabel ? `【${clean(job.order.sourceLabel)}】` : "", widthDots, Math.max(12, normal - 3), "center", true));
-    addSection(sections, "orderContext", optionalRows(template, "orderContext", orderContext(job), widthDots, normal + 6, "center", true));
-    addSection(sections, "time", optionalRows(template, "time", `時間：${formatClock(job.order.createdAt)}`, widthDots, Math.max(12, normal - 3), "center"));
-    addSection(sections, "phone", optionalRows(template, "phone", job.order.mode === "電話" && job.order.phoneNumber ? `電話：${clean(job.order.phoneNumber)}` : "", widthDots, normal));
+    addSection(sections, "stationName", optionalRows(template, "stationName", `【${clean(job.profile.name || "製作單")}】`, contentWidthDots, title, "center", true));
+    addSection(sections, "source", optionalRows(template, "source", job.order.sourceLabel ? `【${clean(job.order.sourceLabel)}】` : "", contentWidthDots, Math.max(12, normal - 3), "center", true));
+    addSection(sections, "orderContext", optionalRows(template, "orderContext", orderContext(job), contentWidthDots, normal + 6, "center", true));
+    addSection(sections, "time", optionalRows(template, "time", `時間：${formatClock(job.order.createdAt)}`, contentWidthDots, Math.max(12, normal - 3), "center"));
+    addSection(sections, "phone", optionalRows(template, "phone", job.order.mode === "電話" && job.order.phoneNumber ? `電話：${clean(job.order.phoneNumber)}` : "", contentWidthDots, normal));
     if (enabled(template, "items")) for (const line of lines) {
-      addSection(sections, "items", textRow(`${clean(line.name)}　${Math.max(0, Math.trunc(line.quantity))}`, widthDots - 32, normal + 7, "left", true));
+      addSection(sections, "items", textRow(`${clean(line.name)}　${Math.max(0, Math.trunc(line.quantity))}`, contentWidthDots - 32, normal + 7, "left", true));
       if (enabled(template, "choices")) {
-        const choices = wrapWholeTokens(choiceTokens(line, false), widthDots - 48, Math.max(12, normal + 2));
-        addSection(sections, "choices", choices.flatMap((entry) => textRow(entry.text, widthDots - 48, Math.round(entry.fontSize ?? Math.max(12, normal - 2)), "left", true, 16)));
+        const choices = wrapWholeTokens(choiceTokens(line, false), contentWidthDots - 48, Math.max(12, normal + 2));
+        addSection(sections, "choices", choices.flatMap((entry) => textRow(entry.text, contentWidthDots - 48, Math.round(entry.fontSize ?? Math.max(12, normal - 2)), "left", true, 16)));
       }
     }
-    addSection(sections, "totalQuantity", optionalRows(template, "totalQuantity", `總數量：${totalQuantity(lines)}`, widthDots, title, "center", true));
-    addSection(sections, "note", optionalRows(template, "note", job.order.note ? `整單備註：${clean(job.order.note)}` : "", widthDots, normal, "left", true));
-    addSection(sections, "footerFreeText", optionalRows(template, "footerFreeText", template.footerFreeText, widthDots, normal, "center"));
-    return configuredRows(sections, template, widthDots, ["stationName", "source", "orderContext", "time", "phone", "divider", "items", "totalQuantity", "note", "footerFreeText"]);
+    addSection(sections, "totalQuantity", optionalRows(template, "totalQuantity", `總數量：${totalQuantity(lines)}`, contentWidthDots, title, "center", true));
+    addSection(sections, "note", optionalRows(template, "note", job.order.note ? `整單備註：${clean(job.order.note)}` : "", contentWidthDots, normal, "left", true));
+    addSection(sections, "footerFreeText", optionalRows(template, "footerFreeText", template.footerFreeText, contentWidthDots, normal, "center"));
+    return constrainNativeRows(configuredRows(sections, template, contentWidthDots, ["stationName", "source", "orderContext", "time", "phone", "divider", "items", "totalQuantity", "note", "footerFreeText"]), widthDots);
   };
   if (template.cutMode === "one-item-one-cut") {
     return job.lines.flatMap((line) => Array.from({ length: Math.max(1, Math.trunc(line.quantity)) }, () => documentOf(widthDots, makeRows([{ ...line, quantity: 1 }]), template)));
@@ -351,13 +353,27 @@ function wrapNativeText(text: string, maxColumns: number): string[] {
   if (row) output.push(row);
   return output;
 }
+function constrainNativeRows(rows: PrintTemplateRow[], widthDots: number): PrintTemplateRow[] {
+  if (widthDots !== 384) return rows;
+  const columns = 32;
+  return rows.flatMap((row) => {
+    if (row.type !== "text" || !row.text) return [row];
+    const scale = Math.max(1, Math.min(8, Math.ceil((row.fontSize ?? 18) / 24)));
+    const indent = Math.max(0, Math.round((row.indentDots ?? 0) / 12));
+    const rightTrailingSpace = row.align === "right" ? 1 : 0;
+    const capacity = Math.max(1, Math.floor(columns / scale) - 2 - indent - rightTrailingSpace);
+    return wrapNativeText(row.text, capacity).map((text) => ({ ...row, text }));
+  });
+}
 function escPosDocumentText(document: PrintTemplateDocument, fontMode?: PrinterBatchJob["profile"]["fontMode"]): string {
   const columns = document.widthDots === 384 ? 32 : document.widthDots === 576 ? 42 : Math.max(16, Math.floor(document.widthDots / 13.7));
+  const narrow58 = document.widthDots === 384;
+  const safeColumns = columns - (narrow58 ? 2 : 0);
   const chunks = ["\x1b@", ...(fontMode === "utf8" ? [] : ["\x1c&"])];
   for (const row of document.rows) {
     if (row.type === "rule") {
-      const width = Math.max(1, Math.floor(columns * Math.max(0.1, Math.min(1, row.widthRatio ?? 0.66))));
-      chunks.push(`\x1b3\x22\x1ba\x00${"-".repeat(width)}\n\x1d!\x00\x1bE\x00\x1b2`);
+      const width = Math.max(1, Math.floor(safeColumns * Math.max(0.1, Math.min(1, row.widthRatio ?? 0.66))));
+      chunks.push(`\x1b3\x22\x1ba\x00${narrow58 ? " " : ""}${"-".repeat(width)}\n\x1d!\x00\x1bE\x00\x1b2`);
       continue;
     }
     if (!row.text) continue;
@@ -367,10 +383,12 @@ function escPosDocumentText(document: PrintTemplateDocument, fontMode?: PrinterB
     const font = `\x1d!${String.fromCharCode((size << 4) | size)}`;
     const lineSpacing = `\x1b3${String.fromCharCode(Math.min(255, Math.max(32, scale * 24)))}`;
     const indent = Math.max(0, Math.round((row.indentDots ?? 0) / 12));
-    const capacity = Math.max(1, Math.floor(columns / scale) - indent);
+    const alignmentInset = narrow58 ? 2 : 0;
+    const rightTrailingSpace = narrow58 && row.align === "right" ? 1 : 0;
+    const capacity = Math.max(1, Math.floor(columns / scale) - alignmentInset - indent - rightTrailingSpace);
     const wrapped = wrapNativeText(row.text, capacity);
     for (const part of wrapped) {
-      const text = `${" ".repeat(indent)}${part}`;
+      const text = `${" ".repeat(indent + (narrow58 && row.align !== "right" ? 1 : 0))}${part}${" ".repeat(rightTrailingSpace)}`;
       chunks.push(`${lineSpacing}\x1ba${row.align === "center" ? "\x01" : row.align === "right" ? "\x02" : "\x00"}${font}\x1bE${row.bold ? "\x01" : "\x00"}${text}\n\x1bE\x00\x1d!\x00\x1b2`);
     }
   }

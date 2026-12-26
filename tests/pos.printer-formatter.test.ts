@@ -275,7 +275,7 @@ describe("共用印表機 formatter", () => {
     expect(carrierReceipt.split("\n").find((row) => row.includes("時間："))).toContain("\x1d!\x00");
     const invoiceLine = carrierReceipt.split("\n").find((row) => row.includes("電子發票："))!;
     expect(invoiceLine).toContain("\x1d!\x01\x1bE\x01");
-    expect(carrierReceipt.lastIndexOf("-".repeat(32), carrierReceipt.indexOf("電子發票："))).toBeGreaterThan(carrierReceipt.indexOf("找零："));
+    expect(carrierReceipt.lastIndexOf(` ${"-".repeat(30)}`, carrierReceipt.indexOf("電子發票："))).toBeGreaterThan(carrierReceipt.indexOf("找零："));
     expect(carrierReceipt.split("\n").find((row) => row.includes("電子發票："))).toContain("\x1d!\x00");
     expect(carrierReceipt.split("\n").find((row) => row.includes("載具："))).toContain("\x1d!\x00");
 
@@ -323,6 +323,38 @@ describe("共用印表機 formatter", () => {
     expect(visibleRows.some((row) => row.includes("超級長商品") && row.includes("180"))).toBe(true);
     expect(visibleRows.some((row) => row.includes("超級長商品") && row.includes("…") && row.includes("180"))).toBe(true);
     expect(receipt).toContain("\x1d!\x11");
+  });
+
+  it("58mm 收據與廚房長繁中品名、置中行及 divider 均保留 30 欄安全內容", () => {
+    const longName = "極致炙燒安格斯牛肉豪華招牌丼飯特製套餐";
+    const longStore = "超級美味招牌餐館限定品牌測試長店名";
+    const longJob: PrinterBatchJob = {
+      ...baseJob,
+      order: { ...baseJob.order, storeName: longStore },
+      lines: [{ ...baseJob.lines[0]!, name: longName, quantity: 3, unitPrice: 987, choices: [] }],
+    };
+    const visible = (row: string) => row.replace(/\x1b(?:3.|a.|M.|!.|E.|2)|\x1d!./g, "").replace(/\x1c&/g, "");
+    const receipt = formatPrinterJob(longJob);
+    const receiptRows = receipt.split("\n");
+    const item = receiptRows.find((row) => row.includes("…") && row.includes("2961"));
+    expect(item).toBeTruthy();
+    expect(visible(item!)).toMatch(/^ /);
+    expect(getPrinterDisplayWidth(visible(item!))).toBeLessThanOrEqual(31);
+    expect(item).toContain("3");
+    expect(receipt).toContain(longStore.slice(0, 7));
+    expect(receipt).not.toContain(longStore);
+    expect(receiptRows.some((row) => row.includes(` ${"-".repeat(30)}`))).toBe(true);
+    expect(receipt).not.toContain("-".repeat(32));
+
+    const kitchen = formatPrinterJob({ ...longJob, profile: { ...longJob.profile, name: longStore }, printFullOrder: false });
+    const kitchenItem = kitchen.split("\n").find((row) => row.includes("…") && row.includes("x 3"));
+    expect(kitchenItem).toBeTruthy();
+    expect(visible(kitchenItem!)).toMatch(/^ /);
+    expect(getPrinterDisplayWidth(visible(kitchenItem!))).toBeLessThanOrEqual(31);
+    expect(kitchen).toContain(longStore.slice(0, 7));
+    expect(kitchen).not.toContain(longStore);
+    expect(kitchen.split("\n").some((row) => row.includes(` ${"-".repeat(30)}`))).toBe(true);
+    expect(kitchen).not.toContain("-".repeat(32));
   });
 
   it("80 mm 結帳收據與叫號單維持 42 格原生文字指令，不含 GS v 0 圖片資料", () => {

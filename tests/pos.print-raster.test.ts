@@ -39,6 +39,14 @@ function snapshotFor(kind: PrintTicketType, update: Partial<PrintTicketTemplate>
 function hasBytes(bytes: Uint8Array, sequence: readonly number[]): boolean {
   return bytes.some((byte, index) => sequence.every((value, offset) => bytes[index + offset] === value));
 }
+function displayWidth(text: string): number {
+  return Array.from(text).reduce((width, char) => width + ((char.codePointAt(0) ?? 0) <= 0xff ? 1 : 2), 0);
+}
+function plainBig5Text(text: string): string {
+  return text
+    .replace(/\x1b(?:@|3.|a.|E.|2|d.)|\x1d(?:!.|V..)|\x1c&/g, "")
+    .replace(/[\x00-\x1f\x7f]/g, "");
+}
 
 const cutOnce = [0x1d, 0x56, 0x42, 0x00] as const;
 const feedAndCutTail = [0x1b, 0x64, 0x06, ...cutOnce] as const;
@@ -60,6 +68,55 @@ describe("原生 BIG5 模板單據列印", () => {
     }
     expect(buildPrintTemplateDocuments(baseJob, DEFAULT_PRINT_TEMPLATES)?.documents[0]?.widthDots).toBe(384);
     expect(buildPrintTemplateDocuments({ ...baseJob, profile: { ...baseJob.profile, paperWidth: 80 } }, DEFAULT_PRINT_TEMPLATES)?.documents[0]?.widthDots).toBe(576);
+  });
+
+  it("384-dot 收據與廚房模板在 BIG5 輸出前按 30 安全欄折行並縮進置中/divider", async () => {
+    const longName = "極致炙燒安格斯牛肉豪華招牌丼飯特製套餐";
+    const longTitle = "超級美味招牌餐館限定品牌測試長店名";
+    const receiptJob = {
+      ...baseJob,
+      order: { ...baseJob.order, storeName: longTitle },
+      lines: [{ ...baseJob.lines[0]!, name: longName, quantity: 2 }],
+    };
+    const receiptTemplate = snapshotFor("receipt", { paperWidthMm: 58, rows: ["storeName", "divider", "items"] });
+    const receiptDocument = buildPrintTemplateDocuments(receiptJob, receiptTemplate)!.documents[0]!;
+    expect(receiptDocument.widthDots).toBe(384);
+    expect(receiptDocument.rows.map((row) => row.text ?? "").join("")).toContain(longName);
+    for (const row of receiptDocument.rows) {
+      if (row.type !== "text" || !row.text) continue;
+      const scale = Math.max(1, Math.min(8, Math.ceil((row.fontSize ?? 18) / 24)));
+      const indent = Math.max(0, Math.round((row.indentDots ?? 0) / 12));
+      const rightSpace = row.align === "right" ? 1 : 0;
+      expect(displayWidth(row.text)).toBeLessThanOrEqual(Math.floor(32 / scale) - 2 - indent - rightSpace);
+    }
+    const [receiptNative] = await materializePrinterBatchJobs([receiptJob], receiptTemplate);
+    const receiptText = decodeBig5(receiptNative!.payloadBytesOverride!);
+    expect(receiptText).toContain(` ${"-".repeat(30)}`);
+    expect(receiptText).not.toContain("-".repeat(32));
+    expect(receiptText).toContain(longTitle.slice(0, 7));
+    expect(receiptText).not.toContain(longTitle);
+
+    const kitchenJob = {
+      ...receiptJob,
+      id: "kitchen-58",
+      profile: { ...receiptJob.profile, id: "kitchen", purpose: "kitchen" as const, name: longTitle },
+      printFullOrder: false,
+    };
+    const kitchenTemplate = snapshotFor("kitchen", { rows: ["stationName", "divider", "items"] });
+    const kitchenDocument = buildPrintTemplateDocuments(kitchenJob, kitchenTemplate)!.documents[0]!;
+    expect(kitchenDocument.widthDots).toBe(384);
+    expect(kitchenDocument.rows.map((row) => row.text ?? "").join("")).toContain(longName);
+    for (const row of kitchenDocument.rows) {
+      if (row.type !== "text" || !row.text) continue;
+      const scale = Math.max(1, Math.min(8, Math.ceil((row.fontSize ?? 18) / 24)));
+      const indent = Math.max(0, Math.round((row.indentDots ?? 0) / 12));
+      expect(displayWidth(row.text)).toBeLessThanOrEqual(Math.floor(32 / scale) - 2 - indent);
+    }
+    const [kitchenNative] = await materializePrinterBatchJobs([kitchenJob], kitchenTemplate);
+    const kitchenText = decodeBig5(kitchenNative!.payloadBytesOverride!);
+    expect(kitchenText).toContain(` ${"-".repeat(19)}`);
+    expect(kitchenText).not.toContain("-".repeat(32));
+    expect(plainBig5Text(kitchenText).replace(/ /g, "")).toContain(longTitle);
   });
 
   it("正式收據直接共用原生 formatter：置中大字、資訊小字、客製加價與單品備註，空整單備註隱藏", async () => {

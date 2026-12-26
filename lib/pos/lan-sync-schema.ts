@@ -79,12 +79,15 @@ export function buildLanMenuSyncSnapshot(state: Pick<PosState, "categories" | "p
 export function parseLanMenuSyncSnapshot(input: unknown, requireHq = true): ParsedLanMenu | null {
   if (!isRecord(input)) return null;
   const raw = isRecord(input.menuData) ? input.menuData : isRecord(input.menu) ? input.menu : input;
+  const rawItems = Array.isArray(raw.items) ? raw.items : raw.products;
+  const rawGroups = Array.isArray(raw.modifierGroups) ? raw.modifierGroups : raw.groups;
+  const rawAddons = raw.addons === undefined ? [] : raw.addons;
   if (!Number.isSafeInteger(raw.updatedAt) || (raw.updatedAt as number) < 0
     || (raw.updatedBy !== "pos" && raw.updatedBy !== "hq") || (requireHq && raw.updatedBy !== "hq")
     || !Array.isArray(raw.tables) || raw.tables.some((table) => !isText(table))
     || !Array.isArray(raw.kitchenPrinters) || raw.kitchenPrinters.some((name) => !isText(name))
-    || !Array.isArray(raw.categories) || !Array.isArray(raw.items)
-    || !Array.isArray(raw.modifierGroups) || !Array.isArray(raw.addons)) return null;
+    || !Array.isArray(raw.categories) || !Array.isArray(rawItems)
+    || !Array.isArray(rawGroups) || !Array.isArray(rawAddons)) return null;
 
   const categories = raw.categories.map((entry, index) => {
     if (!isRecord(entry) || !isText(entry.id) || !isText(entry.name)
@@ -95,7 +98,7 @@ export function parseLanMenuSyncSnapshot(input: unknown, requireHq = true): Pars
   });
   if (categories.some((entry) => entry === null) || new Set(categories.map((entry) => entry!.id)).size !== categories.length) return null;
   const categoryIds = new Set(categories.map((entry) => entry!.id));
-  const groups = raw.modifierGroups.map((entry) => {
+  const groups = rawGroups.map((entry) => {
     if (!isRecord(entry) || !isText(entry.id) || !isText(entry.name) || typeof entry.required !== "boolean"
       || !(entry.maxSelect === null || (Number.isSafeInteger(entry.maxSelect) && (entry.maxSelect as number) >= 1))
       || !Array.isArray(entry.options)) return null;
@@ -107,21 +110,40 @@ export function parseLanMenuSyncSnapshot(input: unknown, requireHq = true): Pars
   });
   if (groups.some((group) => group === null) || new Set(groups.map((group) => group!.id)).size !== groups.length) return null;
   const groupIds = new Set(groups.map((group) => group!.id));
-  const items = raw.items.map((entry) => {
-    if (!isRecord(entry) || !isText(entry.id) || !isText(entry.categoryId) || !categoryIds.has(entry.categoryId)
-      || !isText(entry.name) || !isMoney(entry.price) || typeof entry.isMarketPrice !== "boolean"
-      || typeof entry.kitchenPrinter !== "string" || entry.kitchenPrinter.length > 1000
-      || typeof entry.printLabel !== "boolean" || typeof entry.available !== "boolean"
-      || !Array.isArray(entry.modifierGroupIds) || entry.modifierGroupIds.some((id) => !isText(id) || !groupIds.has(id))) return null;
+  const items = rawItems.map((entry) => {
+    if (!isRecord(entry)) return null;
+    const id = entry.id ?? entry.productId ?? entry.itemId;
+    const rawCategory = entry.categoryId ?? entry.categoryID ?? entry.category;
+    const categoryId = typeof rawCategory === "string" && categoryIds.has(rawCategory)
+      ? rawCategory
+      : categories.find((category) => category!.name === rawCategory)?.id;
+    const name = entry.name ?? entry.productName ?? entry.itemName;
+    const price = entry.price ?? entry.unitPrice ?? entry.basePrice;
+    const marketPrice = entry.isMarketPrice ?? entry.isVariablePrice ?? entry.variablePrice;
+    const active = entry.active ?? entry.isActive;
+    const available = entry.available ?? entry.isAvailable;
+    const soldOut = entry.soldOut;
+    const kitchenPrinter = entry.kitchenPrinter ?? "";
+    const printLabel = entry.printLabel ?? false;
+    const modifierGroupIds = entry.modifierGroupIds ?? entry.groupIds ?? [];
+    if (!isText(id) || !isText(categoryId) || !categoryIds.has(categoryId)
+      || !isText(name) || !isMoney(price) || (marketPrice !== undefined && typeof marketPrice !== "boolean")
+      || (active !== undefined && typeof active !== "boolean")
+      || (available !== undefined && typeof available !== "boolean")
+      || (soldOut !== undefined && typeof soldOut !== "boolean")
+      || typeof kitchenPrinter !== "string" || kitchenPrinter.length > 1000
+      || typeof printLabel !== "boolean"
+      || !Array.isArray(modifierGroupIds) || modifierGroupIds.some((groupId) => !isText(groupId) || !groupIds.has(groupId))) return null;
     return {
-      id: entry.id, categoryId: entry.categoryId, name: entry.name, price: entry.price,
-      isVariablePrice: entry.isMarketPrice, active: entry.available,
-      modifierGroupIds: [...new Set(entry.modifierGroupIds as string[])],
-      kitchenPrinter: entry.kitchenPrinter, printLabel: entry.printLabel,
+      id, categoryId, name, price,
+      isVariablePrice: marketPrice === true,
+      active: active !== false && available !== false && soldOut !== true,
+      modifierGroupIds: [...new Set(modifierGroupIds as string[])],
+      kitchenPrinter, printLabel,
     };
   });
   if (items.some((item) => item === null) || new Set(items.map((item) => item!.id)).size !== items.length) return null;
-  const addons = raw.addons.map((entry) => isRecord(entry) && isText(entry.id) && isText(entry.name) && isMoney(entry.price)
+  const addons = rawAddons.map((entry) => isRecord(entry) && isText(entry.id) && isText(entry.name) && isMoney(entry.price)
     ? { id: entry.id, name: entry.name, price: entry.price } : null);
   if (addons.some((addon) => addon === null) || new Set(addons.map((addon) => addon!.id)).size !== addons.length) return null;
 
@@ -153,6 +175,7 @@ export function parseLanMenuSyncSnapshot(input: unknown, requireHq = true): Pars
 
 export function reconcileLanMenu(state: PosState, remote: ParsedLanMenu): PosState {
   const updated = reconcileHelperMenuSnapshot(state, remote.snapshot);
+  const localProducts = new Map(state.products.map((product) => [product.id, product]));
   const kitchenByIdentifier = new Map<string, string>();
   for (const profile of state.printerProfiles ?? []) {
     if (profile.enabled === false || getPrinterRole(profile) !== "kitchen") continue;
@@ -170,8 +193,9 @@ export function reconcileLanMenu(state: PosState, remote: ParsedLanMenu): PosSta
         ...product,
         active: remoteProduct?.active ?? product.active,
         isVariablePrice: remoteProduct?.isVariablePrice ?? product.isVariablePrice,
-        kitchenPrinterIds: resolveKitchenPrinterIds(remote.kitchenPrinterByProductId.get(product.id) ?? "", remote.kitchenPrinters, kitchenByIdentifier),
-        printLabel: remote.printLabelByProductId.get(product.id) ?? false,
+        kitchenPrinterIds: localProducts.get(product.id)?.kitchenPrinterIds
+          ?? resolveKitchenPrinterIds(remote.kitchenPrinterByProductId.get(product.id) ?? "", remote.kitchenPrinters, kitchenByIdentifier),
+        printLabel: localProducts.get(product.id)?.printLabel ?? (remote.printLabelByProductId.get(product.id) ?? false),
       };
     }),
   };
@@ -184,6 +208,7 @@ export function reconcileIncomingHqMenu(
   lanDetails?: Pick<ParsedLanMenu, "addons" | "kitchenPrinters" | "kitchenPrinterByProductId" | "printLabelByProductId">,
 ): PosState {
   const updated = reconcileHelperMenuSnapshot(state, snapshot);
+  const localProducts = new Map(state.products.map((product) => [product.id, product]));
   const kitchenByIdentifier = new Map<string, string>();
   for (const profile of state.printerProfiles ?? []) {
     if (profile.enabled === false || getPrinterRole(profile) !== "kitchen") continue;
@@ -198,16 +223,17 @@ export function reconcileIncomingHqMenu(
     ...(lanDetails ? { addons: lanDetails.addons.map((addon) => ({ ...addon })) } : {}),
     products: updated.products.map((product) => {
       const remoteProduct = remoteProducts.get(product.id);
-      const kitchenPrinterIds = lanDetails
-        ? resolveKitchenPrinterIds(lanDetails.kitchenPrinterByProductId.get(product.id) ?? "", lanDetails.kitchenPrinters, kitchenByIdentifier)
-        : [];
+      const kitchenPrinterIds = localProducts.get(product.id)?.kitchenPrinterIds
+        ?? (lanDetails
+          ? resolveKitchenPrinterIds(lanDetails.kitchenPrinterByProductId.get(product.id) ?? "", lanDetails.kitchenPrinters, kitchenByIdentifier)
+          : []);
       return {
         ...product,
         active: remoteProduct?.active ?? product.active,
         isVariablePrice: remoteProduct?.isVariablePrice ?? product.isVariablePrice,
         ...(lanDetails ? {
           kitchenPrinterIds,
-          printLabel: lanDetails.printLabelByProductId.get(product.id) ?? false,
+          printLabel: localProducts.get(product.id)?.printLabel ?? (lanDetails.printLabelByProductId.get(product.id) ?? false),
         } : {}),
       };
     }),
